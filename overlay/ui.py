@@ -123,6 +123,9 @@ class Panel(QWidget):
         self.link_badge = QLabel("MP LINK · CONNECTING")
         self.link_badge.setObjectName("statusPill")
         header.addWidget(self.link_badge)
+        self.mouse_badge = QLabel("VR MOUSE · OFF")
+        self.mouse_badge.setObjectName("muted")
+        header.addWidget(self.mouse_badge)
         root.addWidget(header_host)
 
         self.slot_status = QLabel("Waiting for an authenticated pilot slot")
@@ -447,7 +450,12 @@ class Panel(QWidget):
         if self.overlay is not None:
             try:
                 self.overlay.poll_input()
+                status = self.overlay.mouse_capture_status
+                self.mouse_badge.setText(status)
+                self.mouse_badge.setStyleSheet("color: #38e890;" if "CAPTURED" in status else "color: #9ca2a7;")
             except Exception as exc:
+                self.overlay.release_mouse()
+                self.mouse_badge.setText("VR MOUSE · RELEASED")
                 self._set_message(f"VR input: {exc}")
 
     def _render_overlay(self) -> None:
@@ -484,7 +492,8 @@ def main() -> int:
         try:
             from .vr_overlay import SteamVrOverlay
             overlay = SteamVrOverlay(panel, settings.get("vr"),
-                                     args.config.with_name(args.config.stem + ".vr.local.json"))
+                                     args.config.with_name(args.config.stem + ".vr.local.json"),
+                                     args.config.with_name("input-gate.local.json"))
             panel.attach_overlay(overlay)
         except Exception as exc:
             panel._set_message(f"SteamVR overlay unavailable: {exc}")

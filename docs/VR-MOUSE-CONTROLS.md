@@ -5,7 +5,8 @@ foreground app while the mouse operates the board; no VR controllers are needed.
 
 ## Use in DCS / SteamVR
 
-1. Look at the kneeboard to activate its mouse. A green ring shows the pointer.
+1. Look at the kneeboard and wait for **VR MOUSE · CAPTURED**. A green ring shows
+   the pointer. DCS must acknowledge the local mouse handoff first.
 2. Move the physical mouse and left-click buttons/tabs as in the desktop panel.
 3. Scroll over a list to scroll that list.
 4. Hold the left mouse button on the **top title bar** and move the mouse to
@@ -20,10 +21,18 @@ continues if the board moves outside the center of your gaze, until you release
 the button. Layout handles never invoke jammer commands. Alt-tabbing away from
 DCS/the overlay or hiding the panel releases focus/cancels manipulation.
 
-The cursor uses mouse position within the active DCS/overlay desktop window,
-mapped to the board like a virtual monitor. It does not take keyboard focus from
-DCS. Mouse movement itself is not suppressed; captured left clicks and wheel
-events are prevented from also clicking/scrolling the cockpit.
+The cursor moves privately on the board while Windows mouse movement, buttons
+and wheel are consumed. The DCS client hook also disables only DCS mouse devices
+using its native `Input.setDeviceDisabled` API, covering game input that bypasses
+ordinary window messages. DCS retains keyboard focus; keyboard/HOTAS devices
+are untouched. The OS cursor returns to its previous position on release.
+
+**Middle-click releases the mouse immediately**, without clicking a panel control.
+Look away before looking back to capture again. Looking away, alt-tabbing, hiding
+the board, pausing DCS or closing the app also releases input. The DCS helper
+restores devices when its 750 ms heartbeat lease expires, including after an app
+crash. A paused/frozen DCS resumes restoration when its callback loop runs again.
+Previously disabled devices stay disabled. Saved DCS input settings are not edited.
 
 ## Saved layout and recovery
 
@@ -51,10 +60,48 @@ Close the app on the VR PC, then:
 cd C:\GrowlerVR-Git
 git pull --ff-only
 uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
+.\scripts\install-vr-mouse-gate.ps1
+```
+
+Run the installer **on the VR PC**, with DCS closed. It defaults to
+`$env:USERPROFILE\Saved Games\DCS`. For a different profile, supply its actual path:
+
+```powershell
+.\scripts\install-vr-mouse-gate.ps1 -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta"
+```
+
+Restart DCS after installing/updating the hook, then launch the overlay:
+
+```powershell
 .\.venv-client\Scripts\python.exe -m overlay.ui --config config/connection.lan.json
 ```
 
-No server hook/mission update or new pairing is required for these client changes.
+The installer places `Growler_VR_MouseGate.lua` in that client's `Scripts\Hooks`,
+a private key in `Scripts\Growler_VR_MouseGate.key`, and a matching ignored
+`config/input-gate.local.json` in this checkout. These local credentials stay on
+the VR PC; do not commit/share them. Re-run the installer if moving the checkout.
+It listens only on `127.0.0.1:44323`, checks the random token, and accepts capture
+or release only. No firewall opening, server hook/mission update or new pairing
+is required. To uninstall, close the overlay/DCS and remove this one client hook.
+
+`INSTALL DCS HELPER` means the local config is missing. `WAITING FOR DCS` means
+the helper has not replied: check its installation profile, restart DCS, start a
+mission, and inspect the VR PC's `Logs\dcs.log` for `GrowlerMouseGate`. `PAUSED`
+means DCS is paused or not running a mission. `NOT READY` means its input API or
+saved disabled-device configuration could not be read. Physical VR mouse capture
+stays off until DCS acknowledges; the desktop mode remains usable without a hook.
+
+NumPy is now a declared dependency alongside PyOpenGL; installing the requirements
+above addresses the `OpenGL.arrays.numpymodule.NumpyHandler` warning.
+
+## VR-PC acceptance check
+
+With DCS in the foreground, look at the board until **CAPTURED** appears. Click a
+tab and scroll a list; confirm the cockpit does not also react or move. Drag the
+title bar and resize grip. Middle-click or look away and confirm the cockpit mouse
+works again. Repeat after pausing/resuming DCS and closing the overlay. Finally,
+stop the overlay process while captured and verify DCS mouse input returns after
+the short watchdog lease. These checks require the actual VR client/headset.
 
 ## Validation and reference
 

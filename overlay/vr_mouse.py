@@ -1,8 +1,8 @@
-"""Physical mouse clicks for a gaze-focused kneeboard on Windows.
+"""Exclusive Windows mouse routing for a gaze-focused kneeboard.
 
 The hook queues short input records only. Qt dispatch happens in the regular
-overlay timer. Clicks/scroll are consumed only while the kneeboard has gaze
-focus and DCS or this app owns the foreground window. No input is logged.
+overlay timer. A virtual cursor keeps moving while the OS cursor is suppressed.
+No input is logged. Middle-click releases capture until you look away.
 """
 import ctypes
 from ctypes import wintypes
@@ -18,15 +18,23 @@ class _MouseData(ctypes.Structure):
 
 class PhysicalMouse:
     MOVE, DOWN, UP, WHEEL = 0x0200, 0x0201, 0x0202, 0x020A
+    RIGHT_DOWN, RIGHT_UP, MIDDLE_DOWN, MIDDLE_UP = 0x0204, 0x0205, 0x0207, 0x0208
+    X_DOWN, X_UP, H_WHEEL = 0x020B, 0x020C, 0x020E
 
-    def __init__(self):
+    def __init__(self, gate=None):
         if os.name != "nt":
             raise RuntimeError("Physical VR mouse input currently requires Windows")
         self.events = deque(maxlen=256)
+        self._gate = gate
         self.active = False
         self._pressed = False
         self._foreground = None
         self._foreground_allowed = False
+        self._virtual_point = None
+        self._capture_bounds = None
+        self._restore_point = None
+        self._release_latch = False
+        self._swallowed_buttons = set()
         self._user = ctypes.WinDLL("user32", use_last_error=True)
         self._kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         callback_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
@@ -40,6 +48,9 @@ class PhysicalMouse:
         self._user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self._user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         self._user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        self._user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        self._user.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        self._user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         self._kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         self._kernel.OpenProcess.restype = wintypes.HANDLE
         self._kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
@@ -68,12 +79,80 @@ class PhysicalMouse:
                     finally:
                         self._kernel.CloseHandle(process)
             self._foreground_allowed = allowed
-        self.active = bool(gaze_inside and self._foreground_allowed)
+        if not gaze_inside:
+            self._release_latch = False
+        wanted = bool(gaze_inside and self._foreground_allowed and not self._release_latch)
+        if wanted and not self.active and any(
+            self._user.GetAsyncKeyState(key) & 0x8000 for key in (1, 2, 4, 5, 6)
+        ):
+            wanted = False  # Let buttons already held in DCS finish before handoff.
+        if self._gate is not None:
+            wanted = self._gate.update(wanted)
+        if wanted and not self.active:
+            point = wintypes.POINT()
+            rect, origin = wintypes.RECT(), wintypes.POINT()
+            if (self._user.GetCursorPos(ctypes.byref(point))
+                and self._user.GetClientRect(hwnd, ctypes.byref(rect))
+                and self._user.ClientToScreen(hwnd, ctypes.byref(origin))):
+                self._capture_bounds = (origin.x, origin.y,
+                                        origin.x + max(1, rect.right - rect.left) - 1,
+                                        origin.y + max(1, rect.bottom - rect.top) - 1)
+                self._virtual_point = self._clamp_virtual(point.x, point.y)
+                self._restore_point = (point.x, point.y)
+                left, top, right, bottom = self._capture_bounds
+                # A fixed anchor at a screen edge would lose motion in that
+                # direction. Center only after DCS acknowledged the handoff.
+                if not self._user.SetCursorPos((left + right) // 2, (top + bottom) // 2):
+                    wanted = False
+            else:
+                wanted = False
+            if not wanted:
+                self.release_until_lookaway()
+        if self.active and not wanted:
+            self._restore_cursor()
+            self.events.clear()
+            if self._pressed:
+                self.events.append(("cancel", 0, self._virtual_point))
+                self._pressed = False
+        self.active = wanted
+
+    def _restore_cursor(self):
+        if self._restore_point is not None:
+            self._user.SetCursorPos(*self._restore_point)
+            self._restore_point = None
+
+    def _clamp_virtual(self, x, y):
+        left, top, right, bottom = self._capture_bounds
+        return (max(left, min(right, x)), max(top, min(bottom, y)))
+
+    def release_until_lookaway(self):
+        self.active = False
+        self._restore_cursor()
+        self._release_latch = True
+        if self._gate is not None:
+            self._gate.update(False)
+        self.events.clear()
+        if self._pressed:
+            self.events.append(("cancel", 0, self._virtual_point))
+            self._pressed = False
+
+    @property
+    def capture_status(self):
+        if self.active:
+            return "VR MOUSE · CAPTURED"
+        if self._release_latch:
+            return "VR MOUSE · RELEASED"
+        if self._gate is not None and self._gate.status not in ("RELEASED", "CAPTURED"):
+            return "VR MOUSE · " + self._gate.status.replace("_", " ")
+        return "VR MOUSE · DCS"
 
     def panel_point(self, width, height, screen_point=None):
         point = wintypes.POINT()
         if screen_point is None:
-            self._user.GetCursorPos(ctypes.byref(point))
+            if self.active and self._virtual_point is not None:
+                point.x, point.y = self._virtual_point
+            else:
+                self._user.GetCursorPos(ctypes.byref(point))
         else:
             point.x, point.y = screen_point
         rect = wintypes.RECT()
@@ -90,10 +169,40 @@ class PhysicalMouse:
             if code >= 0:
                 mouse = ctypes.cast(data, ctypes.POINTER(_MouseData)).contents if data else None
                 point = (mouse.pt.x, mouse.pt.y) if mouse is not None else None
-                if message == self.MOVE and (self.active or self._pressed):
-                    self.events.append(("move", 0, point))
+                # Pair swallowed releases even if focus changes while held.
+                if message in self._swallowed_buttons:
+                    self._swallowed_buttons.remove(message)
+                    if message == self.UP and self._pressed:
+                        self._pressed = False
+                        self.events.append(("up", 0, self._virtual_point))
+                    return 1
+                if message == self.MIDDLE_DOWN and self.active:
+                    self.release_until_lookaway()
+                    self._swallowed_buttons.add(self.MIDDLE_UP)
+                    return 1
+                if self.active:
+                    if message == self.MOVE and mouse is not None:
+                        # Proposed mouse coordinates are relative to the unchanged
+                        # OS cursor. Integrate that delta into our private cursor.
+                        if not mouse.flags & 1:  # Ignore injected game recenter/warp events.
+                            anchor = wintypes.POINT()
+                            if self._user.GetCursorPos(ctypes.byref(anchor)):
+                                x, y = self._virtual_point
+                                self._virtual_point = self._clamp_virtual(
+                                    x + mouse.pt.x - anchor.x, y + mouse.pt.y - anchor.y)
+                                self.events.append(("move", 0, self._virtual_point))
+                            else:
+                                self.release_until_lookaway()
+                        return 1
+                    point = self._virtual_point
+                    if message in (self.RIGHT_DOWN, self.X_DOWN):
+                        self._swallowed_buttons.add(self.RIGHT_UP if message == self.RIGHT_DOWN else self.X_UP)
+                        return 1
+                    if message in (self.RIGHT_UP, self.MIDDLE_UP, self.X_UP, self.H_WHEEL):
+                        return 1
                 if message == self.DOWN and self.active:
                     self._pressed = True
+                    self._swallowed_buttons.add(self.UP)
                     self.events.append(("down", 0, point))
                     return 1
                 if message == self.UP and self._pressed:
@@ -104,7 +213,8 @@ class PhysicalMouse:
                     self.events.append(("wheel", ctypes.c_short(mouse.mouseData >> 16).value, point))
                     return 1
         except Exception:
-            pass  # Never disrupt the desktop's input path on a hook failure.
+            self.active = False  # Fail open rather than leave an unusable mouse capture.
+            self._release_latch = True  # Next regular poll also releases the DCS lease.
         return self._user.CallNextHookEx(self._hook, code, message, data)
 
     def drain(self):
@@ -114,6 +224,9 @@ class PhysicalMouse:
 
     def close(self):
         self.active = False
+        self._restore_cursor()
+        if self._gate is not None:
+            self._gate.close()
         if self._hook:
             self._user.UnhookWindowsHookEx(self._hook)
             self._hook = None

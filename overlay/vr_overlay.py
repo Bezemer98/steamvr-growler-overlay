@@ -13,11 +13,12 @@ from PySide6.QtWidgets import QApplication, QAbstractButton, QAbstractScrollArea
 from .gl_texture import OverlayTexture
 from .vr_pose import bounded, kneeboard_transform, moved_placement, placement_settings, resized_width
 from .vr_mouse import PhysicalMouse
+from .dcs_input_gate import DcsInputGate
 
 
 class SteamVrOverlay:
     def __init__(self, panel: QWidget, settings: dict | None = None,
-                 layout_file: Path | None = None) -> None:
+                 layout_file: Path | None = None, input_gate_file: Path | None = None) -> None:
         import openvr
 
         self.openvr = openvr
@@ -36,6 +37,7 @@ class SteamVrOverlay:
         self._anchored = False
         self._visible = True
         self._mouse = None
+        self._input_gate = None
         self._mouse_point = None
         self._mouse_pressed = False
         self._pressed_target = None
@@ -54,7 +56,8 @@ class SteamVrOverlay:
             bounds.uMin, bounds.vMin, bounds.uMax, bounds.vMax = 0.0, 1.0, 1.0, 0.0
             self.overlay_api.setOverlayTextureBounds(self.handle, bounds)
             self._texture = OverlayTexture()
-            self._mouse = PhysicalMouse()
+            self._input_gate = DcsInputGate(input_gate_file)
+            self._mouse = PhysicalMouse(self._input_gate)
             self.recenter()
             self.update_texture()
             if self._anchored:
@@ -165,6 +168,9 @@ class SteamVrOverlay:
         elif not self._mouse_pressed:
             self._mouse_point = None
         for kind, delta, screen_point in self._mouse.drain():
+            if kind == "cancel":
+                self._cancel_pointer()
+                continue
             point = self._mouse.panel_point(self.panel.width(), self.panel.height(), screen_point)
             if kind == "wheel":
                 self._route_wheel(*point, delta)
@@ -172,6 +178,23 @@ class SteamVrOverlay:
                 event_type = {"move": QEvent.Type.MouseMove, "down": QEvent.Type.MouseButtonPress,
                               "up": QEvent.Type.MouseButtonRelease}[kind]
                 self._route_pointer(*point, event_type)
+
+    @property
+    def mouse_capture_status(self):
+        return self._mouse.capture_status if self._mouse is not None else "VR MOUSE · OFF"
+
+    def _cancel_pointer(self):
+        if isinstance(self._pressed_target, QAbstractButton):
+            self._pressed_target.setDown(False)
+        self._pressed_target = None
+        self._mouse_pressed = False
+        if self._manipulation is not None:
+            self._manipulation = None
+            self._save_layout()
+
+    def release_mouse(self):
+        self._mouse.release_until_lookaway()
+        self._cancel_pointer()
 
     def _placement_role(self, x, y):
         target = self.panel.childAt(QPoint(int(x), int(y)))
@@ -289,6 +312,8 @@ class SteamVrOverlay:
                 pass  # Always remove the input hook, even if layout storage fails.
         if self._mouse is not None:
             self._mouse.close()
+        if self._input_gate is not None:
+            self._input_gate.close()
         try:
             if self.overlay_api is not None and self.handle is not None:
                 try:

@@ -67,6 +67,8 @@ Live DCS/SteamVR testing is still required.
 - A mission-side UI adapter is in `dcs/Growler_AEA_Script.lua`; it validates controls and reads state while leaving the existing jamming model intact.
 - A loopback-only DCS hook and TLS TCP relay are in `dcs/` and `server/`.
 - The Qt panel contains the full F10 control inventory and targets live SteamVR/OpenVR overlay rendering.
-- The code has not been installed into the live server profile or validated with SteamVR/a multiplayer mission yet.
+- The server mission/API round trip and desktop controls have been verified. The
+  latest native VR mouse handoff still needs the VR-PC acceptance check in
+  [mouse setup and controls](docs/VR-MOUSE-CONTROLS.md).
 
 See [`docs/architecture.md`](docs/architecture.md), [`docs/protocol.md`](docs/protocol.md), and [`docs/f10-control-inventory.md`](docs/f10-control-inventory.md) for the integration design and scope.
