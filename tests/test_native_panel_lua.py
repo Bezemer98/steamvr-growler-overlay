@@ -19,11 +19,18 @@ class NativePanelLuaTests(unittest.TestCase):
             local w={text=text,visible=true,enabled=true}
             function w:setText(t) self.text=t end
             function w:setEnabled(b) self.enabled=b end
-            function w:setVisible(b) self.visible=b end
+            function w:setVisible(b)
+              if self.text=='root' then assert(b,'Root shortcut host must stay visible') end
+              self.visible=b
+            end
+            function w:getSkin() return {} end
+            function w:setSkin(skin) self.skin=skin end
+            function w:setHasCursor(value) self.hasCursor=value end
             function w:insertWidget(item) widgets[#widgets+1]=item end
             function w:addChangeCallback(cb) self.click=cb end
             function w:addHotKeyCallback(key,cb) self.hotkey=cb; self.key=key end
             function w:addCloseCallback(cb) self.close=cb end
+            function w:destroy() self.destroyed=true end
             return w
           end
           io.open=function() return {read=function() return string.rep('a',64) end,close=function() end} end
@@ -41,6 +48,7 @@ class NativePanelLuaTests(unittest.TestCase):
             spawnDialogFromFile=function() window=makeWidget('root'); return window end,
             spawnWidget=function(name,spec) local w=makeWidget(spec.params.text); w.kind=spec.type; return w end
           }
+          package.loaded.Skin={getSkin=function() return {} end}
           function findButton(label)
             for _,w in ipairs(widgets) do if w.kind=='Button' and w.text==label then return w end end
             error('Button missing: '..label)
@@ -69,9 +77,9 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('forbidden'), 0)
         self.assertEqual(self.lua.eval('window.key'), 'Ctrl+Shift+J')
         self.lua.execute('window.hotkey()')
-        self.assertTrue(self.lua.eval('window.visible'))
+        self.assertTrue(self.lua.eval('window.hasCursor'))
         self.lua.execute('window.close(); window.hotkey()')
-        self.assertTrue(self.lua.eval('window.visible'))
+        self.assertTrue(self.lua.eval('window.hasCursor'))
 
     def test_unready_paused_and_stale_controls_cannot_send(self):
         count = len(self.requests)
@@ -91,10 +99,28 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findButton('TARGETS').click(); findButton('[ ] SA-10 Group').click()")
         self.assertEqual(self.requests[-1]['action'], 'target')
         self.lua.execute('window.hotkey(); hook.onSimulationStop()')
-        self.assertFalse(self.lua.eval('window.visible'))
+        self.assertFalse(self.lua.eval('window.hasCursor'))
+        self.assertTrue(self.lua.eval('window.visible'))
 
     def test_dialog_is_nonmodal_and_uses_dcs_cursor(self):
         self.lua.execute(Path('dcs/Growler_NativePanel.dlg').read_text())
         self.assertTrue(self.lua.eval('dialog.params.hasCursor'))
         self.assertFalse(self.lua.eval('dialog.params.modal'))
         self.assertFalse(self.lua.eval('dialog.params.lockFlow'))
+        self.assertEqual(self.lua.eval('dialog.params.bounds.w'), 660)
+        self.assertEqual(self.lua.eval('dialog.params.bounds.h'), 720)
+
+    def test_gui_failure_reports_to_relay_and_retries_without_partial_widgets(self):
+        # Reload with delayed GUI availability, as at mission initialization.
+        self.lua.execute('''
+          local loader=package.loaded.DialogLoader
+          originalSpawn=loader.spawnWidget
+          loader.spawnWidget=function() error('GUI not initialized') end
+        ''')
+        self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
+        self.lua.execute('now=110; hook.onMissionLoadEnd(); hook.onSimulationFrame()')
+        self.assertFalse(self.requests[-1]['ui_ready'])
+        self.assertIn('GUI not initialized', self.requests[-1]['ui_error'])
+        self.lua.execute('package.loaded.DialogLoader.spawnWidget=originalSpawn; now=112.1; hook.onSimulationFrame()')
+        self.assertTrue(self.requests[-1]['ui_ready'])
+        self.assertEqual(self.requests[-1]['ui_error'], '')

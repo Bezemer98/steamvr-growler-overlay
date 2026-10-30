@@ -1,8 +1,9 @@
 -- CLIENT ONLY: DCS renders and hit-tests this panel using its native VR mouse.
 -- No OS mouse hooks, desktop focus calls, device disabling or keyboard locking.
 local function boot()
+  package.path = package.path .. ';.\\Scripts\\?.lua;.\\Scripts\\UI\\?.lua;'
   local socket = require('socket')
-  local DialogLoader = require('DialogLoader')
+  local DialogLoader
   local base = lfs.writedir() .. [[Scripts\GrowlerNativePanel\]]
   local keyFile = assert(io.open(base .. 'local.key', 'r'), 'Native panel key missing; rerun installer')
   local token = keyFile:read('*a'):gsub('%s', '')
@@ -15,15 +16,17 @@ local function boot()
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
   local window, statusLabel, messageLabel, emitterLabel
+  local normalSkin, hiddenSkin
   local page, targetPage = 'MAIN', 1
   local controls, targets, targetButtons, groups = {}, {}, {}, {}
   local state = {}
   local hook = {}
+  local uiReady, uiError, lastUiAttempt = false, '', -math.huge
 
   local function send(kind, action, value)
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
-                     kind=kind, action=action, value=value}
+                     kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -42,8 +45,19 @@ local function boot()
   local function setPage(name)
     page = name
     for _, entry in ipairs(groups) do
-      entry.item:setVisible(entry.page == nil or entry.page == page)
+      entry.item:setVisible(shown and (entry.page == nil or entry.page == page))
     end
+  end
+
+  local function setShown(value)
+    shown = value
+    if not window then return end
+    -- Keep the DCS shortcut host alive. Hiding the root window can stop its
+    -- hotkey delivery; hide its skin/content and remove mouse hit-testing.
+    window:setVisible(true)
+    window:setSkin(shown and normalSkin or hiddenSkin)
+    window:setHasCursor(shown)
+    setPage(page)
   end
 
   local function command(action, value)
@@ -66,7 +80,7 @@ local function boot()
   end
 
   local function render()
-    if not window then return end
+    if not uiReady then return end
     for _, entry in ipairs(controls) do
       entry.item:setEnabled(ready and not paused)
       local current = state[entry.field]
@@ -92,9 +106,12 @@ local function boot()
   end
 
   local function create()
-    if window then return end
+    DialogLoader = DialogLoader or require('DialogLoader')
     window = assert(DialogLoader.spawnDialogFromFile(base .. 'Growler_NativePanel.dlg'), 'Cannot load native panel dialog')
-    window:addCloseCallback(function() shown=false; window:setVisible(false) end)
+    normalSkin = window:getSkin()
+    hiddenSkin = assert(require('Skin').getSkin('windowSkinChatMin'), 'Hidden window skin unavailable')
+    window.onClose = function() setShown(false) end
+    window:addCloseCallback(function() setShown(false) end)
     statusLabel = widget('Static', 'Waiting for native relay', 12, 12, 628, 28)
     messageLabel = widget('Static', 'Start the Growler native relay on this PC', 12, 43, 628, 42)
     for i, name in ipairs({'MAIN','TARGETS','RWR','ADVANCED'}) do
@@ -135,19 +152,35 @@ local function boot()
     row('ADVANCED',440,'Messages','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
     row('ADVANCED',502,'Defaults','reset_defaults','',{{'RESET DEFAULTS',''}})
     local close = widget('Button','Hide (Ctrl+Shift+J)',12,652,628,32)
-    close:addChangeCallback(function() shown=false; window:setVisible(false) end)
+    close:addChangeCallback(function() setShown(false) end)
     window:addHotKeyCallback('Ctrl+Shift+J', function()
-      if running then shown=not shown; window:setVisible(shown) end
+      if running then setShown(not shown) end
     end)
-    setPage('MAIN')
-    window:setVisible(false)
+    page='MAIN'; setShown(false)
+    uiReady = true
     log.write('GrowlerNativePanel', log.INFO, 'Native DCS widgets ready; toggle Ctrl+Shift+J')
   end
 
-  function hook.onSimulationStart() running=true; paused=false; create() end
+  local function ensureUi(now)
+    if uiReady or now-lastUiAttempt < 2 then return end
+    lastUiAttempt = now
+    local ok, err = pcall(create)
+    if ok then
+      uiError = ''
+    else
+      local message = tostring(err):sub(1,500)
+      if message ~= uiError then log.write('GrowlerNativePanel',log.ERROR,'GUI creation failed: '..message) end
+      uiError = message
+      if window then pcall(function() window:destroy() end) end
+      window=nil; controls={}; targetButtons={}; groups={}
+    end
+  end
+
+  function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
+  function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
     running=false; ready=false; shown=false; state={}; targets={}
-    if window then window:setVisible(false); render() end
+    if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
   function hook.onSimulationPause() paused=true; render() end
@@ -155,6 +188,7 @@ local function boot()
   function hook.onSimulationFrame()
     if not running then return end
     local now = socket.gettime()
+    ensureUi(now)
     if now-lastPoll >= 0.25 then send('poll'); lastPoll=now end
     for _=1,16 do
       local raw = udp:receive(60001)
@@ -166,16 +200,20 @@ local function boot()
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now
           ready=data.ready==true; state=data.status or {}; targets=data.targets or {}
-          statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
-          messageLabel:setText(tostring(data.message or ''))
+          if uiReady then
+            statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
+            messageLabel:setText(tostring(data.message or ''))
+          end
           render()
         end
       end
     end
     if now-lastReply > 2 then
       ready=false; state={}; targets={}
-      statusLabel:setText('Native relay unavailable; controls disabled')
-      messageLabel:setText('Start: python -m overlay.native_panel --config config/connection.lan.json')
+      if uiReady then
+        statusLabel:setText('Native relay unavailable; controls disabled')
+        messageLabel:setText('Start: python -m overlay.native_panel --config config/connection.lan.json')
+      end
       render()
     end
   end

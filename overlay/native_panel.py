@@ -44,6 +44,7 @@ class NativePanelRelay:
         self._state_time = 0.0
         self._lock = threading.RLock()
         self._commands = OrderedDict()
+        self._ui_report = None
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self._socket.bind(("127.0.0.1", port))
@@ -88,6 +89,13 @@ class NativePanelRelay:
                 or not isinstance(session, str) or not 1 <= len(session) <= 64):
             return None
         with self._lock:
+            if type(req.get("ui_ready")) is bool:
+                report = (req["ui_ready"], str(req.get("ui_error", ""))[:500])
+                if report != self._ui_report:
+                    self._ui_report = report
+                    detail = "GUI ready; in DCS press Ctrl+Shift+J" if report[0] else (
+                        "GUI creation failed: " + report[1] if report[1] else "GUI initializing")
+                    print("DCS native hook connected: " + detail, flush=True)
             fresh = self.connected and time.monotonic() - self._state_time <= 4.0
             ready = bool(fresh and self.status.get("ready"))
             accepted = None
@@ -167,6 +175,7 @@ def run(settings, config):
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     worker.start()
     print("Native DCS panel relay running. In DCS press Ctrl+Shift+J; use the DCS mouse.", flush=True)
+    print("Waiting for the DCS client hook; a server connection alone does not confirm the GUI is loaded.", flush=True)
     if settings.get("pair_code"):
         print(f"Pair through DCS chat when needed: /growler {settings['pair_code']}", flush=True)
     try:

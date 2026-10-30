@@ -54,6 +54,9 @@ There is no capture toggle, head-aim activation test, or green replacement curso
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
+  The relay should also print `DCS native hook connected: GUI ready`. If it prints
+  `GUI creation failed`, the remainder of that line is the actual loader error.
+  A connected server does not confirm the DCS client hook or GUI loaded.
 - Relay unavailable: launch it from the installer's checkout. Stale/disconnected
   state disables commands.
 - Waiting for slot: complete pairing and occupy an eligible Growler unit.
@@ -74,3 +77,11 @@ prove VR hit-testing or cockpit click exclusion.
 This uses the installed DCS `DialogLoader`/widget APIs.
 [DCS Scratchpad](https://github.com/rkusa/dcs-scratchpad) is a reference for this
 native GUI approach and its VR use. No Scratchpad installation is required.
+
+The startup fix corrects the dialog bounds to the loader's direct `{x,y,w,h}`
+shape, retries delayed GUI creation, and starts through either simulation start
+or mission-load completion. Hidden panels keep their DCS shortcut host active
+with content hidden and mouse hit-testing disabled. Pulling Lua/layout updates
+requires rerunning the client installer and restarting DCS. The optional
+`test_dcs_dialog_loader.py` check uses installed DCS loader files; set
+`GROWLER_DCS_ROOT` to your installation path to run it on another machine.
