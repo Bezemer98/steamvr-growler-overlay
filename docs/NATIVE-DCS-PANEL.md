@@ -7,6 +7,13 @@ overlay, OS input hooks, cursor warping, or DCS device disabling.
 This is a DCS GUI window. Drag its title bar within DCS's GUI surface. It uses
 DCS's VR GUI sizing/placement, rather than the old world-space board transform.
 
+Drag any edge or corner to scale the panel proportionally, including buttons,
+labels and text. Horizontal and vertical edges both control the overall scale;
+the panel keeps its aspect ratio. Size is bounded between 60% and 180% of the
+default. **Reset size** restores the default without issuing a jammer command.
+The size applies to the current DCS session; reopening the panel keeps it, while
+restarting DCS restores the default. Hidden panels have no active resize handles.
+
 ## Update the VR PC
 
 Close DCS and the old overlay, then run from the Git checkout:
@@ -70,7 +77,9 @@ mission, firewall or mission-sandbox changes are required. Commands are not retr
 
 Show the panel in a mission and click MAIN/TARGETS with the DCS cursor. Confirm
 DCS stays in the foreground, no cockpit switch also operates, and a real status
-change returns. Check hiding, pausing, slot changes, relay shutdown and reconnect.
+change returns. Resize using horizontal/vertical edges and corners, check that
+text and controls scale together and remain clickable, then try Reset size.
+Check hiding, pausing, slot changes, relay shutdown and reconnect.
 These checks require the actual VR client; automated Lua/relay checks do not
 prove VR hit-testing or cockpit click exclusion.
 

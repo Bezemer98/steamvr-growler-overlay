@@ -17,6 +17,23 @@ local function boot()
   local running, paused, shown, ready = false, false, false, false
   local window, statusLabel, messageLabel, emitterLabel
   local normalSkin, hiddenSkin
+  local baseWindowSkin
+  local baseWidth, baseHeight = 660, 720
+  local lastWidth, lastHeight, resizing = baseWidth, baseHeight, false
+
+  local function scaledSkin(source, scale)
+    local result = {}
+    for key, value in pairs(source) do
+      if type(value) == 'table' then
+        result[key] = scaledSkin(value, scale)
+      elseif type(value) == 'number' and value > 0 and (key == 'fontSize' or key == 'lineHeight' or key == 'headerHeight') then
+        result[key] = math.max(1, math.floor(value*scale+0.5))
+      else
+        result[key] = value
+      end
+    end
+    return result
+  end
   local page, targetPage = 'MAIN', 1
   local controls, targets, targetButtons, groups = {}, {}, {}, {}
   local state = {}
@@ -38,7 +55,7 @@ local function boot()
       skin={params={name=kind == 'Button' and 'buttonSkinAwacs' or 'staticSkin'}},
     }, nil, 'GrowlerNativePanel')
     window:insertWidget(item)
-    groups[#groups+1] = {item=item, page=group}
+    groups[#groups+1] = {item=item, page=group, bounds={x,y,w,h}, skin=item:getSkin()}
     return item
   end
 
@@ -57,7 +74,42 @@ local function boot()
     window:setVisible(true)
     window:setSkin(shown and normalSkin or hiddenSkin)
     window:setHasCursor(shown)
+    window:setResizable(shown)
     setPage(page)
+  end
+
+  local function resize(scale)
+    if resizing then return end
+    scale = math.max(0.6, math.min(1.8, scale))
+    resizing = true
+    local ok, err = pcall(function()
+      local width, height = math.floor(baseWidth*scale+0.5), math.floor(baseHeight*scale+0.5)
+      lastWidth, lastHeight = width, height
+      window:setSize(width, height)
+      normalSkin = scaledSkin(baseWindowSkin, scale)
+      window:setSkin(shown and normalSkin or hiddenSkin)
+      for _, entry in ipairs(groups) do
+        local b = entry.bounds
+        entry.item:setBounds(math.floor(b[1]*scale+0.5), math.floor(b[2]*scale+0.5),
+                             math.floor(b[3]*scale+0.5), math.floor(b[4]*scale+0.5))
+        entry.item:setSkin(scaledSkin(entry.skin, scale))
+      end
+    end)
+    resizing = false
+    if not ok then error(err) end
+  end
+
+  local function onResize()
+    if resizing then return end
+    local width, height = window:getSize()
+    if width == lastWidth and height == lastHeight then return end
+    -- The edge dragged determines the scale; expand the other dimension to
+    -- preserve proportions. Always derive geometry/fonts from the base layout.
+    if math.abs(width-lastWidth)/baseWidth >= math.abs(height-lastHeight)/baseHeight then
+      resize(width/baseWidth)
+    else
+      resize(height/baseHeight)
+    end
   end
 
   local function command(action, value)
@@ -109,6 +161,8 @@ local function boot()
     DialogLoader = DialogLoader or require('DialogLoader')
     window = assert(DialogLoader.spawnDialogFromFile(base .. 'Growler_NativePanel.dlg'), 'Cannot load native panel dialog')
     normalSkin = window:getSkin()
+    baseWindowSkin = normalSkin
+    lastWidth, lastHeight = baseWidth, baseHeight
     hiddenSkin = assert(require('Skin').getSkin('windowSkinChatMin'), 'Hidden window skin unavailable')
     window.onClose = function() setShown(false) end
     window:addCloseCallback(function() setShown(false) end)
@@ -151,11 +205,14 @@ local function boot()
     row('ADVANCED',378,'Status display','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
     row('ADVANCED',440,'Messages','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
     row('ADVANCED',502,'Defaults','reset_defaults','',{{'RESET DEFAULTS',''}})
-    local close = widget('Button','Hide (Ctrl+Shift+J)',12,652,628,32)
+    local resetSize = widget('Button','Reset size',12,652,152,32)
+    resetSize:addChangeCallback(function() resize(1) end)
+    local close = widget('Button','Hide (Ctrl+Shift+J)',172,652,468,32)
     close:addChangeCallback(function() setShown(false) end)
     window:addHotKeyCallback('Ctrl+Shift+J', function()
       if running then setShown(not shown) end
     end)
+    window:addSizeCallback(onResize)
     page='MAIN'; setShown(false)
     uiReady = true
     log.write('GrowlerNativePanel', log.INFO, 'Native DCS widgets ready; toggle Ctrl+Shift+J')
