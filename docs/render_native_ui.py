@@ -38,8 +38,13 @@ def render(fixture, page, output):
         rect=QRect(b['x'],b['y']+header,b['w'],b['h'])
         assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height
         if widget['_mapLine']:
-            line=widget['_mapLine']; painter.setPen(color(line['color']))
-            painter.drawLine(QPointF(line['x1'],line['y1']+header),QPointF(line['x2'],line['y2']+header))
+            # Preview the actual Static picture transform, not ideal scene endpoints.
+            picture=widget['skin']['skinData']['states']['released'][1]['picture']
+            painter.save()
+            painter.translate(b['x'],b['y']+header)
+            painter.rotate(-widget['angle'])
+            painter.fillRect(QRect(0,0,int(picture['size']['horz']),int(picture['size']['vert'])),color(picture['color']))
+            painter.restore()
             continue
         if not widget['_mapLayer']:
             for previous in visible:

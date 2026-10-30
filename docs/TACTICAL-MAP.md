@@ -4,21 +4,12 @@ The native **MAP** tab follows your aircraft and shows eligible emitter groups
 on a range grid. Cyan is your aircraft and heading; selected jamming targets are
 highlighted green. Select targets in EMITTERS, then open MAP to see their location.
 The map automatically fits a changed selection. Your aircraft stays centered as
-you move. **BG: CLEAN** toggles between the clean grid and DCS's native terrain
-background beneath the same markers. The terrain uses the installed mission
-terrain, with no online map service or API key. **LOCATION: OFF / ON** shows the
-inspected transmitter's latitude/longitude below the map. If terrain coordinate
+you move. The current version uses the **clean grid only**; terrain backgrounds
+are deferred while the normal map is stabilized. **LOCATION: OFF / ON** shows
+the inspected transmitter's latitude/longitude below the map. If coordinate
 conversion is unavailable, it explicitly shows DCS local X/Z metres instead.
-Coordinates describe the group's representative emitter, even when its marker is
-off scale; they are not the clipped edge-marker position.
-
-Terrain starts off. The background is a separate `GUIMapView`, not the shared
-F10/mission-editor map instance. Its camera and scale follow the aircraft and
-range rings. The panel checks center, scale and north/east orientation before
-showing it. If initialization or alignment fails, it returns to the clean grid
-and reports the reason in `dcs.log` under `GrowlerNativePanel`. Click **BG: CLEAN**
-to retry. Changing missions releases this separate map instance. This optional
-native terrain path still requires verification in the actual DCS/VR client.
+Coordinates describe the group's representative emitter, even when its marker
+is off scale; they are not the clipped edge-marker position.
 
 Use **+ / -** to zoom, or **FIT SELECTED** to fit selected emitters again. The
 half-range and full-range rings are labeled in nautical miles. A numbered marker
@@ -32,7 +23,7 @@ from the existing scoring scan. This can differ from the nearest unit in the
 group, whose range appears in the emitter list. Only the existing eligible-emitter
 set is exported; this does not add a coalition-wide contact feed.
 
-## Installing the renderer/background fix
+## Installing the clean-map renderer fix
 
 If tactical positions already arrive from your server, this fix is **client
 only**. Close DCS and the relay, pull Git, rerun the VR-PC installer below, and
@@ -40,7 +31,12 @@ restart DCS and the relay. The installer also copies `Growler_MapRenderer.lua`
 and its tiny `Growler_MapPixel.png` texture. Line drawing now uses standard
 native Static widgets instead of the `OverlayWidget:addLine` call that produced
 `Invalid arguments` on the VR client. DCS continues to own rendering and input.
-No server or mission reload is needed for these two toggles or coordinates.
+No server or mission reload is needed for this renderer fix or coordinates.
+
+The clean-map correction uses DCS Static's counterclockwise rotation convention
+with screen Y increasing downwards. Segments overlap slightly to close rounding
+gaps in the rings. The layout preview now draws the actual native widget bounds,
+picture size and rotation, rather than ideal untransformed scene endpoints.
 
 ## Initial tactical-map installation (server and client)
 
@@ -105,10 +101,9 @@ message: native map drawing is isolated so the other pages stay usable.
 On the VR PC, select a known emitter and open MAP. Compare its location/bearing
 with the mission setup. Fly toward and past it: range and position should update
 while the aircraft remains centered. Check heading, zoom, fit, off-scale markers,
-marker inspection, coordinate toggling, clean/terrain toggling, edge resizing,
-slot changes and disconnects. Compare terrain alignment at multiple zoom levels
-and panel sizes, including near the map boundary. Open/close F10 as well to
-confirm its camera remains independent. Verify marker
+marker inspection, coordinate toggling, edge resizing, slot changes and
+disconnects. Check that the rings join and the selected bearing line reaches
+its numbered marker at multiple zoom levels and panel sizes. Verify marker
 inspection sends no jammer command. Live DCS/VR rendering still needs this
 check; automated geometry, transport and UI tests do not replace it.
 

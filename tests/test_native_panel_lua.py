@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 import unittest
 
@@ -76,24 +77,7 @@ class NativePanelLuaTests(unittest.TestCase):
           }
           package.loaded.Skin={getSkin=function() return {} end}
           package.loaded.OverlayWidget={new=function() error('Old OverlayWidget API must not be used') end}
-          package.loaded.GUIMapView={new=function()
-            local w=makeWidget('terrain'); w.kind='GUIMapView'; w.widget=w
-            function w:removeMouseCallbacks() self.mouseRemoved=true end
-            function w:loadClassifier() end
-            function w:setMapBounds() end
-            function w:initEDTerrainGraphics() end
-            function w:setMapMode(mode) self.mode=mode end
-            function w:showLayer() end
-            function w:setCamera(n,e) self.n=n; self.e=e end
-            function w:setScale(s) self.scale=s end
-            function w:getScale() return self.scale end
-            return w
-          end}
-          package.loaded.gui_map={GetMapPoint=function(w,x,y)
-            local mpp=w.scale/w.bounds.w
-            local offset=badProjection and 100000 or 0
-            return w.n+(w.bounds.h/2-y)*mpp+offset,w.e+(x-w.bounds.w/2)*mpp
-          end}
+          package.loaded.GUIMapView={new=function() error('Terrain must stay disabled') end}
           package.loaded.terrain={
             GetTerrainConfig=function(key) return {-1000000,0,1000000} end,
             convertMetersToLatLon=function(n,e) return 40+n/111000,30+e/111000 end}
@@ -290,36 +274,26 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(all(not w['visible'] for w in lines))
         self.assertFalse(self.lua.eval("findButton('1').visible"))
 
-    def test_clean_terrain_toggle_preserves_alignment_and_does_not_send_commands(self):
-        self.update(tactical={'available':True,'ownship':{'northM':1000,'eastM':2000},
-                              'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':True}]})
-        self.lua.execute("window.hotkey(); findButton('MAP').click()")
-        count=len(self.requests)
-        self.lua.execute("findButton('BG: CLEAN').click()")
-        self.assertIsNotNone(self.lua.eval("findButton('BG: TERRAIN')"))
-        view=next(w for _,w in self.lua.globals().widgets.items() if w['kind']=='GUIMapView')
-        self.assertTrue(view['visible'])
-        self.assertTrue(view['mouseRemoved'])
-        self.assertEqual(view['mode'],'map')
-        self.assertEqual(view['n'],1000)
-        self.assertEqual(view['e'],2000)
-        self.lua.execute("window:setSize(990,720)")
-        self.assertEqual(view['bounds']['w'],930)
-        self.lua.execute("findButton('OPERATE').click()")
-        self.assertFalse(view['visible'])
-        self.lua.execute("findButton('MAP').click(); findButton('BG: TERRAIN').click()")
-        self.assertFalse(view['visible'])
-        self.assertEqual(len(self.requests),count)
-        self.lua.execute('hook.onMissionLoadBegin()')
-        self.assertTrue(view['destroyed'])
-
-    def test_failed_terrain_falls_back_to_clean_and_can_be_retried(self):
-        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]})
-        self.lua.execute("window.hotkey(); findButton('MAP').click(); badProjection=true; findButton('BG: CLEAN').click()")
-        self.assertIsNotNone(self.lua.eval("findButton('BG: CLEAN')"))
-        self.assertTrue(any('Terrain unavailable; using clean grid' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("badProjection=false; findButton('BG: CLEAN').click()")
-        self.assertIsNotNone(self.lua.eval("findButton('BG: TERRAIN')"))
+    def test_clean_map_segments_use_dcs_rotation_and_reach_their_endpoints(self):
+        # Northwest transmitter reproduces the screenshot's mirrored bearing line.
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0,'headingDeg':291},
+            'contacts':[{'name':'SA10','northM':33186,'eastM':-86451,'selected':True}]})
+        self.lua.execute("window.hotkey(); findButton('MAP').click(); expected=assert(loadfile(mapPath))().scene(testMap,100,nil)")
+        expected=list(self.lua.globals().expected['lines'].values())
+        for width,scale in [(396,.6),(660,1),(990,1.5),(1188,1.8)]:
+            self.lua.execute(f'window:setSize({width},window.height)')
+            lines=[w for _,w in self.lua.globals().widgets.items() if w['_mapLine'] and w['visible']]
+            self.assertEqual(len(lines),len(expected))
+            for widget,line in zip(lines,expected):
+                bounds=widget['bounds']
+                # DCS Static positive angles rotate counterclockwise on screen.
+                angle=math.radians(-widget['angle'])
+                endpoint=(bounds['x']+bounds['w']*math.cos(angle),bounds['y']+bounds['w']*math.sin(angle))
+                wanted=((20+line['x2'])*scale,(296+line['y2'])*scale)
+                self.assertLess(math.dist(endpoint,wanted),3)
+            marker=self.lua.eval("findButton('1')")['bounds']
+            self.assertLess(math.dist(endpoint,(marker['x']+marker['w']/2,marker['y']+marker['h']/2)),3)
+        self.assertFalse(any(w['kind']=='Button' and str(w['text']).startswith('BG:') for _,w in self.lua.globals().widgets.items()))
 
     def test_location_toggle_shows_inspected_transmitter_and_handles_no_terrain_conversion(self):
         self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},

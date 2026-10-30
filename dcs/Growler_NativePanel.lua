@@ -19,8 +19,8 @@ local function boot()
   local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton, mapRenderer
-  local backgroundButton, locationButton
-  local terrainWanted, locationWanted = false, false
+  local locationButton
+  local locationWanted = false
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapRangeIndex, mapFocus, mapSelection = 4, nil, ''
   local mapButtons, mapMarkers = {}, {}
@@ -205,17 +205,10 @@ local function boot()
       if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
       mapError=message; mapMessage:setText(message)
     end
-    if terrainWanted and scene.available then
-      local ok,err=mapOverlay:background(mapData,tactical.ranges[mapRangeIndex],currentScale)
-      if not ok then
-        terrainWanted=false
-        mapError='Terrain unavailable; using clean grid. '..tostring(err):sub(1,160)
-        log.write('GrowlerNativePanel',log.ERROR,mapError)
-        mapMessage:setText(mapError)
-      end
+    if drawn then
+      mapError=nil
+      mapMessage:setText(scene.message)
     end
-    backgroundButton:setText(terrainWanted and 'BG: TERRAIN' or 'BG: CLEAN')
-    style(backgroundButton,'button',terrainWanted)
     locationButton:setText(locationWanted and 'LOCATION: ON' or 'LOCATION: OFF')
     style(locationButton,'button',locationWanted)
     if locationWanted and scene.focused then
@@ -349,11 +342,9 @@ local function boot()
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
 
-    widget('Static','TACTICAL MAP / GRID NORTH',20,206,302,22,'MAP','section')
-    locationButton=widget('Button','LOCATION: OFF',330,202,152,28,'MAP')
-    backgroundButton=widget('Button','BG: CLEAN',490,202,150,28,'MAP')
+    widget('Static','TACTICAL MAP / GRID NORTH',20,206,452,22,'MAP','section')
+    locationButton=widget('Button','LOCATION: OFF',488,202,152,28,'MAP')
     locationButton:addChangeCallback(function() locationWanted=not locationWanted; renderMap() end)
-    backgroundButton:addChangeCallback(function() terrainWanted=not terrainWanted; mapError=nil; renderMap() end)
     mapMessage=widget('Static','Waiting for tactical positions',20,230,620,22,'MAP','muted')
     local zoomOut=widget('Button','-',20,258,44,28,'MAP')
     mapRangeLabel=widget('Static','50 nm outer ring',72,258,160,28,'MAP','body')
@@ -366,7 +357,7 @@ local function boot()
     local canvas=widget('Static','',20,296,620,286,'MAP','plot')
     canvas._mapLayer=true
     mapRenderer=assert(loadfile(base..'Growler_MapRenderer.lua'))()
-    mapOverlay=mapRenderer.new(window,canvas,function()
+    mapOverlay=mapRenderer.new(function()
       local item=widget('Static','',20,296,1,1,'MAP','muted')
       item._mapLayer=true; byWidget[item].mapDynamic=true
       item:setVisible(false)
@@ -434,7 +425,6 @@ local function boot()
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
-    if mapOverlay then mapOverlay:resetTerrain() end
     mapError=nil; mapFocus=nil; mapSelection=''
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
