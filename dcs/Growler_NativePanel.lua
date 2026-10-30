@@ -4,6 +4,7 @@ local function boot()
   package.path = package.path .. ';.\\Scripts\\?.lua;.\\Scripts\\UI\\?.lua;'
   local socket = require('socket')
   local DialogLoader
+  local theme
   local base = lfs.writedir() .. [[Scripts\GrowlerNativePanel\]]
   local keyFile = assert(io.open(base .. 'local.key', 'r'), 'Native panel key missing; rerun installer')
   local token = keyFile:read('*a'):gsub('%s', '')
@@ -15,7 +16,8 @@ local function boot()
   local session = tostring(socket.gettime())
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
-  local window, statusLabel, messageLabel, emitterLabel
+  local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
+  local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local normalSkin, hiddenSkin
   local baseWindowSkin
   local baseWidth, baseHeight = 660, 720
@@ -34,9 +36,11 @@ local function boot()
     end
     return result
   end
-  local page, targetPage = 'MAIN', 1
+  local page, targetPage, currentScale = 'OPERATE', 1, 1
   local controls, targets, targetButtons, groups = {}, {}, {}, {}
+  local byWidget, tabs = {}, {}
   local state = {}
+  local linkUp, resetArmedUntil = false, 0
   local hook = {}
   local uiReady, uiError, lastUiAttempt = false, '', -math.huge
 
@@ -48,26 +52,43 @@ local function boot()
     -- A command is never retried automatically: toggles must execute once.
   end
 
-  local function widget(kind, text, x, y, w, h, group)
+  local function style(item, role, selected)
+    local entry=byWidget[item]
+    local key=role .. (selected and ':selected' or '')
+    if entry and entry.styleKey~=key then
+      entry.role=role; entry.selected=selected; entry.styleKey=key
+      entry.skin=theme.skin(entry.kind,role,selected)
+      item:setSkin(scaledSkin(entry.skin,currentScale))
+    end
+  end
+
+  local function widget(kind, text, x, y, w, h, group, role)
     local name = 'GrowlerWidget' .. tostring(#groups + 1)
     local item = DialogLoader.spawnWidget(name, {
       type=kind, params={text=text, bounds={x=x,y=y,w=w,h=h}, visible=true, enabled=true},
       skin={params={name=kind == 'Button' and 'buttonSkinAwacs' or 'staticSkin'}},
     }, nil, 'GrowlerNativePanel')
     window:insertWidget(item)
-    groups[#groups+1] = {item=item, page=group, bounds={x,y,w,h}, skin=item:getSkin()}
+    local entry={item=item,kind=kind,page=group,bounds={x,y,w,h}}
+    groups[#groups+1]=entry; byWidget[item]=entry
+    style(item,role or (kind=='Button' and 'button' or 'body'),false)
     return item
   end
 
   local function setPage(name)
     page = name
     for _, entry in ipairs(groups) do
-      entry.item:setVisible(shown and (entry.page == nil or entry.page == page))
+      local visible=shown and (entry.page == nil or entry.page == page)
+      if entry.targetIndex then visible=visible and targets[(targetPage-1)*8+entry.targetIndex]~=nil end
+      if entry.empty then visible=visible and #targets==0 end
+      entry.item:setVisible(visible)
     end
+    for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
   end
 
   local function setShown(value)
     shown = value
+    if not shown then resetArmedUntil=0 end
     if not window then return end
     -- Keep the DCS shortcut host alive. Hiding the root window can stop its
     -- hotkey delivery; hide its skin/content and remove mouse hit-testing.
@@ -81,6 +102,7 @@ local function boot()
   local function resize(scale)
     if resizing then return end
     scale = math.max(0.6, math.min(1.8, scale))
+    currentScale=scale
     resizing = true
     local ok, err = pcall(function()
       local width, height = math.floor(baseWidth*scale+0.5), math.floor(baseHeight*scale+0.5)
@@ -114,107 +136,184 @@ local function boot()
 
   local function command(action, value)
     if ready and not paused then
+      if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
+      if action=='reset_defaults' then
+        if socket.gettime()>resetArmedUntil then
+          resetArmedUntil=socket.gettime()+5
+          messageLabel:setText('Press CONFIRM RESET within 5 seconds to restore jammer settings.')
+          return false
+        end
+        resetArmedUntil=0
+      end
       send('set', action, value)
       messageLabel:setText('Command sent; waiting for server')
+      return true
     end
+    return false
   end
 
   local function row(group, y, label, action, field, values)
-    widget('Static', label, 12, y, 628, 22, group)
-    local width = math.floor(628 / #values)
+    widget('Static', label, 20, y, 620, 22, group,'section')
+    local width = math.floor((620-(#values-1)*8) / #values)
     for i, option in ipairs(values) do
       local value = option[2]
-      local button = widget('Button', option[1], 12+(i-1)*width, y+23, width-5, 35, group)
-      button:addChangeCallback(function() command(action, value) end)
+      local role=option.role or 'button'
+      local button = widget('Button', option[1], 20+(i-1)*(width+8), y+25, width, 42, group,role)
+      button._growlerAction=action; button._growlerValue=value
+      button:addChangeCallback(function()
+        local sent=command(action,value)
+        if action=='reset_defaults' then
+          button:setText(resetArmedUntil>0 and 'CONFIRM RESET' or option[1])
+        end
+        if sent and option.page then setPage(option.page) end
+      end)
       button:setEnabled(false)
-      controls[#controls+1] = {item=button, label=option[1], field=field, value=value}
+      controls[#controls+1] = {item=button, label=option[1], field=field, value=value,action=action,role=role}
     end
   end
 
   local function render()
     if not uiReady then return end
+    if socket.gettime()>resetArmedUntil then resetArmedUntil=0 end
+    local selectedCount=0
+    for _,target in ipairs(targets) do if target.selected then selectedCount=selectedCount+1 end end
     for _, entry in ipairs(controls) do
-      entry.item:setEnabled(ready and not paused)
+      local enabled=ready and not paused
+      if entry.action=='xmit' and entry.value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then enabled=false end
+      if entry.action=='clear_targets' then enabled=enabled and state.targetingMode=='MANUAL' and selectedCount>0 end
+      entry.item:setEnabled(enabled)
       local current = state[entry.field]
       if type(current) == 'boolean' then current = current and 'ON' or 'OFF' end
-      entry.item:setText((current == entry.value and '* ' or '') .. entry.label)
+      entry.item:setText(entry.action=='reset_defaults' and resetArmedUntil>0 and 'CONFIRM RESET' or entry.label)
+      local active=current==entry.value and not (entry.action=='xmit' and entry.value=='OFF')
+      style(entry.item,entry.role,active)
     end
     targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#targets / 8))))
     for i, button in ipairs(targetButtons) do
       local target = targets[(targetPage-1)*8+i]
-      button:setText(target and ((target.selected and '[X] ' or '[ ] ') .. tostring(target.name)
-                     .. (target.rangeNm and string.format('  %.1f nm', target.rangeNm) or '')) or '-')
+      button:setText(target and ((target.selected and 'SELECTED  |  ' or '') .. tostring(target.name)
+                     .. (target.rangeNm and string.format('  |  %.1f nm', target.rangeNm) or '')) or '')
       button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil)
+      button:setVisible(shown and page=='EMITTERS' and target~=nil)
+      style(button,'button',target and target.selected==true)
     end
-    if ready then
-      statusLabel:setText(string.format('%s | %s | Heat %.0f%% | OFF %s / DEF %s | Cool %.0fs',
-        tostring(state.player or 'Pilot'), tostring(state.unit or 'Growler'), tonumber(state.heat) or 0,
-        tostring(state.offPods or 0), tostring(state.defPods or 0), tonumber(state.lockoutSeconds) or 0))
-    end
+    emptyLabel:setVisible(shown and page=='EMITTERS' and #targets==0)
+    previousButton:setEnabled(targetPage>1)
+    nextButton:setEnabled(targetPage*8<#targets)
+    selectionLabel:setText(string.format('%d emitters  |  %d selected  |  Page %d / %d',
+      #targets,selectedCount,targetPage,math.max(1,math.ceil(#targets/8))))
+    selectionHint:setText(state.targetingMode=='MANUAL' and 'Click an emitter to select or deselect it.'
+      or 'Automatic targeting is active. Choose PICK MANUALLY to select specific emitters.')
+    statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
+    style(statusLabel,ready and not paused and 'good' or 'warning',false)
+    contextLabel:setText(ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
+      or 'Connect to the server and occupy your Growler slot.')
+    local cooling=tonumber(state.lockoutSeconds) or 0
+    transmissionLabel:setText(not ready and 'EMISSION  --' or (cooling>0 and string.format('COOLDOWN  %.0fs',cooling)
+      or (state.xmit and 'TRANSMIT ENABLED' or 'STANDBY')))
+    style(transmissionLabel,cooling>0 and 'warning' or (state.xmit and ready and 'good' or 'status'),false)
+    heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
+    style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
+    allocationLabel:setText(ready and string.format('PODS  %s attack / %s protect',tostring(state.offPods or 0),tostring(state.defPods or 0))
+      or 'PODS  --')
     local jammed = state.jammedSams or {}
     local lines = {}
-    for i=1,math.min(6,#jammed) do lines[#lines+1] = tostring(jammed[i]) end
-    emitterLabel:setText(#lines > 0 and table.concat(lines, '\n') or 'No live jammed emitters')
+    for i=1,math.min(2,#jammed) do lines[#lines+1] = tostring(jammed[i]) end
+    emitterLabel:setText(#lines > 0 and ('JAMMING '..#jammed..'  |  '..table.concat(lines, ' / '))
+      or (ready and 'No emitters currently reported as jammed.' or 'Jamming status appears when your Growler is ready.'))
+    if emitterLabel.setTooltipText then emitterLabel:setTooltipText(table.concat(jammed,'\n')) end
   end
 
   local function create()
     DialogLoader = DialogLoader or require('DialogLoader')
     window = assert(DialogLoader.spawnDialogFromFile(base .. 'Growler_NativePanel.dlg'), 'Cannot load native panel dialog')
-    normalSkin = window:getSkin()
+    theme = assert(loadfile(base .. 'Growler_NativeTheme.lua'), 'Native theme missing; rerun installer')()
+    normalSkin = theme.window(window:getSkin())
     baseWindowSkin = normalSkin
     lastWidth, lastHeight = baseWidth, baseHeight
     hiddenSkin = assert(require('Skin').getSkin('windowSkinChatMin'), 'Hidden window skin unavailable')
     window.onClose = function() setShown(false) end
     window:addCloseCallback(function() setShown(false) end)
-    statusLabel = widget('Static', 'Waiting for native relay', 12, 12, 628, 28)
-    messageLabel = widget('Static', 'Start the Growler native relay on this PC', 12, 43, 628, 42)
-    for i, name in ipairs({'MAIN','TARGETS','RWR','ADVANCED'}) do
-      local selectedPage = name
-      local tab = widget('Button', name, 12+(i-1)*158, 88, 152, 32)
+    widget('Static','GROWLER  /  EW CONTROL',20,12,400,30,nil,'title')
+    statusLabel=widget('Static','LINK OFFLINE',434,16,206,26,nil,'warning')
+    contextLabel=widget('Static','Waiting for your Growler slot',20,47,620,22,nil,'muted')
+    transmissionLabel=widget('Static','EMISSION  --',20,78,208,30,nil,'status')
+    heatLabel=widget('Static','HEAT  --',238,78,146,30,nil,'status')
+    allocationLabel=widget('Static','PODS  --',394,78,246,30,nil,'status')
+    messageLabel=widget('Static','Start the Growler relay to connect.',20,114,620,26,nil,'muted')
+    for i,name in ipairs({'OPERATE','EMITTERS','CONFIGURE','DISPLAY'}) do
+      local selectedPage=name
+      local tab=widget('Button',name,20+(i-1)*157,150,149,38,nil,'tab')
       tab:addChangeCallback(function() setPage(selectedPage) end)
+      tabs[name]=tab
     end
-    row('MAIN',130,'Transmission','xmit','xmit',{{'OFF','OFF'},{'TRANSMIT','ON'}})
-    row('MAIN',192,'Power','power','power',{{'LOW','LOW'},{'NORMAL','NORM'},{'HIGH','HIGH'}})
-    row('MAIN',254,'Pod allocation','preset','preset',{{'OFFENSIVE','OFFENSIVE'},{'BALANCED','BALANCED'},{'DEFENSIVE','DEFENSIVE'}})
-    row('MAIN',316,'Targeting','targeting','targetingMode',{{'AUTO','AUTO'},{'MANUAL','MANUAL'}})
-    emitterLabel = widget('Static','No live jammed emitters',12,390,628,170,'MAIN')
-    row('MAIN',580,'Manual selection','clear_targets','',{{'CLEAR TARGETS',''}})
-    row('TARGETS',130,'Targeting','targeting','targetingMode',{{'AUTO','AUTO'},{'MANUAL','MANUAL'}})
+
+    row('OPERATE',206,'TRANSMISSION','xmit','xmit',{
+      {'TRANSMIT','ON',role='primary'},{'STOP TRANSMISSION','OFF',role='danger'}})
+    widget('Static','Heat and cooldown follow the live jammer state.',20,278,620,22,'OPERATE','muted')
+    row('OPERATE',310,'EMISSION POWER','power','power',{{'LOW','LOW'},{'NORMAL','NORM'},{'HIGH','HIGH'}})
+    row('OPERATE',384,'POD STRATEGY','preset','preset',{
+      {'ATTACK','OFFENSIVE'},{'BALANCED','BALANCED'},{'PROTECT','DEFENSIVE'}})
+    widget('Static','ATTACK uses offensive pods. PROTECT uses defensive pods.',20,456,620,24,'OPERATE','muted')
+    row('OPERATE',502,'TARGET SELECTION','targeting','targetingMode',{
+      {'AUTOMATIC','AUTO'},{'SELECT EMITTERS','MANUAL',page='EMITTERS'}})
+    emitterLabel=widget('Static','No emitters currently reported as jammed.',20,584,620,48,'OPERATE','body')
+
+    row('EMITTERS',206,'TARGET SELECTION','targeting','targetingMode',{
+      {'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}})
+    selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,279,620,20,'EMITTERS','body')
+    selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,301,620,18,'EMITTERS','muted')
+    emptyLabel=widget('Static','No emitters available. Live contacts will appear here.',20,368,620,70,'EMITTERS','muted')
+    byWidget[emptyLabel].empty=true
     for i=1,8 do
-      local index = i
-      local button = widget('Button','-',12,202+(i-1)*40,628,36,'TARGETS')
+      local index=i
+      local button=widget('Button','',20,328+(i-1)*32,620,29,'EMITTERS')
       button:setEnabled(false)
+      byWidget[button].targetIndex=i
       button:addChangeCallback(function()
-        local target = targets[(targetPage-1)*8+index]
-        if target and state.targetingMode == 'MANUAL' then command('target',target.name) end
+        local target=targets[(targetPage-1)*8+index]
+        if target and state.targetingMode=='MANUAL' then command('target',target.name) end
       end)
-      targetButtons[i] = button
+      targetButtons[i]=button
     end
-    local prev = widget('Button','Previous',12,530,307,34,'TARGETS')
-    local nextPage = widget('Button','Next',331,530,309,34,'TARGETS')
-    prev:addChangeCallback(function() targetPage=targetPage-1; render() end)
-    nextPage:addChangeCallback(function() targetPage=targetPage+1; render() end)
-    row('TARGETS',580,'Manual selection','clear_targets','',{{'CLEAR TARGETS',''}})
-    row('RWR',130,'RWR / HTS feed','rwr','rwr',{{'ON','ON'},{'OFF','OFF'}})
-    row('RWR',192,'Markers','rwr_mode','rwrMode',{{'NORMAL','NORMAL'},{'STICKY','STICKY'}})
-    row('RWR',254,'Marker cleanup','clear_markers','',{{'CLEAR MARKERS',''}})
-    row('ADVANCED',130,'Loadout','loadout','loadout',{{'1 ALQ99','1xALQ99'},{'2 ALQ99','2xALQ99'},{'3 ALQ99','3xALQ99'},{'2 ALQ249','2xALQ249'},{'2x249+99','2xALQ249_1xALQ99'}})
-    row('ADVANCED',192,'Band','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
-    row('ADVANCED',254,'Offensive bias','offensive_bias','offensiveBias',{{'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
-    row('ADVANCED',316,'Defensive sector','defensive_sector','defensiveSector',{{'ANY','ANY'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
-    row('ADVANCED',378,'Status display','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
-    row('ADVANCED',440,'Messages','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
-    row('ADVANCED',502,'Defaults','reset_defaults','',{{'RESET DEFAULTS',''}})
-    local resetSize = widget('Button','Reset size',12,652,152,32)
+    previousButton=widget('Button','Previous',20,596,144,36,'EMITTERS')
+    nextButton=widget('Button','Next',496,596,144,36,'EMITTERS')
+    previousButton:addChangeCallback(function() targetPage=targetPage-1; render() end)
+    nextButton:addChangeCallback(function() targetPage=targetPage+1; render() end)
+    local clear=widget('Button','Clear selection',172,596,316,36,'EMITTERS')
+    clear._growlerAction='clear_targets'; clear._growlerValue=''
+    clear:addChangeCallback(function() command('clear_targets','') end)
+    controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
+
+    row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
+      {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
+      {'2x ALQ-249','2xALQ249'},{'MIXED PODS','2xALQ249_1xALQ99'}})
+    widget('Static','Mixed pods = 2x ALQ-249 + 1x ALQ-99.',20,278,620,22,'CONFIGURE','muted')
+    row('CONFIGURE',310,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
+    row('CONFIGURE',384,'ATTACK DIRECTION','offensive_bias','offensiveBias',{
+      {'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
+    row('CONFIGURE',458,'PROTECTION SECTOR','defensive_sector','defensiveSector',{
+      {'ANY','ANY'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
+    widget('Static','Set up pod availability and coverage here. Return to OPERATE for transmission and power.',20,548,620,60,'CONFIGURE','muted')
+
+    row('DISPLAY',206,'RWR / HTS FEED','rwr','rwr',{{'ON','ON'},{'OFF','OFF'}})
+    row('DISPLAY',280,'RWR MARKERS','rwr_mode','rwrMode',{{'NORMAL','NORMAL'},{'STICKY','STICKY'}})
+    row('DISPLAY',354,'MARKER CLEANUP','clear_markers','',{{'CLEAR MARKERS',''}})
+    row('DISPLAY',428,'IN-GAME STATUS DISPLAY','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
+    row('DISPLAY',502,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
+    row('DISPLAY',576,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
+
+    local resetSize=widget('Button','Reset size',20,660,150,30,nil,'tab')
     resetSize:addChangeCallback(function() resize(1) end)
-    local close = widget('Button','Hide (Ctrl+Shift+J)',172,652,468,32)
+    local close=widget('Button','Hide  /  Ctrl+Shift+J',180,660,460,30,nil,'tab')
     close:addChangeCallback(function() setShown(false) end)
     window:addHotKeyCallback('Ctrl+Shift+J', function()
       if running then setShown(not shown) end
     end)
     window:addSizeCallback(onResize)
-    page='MAIN'; setShown(false)
+    page='OPERATE'; setShown(false)
     uiReady = true
+    render()
     log.write('GrowlerNativePanel', log.INFO, 'Native DCS widgets ready; toggle Ctrl+Shift+J')
   end
 
@@ -229,14 +328,14 @@ local function boot()
       if message ~= uiError then log.write('GrowlerNativePanel',log.ERROR,'GUI creation failed: '..message) end
       uiError = message
       if window then pcall(function() window:destroy() end) end
-      window=nil; controls={}; targetButtons={}; groups={}
+      window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}
     end
   end
 
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
-    running=false; ready=false; shown=false; state={}; targets={}
+    running=false; ready=false; linkUp=false; shown=false; state={}; targets={}
     if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
@@ -256,17 +355,19 @@ local function boot()
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now
-          ready=data.ready==true; state=data.status or {}; targets=data.targets or {}
+          ready=data.ready==true; linkUp=data.connected==true or ready
+          state=data.status or {}; targets=data.targets or {}
           if uiReady then
             statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
-            messageLabel:setText(tostring(data.message or ''))
+            messageLabel:setText(resetArmedUntil>now and 'Press CONFIRM RESET within 5 seconds to restore jammer settings.'
+              or tostring(data.message or ''))
           end
           render()
         end
       end
     end
     if now-lastReply > 2 then
-      ready=false; state={}; targets={}
+      ready=false; linkUp=false; state={}; targets={}
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')
         messageLabel:setText('Start: python -m overlay.native_panel --config config/connection.lan.json')

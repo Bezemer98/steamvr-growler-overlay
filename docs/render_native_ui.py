@@ -1,0 +1,94 @@
+"""Render layout previews from the actual Lua widget tree and skins.
+
+Uses a simulated server state and Qt to approximate DCS text rendering. These
+images are layout previews, not screenshots of the native DCS renderer.
+Run from the project root with PySide6 and lupa available.
+"""
+import importlib.util
+import os
+from pathlib import Path
+
+os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter
+
+
+def color(value):
+    value=str(value or '0x101820ff')
+    return QColor('#'+value[2:8])
+
+
+def render(fixture, page, output):
+    fixture.lua.execute(f"findButton('{page}').click()")
+    width,height=fixture.lua.eval('window.width'),fixture.lua.eval('window.height')
+    header=round(20*width/660)
+    image=QImage(width,height,QImage.Format.Format_ARGB32)
+    image.fill(QColor('#101820'))
+    painter=QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    painter.setPen(QColor('#344654'))
+    painter.drawRect(0,0,width-1,height-1)
+    font=QFont('Segoe UI'); font.setPixelSize(11); painter.setFont(font)
+    painter.setPen(QColor('#9aafbd'))
+    painter.drawText(QRect(12,0,width-24,header),Qt.AlignmentFlag.AlignVCenter,'GROWLER | EW CONTROL')
+    visible=[]
+    for _,widget in fixture.lua.globals().widgets.items():
+        if not widget['visible']: continue
+        b=widget['bounds']
+        rect=QRect(b['x'],b['y']+header,b['w'],b['h'])
+        assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height
+        for previous in visible:
+            assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
+        visible.append(rect)
+        state='released' if widget['enabled'] else 'disabled'
+        skin=widget['skin']['skinData']['states'][state][1]
+        background=skin['bkg']
+        if background:
+            painter.fillRect(rect,color(background['center_top']))
+            painter.fillRect(rect.adjusted(1,1,-1,-1),color(background['center_center']))
+        text=skin['text']
+        font=QFont('Segoe UI'); font.setBold(True); font.setStretch(85)
+        font.setPixelSize(int(text['fontSize']))
+        painter.setFont(font); painter.setPen(color(text['color']))
+        is_button=widget['kind']=='Button'
+        flags=Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignHCenter if is_button else Qt.AlignmentFlag.AlignLeft)
+        flags |= Qt.TextFlag.TextWordWrap
+        painter.drawText(rect.adjusted(8,1,-8,-1),flags,str(widget['text']))
+    painter.end()
+    assert image.save(str(output))
+
+
+def main():
+    app=QGuiApplication([])
+    for filename in ('segoeui.ttf','segoeuib.ttf'):
+        fontfile=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/filename
+        if fontfile.exists():
+            assert QFontDatabase.addApplicationFont(str(fontfile))>=0
+    spec=importlib.util.spec_from_file_location('native_ui_fixture',Path('tests/test_native_panel_lua.py'))
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    fixture=module.NativePanelLuaTests(); fixture.setUp()
+    status=dict(player='Viper 1-1',unit='[EA-18G] Growler',xmit=True,power='NORM',
+                preset='BALANCED',heat=38,offPods=2,defPods=1,loadout='3xALQ99',
+                band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
+                rwrMode='NORMAL',displayMode='COMPACT',messages='NORM')
+    status['jammedSams']=fixture.lua.table_from(['SA-10 Battery','SA-6 Battery'])
+    fixture.update(status=status,targets=[
+        {'name':'SA-10 Battery','selected':True,'rangeNm':23.4},
+        {'name':'SA-6 Battery','selected':False,'rangeNm':36.1},
+        {'name':'Early warning radar','selected':False,'rangeNm':48.7},
+    ])
+    fixture.lua.execute('window.hotkey()')
+    qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
+    for page in ('OPERATE','EMITTERS','CONFIGURE','DISPLAY'):
+        folder=Path('docs') if page in ('OPERATE','EMITTERS') else qa
+        render(fixture,page,folder/('ui-preview-'+page.lower()+'.png'))
+    fixture.lua.execute('window:setSize(396,720)')
+    render(fixture,'OPERATE',qa/'ui-preview-small.png')
+    fixture.lua.execute('window:setSize(660,432); now=now+.3; hook.onSimulationFrame()')
+    fixture.update(ready=False,targets=[])
+    render(fixture,'OPERATE',qa/'ui-preview-offline.png')
+    print('PASS: all four pages, minimum size, and offline preview fit without widget overlaps')
+
+
+if __name__=='__main__':
+    main()

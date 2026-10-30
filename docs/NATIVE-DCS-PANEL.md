@@ -55,9 +55,18 @@ pairing, pinned TLS, and pilot isolation are reused. The relay console and nativ
 panel show the pairing command when needed.
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
-that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on MAIN,
-TARGETS, RWR and ADVANCED. `*` marks active settings; `[X]` marks selected targets.
+that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
+**OPERATE**, **EMITTERS**, **CONFIGURE** and **DISPLAY**. Highlighted controls
+show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
+
+Start in OPERATE for transmission, power and pod strategy. **SELECT EMITTERS**
+requests manual targeting and opens EMITTERS; rows become clickable after the
+server confirms manual mode. Empty lists, selection counts and page navigation
+explain the targeting state. CONFIGURE contains pod loadout, band and coverage.
+DISPLAY contains RWR/HTS, markers, messages and in-game status presentation.
+Resetting jammer settings requires a second click within five seconds.
+See [UI layout previews](UI-REDESIGN.md).
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
@@ -75,7 +84,7 @@ mission, firewall or mission-sandbox changes are required. Commands are not retr
 
 ## VR-PC acceptance
 
-Show the panel in a mission and click MAIN/TARGETS with the DCS cursor. Confirm
+Show the panel in a mission and click OPERATE/EMITTERS with the DCS cursor. Confirm
 DCS stays in the foreground, no cockpit switch also operates, and a real status
 change returns. Resize using horizontal/vertical edges and corners, check that
 text and controls scale together and remain clickable, then try Reset size.

@@ -26,7 +26,8 @@ if (Test-Path -LiteralPath $keyPath) {
 }
 foreach ($entry in @(
   @{Source='dcs\Growler_NativePanel.lua'; Target=(Join-Path $hooksFolder 'Growler_NativePanel.lua')},
-  @{Source='dcs\Growler_NativePanel.dlg'; Target=(Join-Path $panelFolder 'Growler_NativePanel.dlg')}
+  @{Source='dcs\Growler_NativePanel.dlg'; Target=(Join-Path $panelFolder 'Growler_NativePanel.dlg')},
+  @{Source='dcs\Growler_NativeTheme.lua'; Target=(Join-Path $panelFolder 'Growler_NativeTheme.lua')}
 )) {
   if (Test-Path -LiteralPath $entry.Target) {
     Copy-Item -LiteralPath $entry.Target -Destination (Join-Path $backupFolder ($stamp + '.' + (Split-Path -Leaf $entry.Target)))
