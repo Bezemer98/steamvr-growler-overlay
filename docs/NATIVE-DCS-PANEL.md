@@ -107,3 +107,8 @@ with content hidden and mouse hit-testing disabled. Pulling Lua/layout updates
 requires rerunning the client installer and restarting DCS. The optional
 `test_dcs_dialog_loader.py` check uses installed DCS loader files; set
 `GROWLER_DCS_ROOT` to your installation path to run it on another machine.
+
+The MAP tab offers **BG: CLEAN / TERRAIN** and **LOCATION: OFF / ON**.
+Both options use the existing tactical positions; this renderer update needs
+only a VR-PC reinstall when the map server adapter is already active. Terrain
+failure falls back to the clean grid. See [tactical map details](TACTICAL-MAP.md).

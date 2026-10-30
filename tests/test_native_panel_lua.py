@@ -14,11 +14,14 @@ class NativePanelLuaTests(unittest.TestCase):
             return 'encoded'
         self.lua.globals().encode = encode
         self.lua.globals().themePath = str(Path('dcs/Growler_NativeTheme.lua').resolve()).replace('\\','/')
+        self.lua.globals().rendererPath = str(Path('dcs/Growler_MapRenderer.lua').resolve()).replace('\\','/')
         self.lua.globals().mapPath = str(Path('dcs/Growler_TacticalMap.lua').resolve()).replace('\\','/')
         self.lua.execute('''
           local realLoadfile=loadfile
           loadfile=function(path,...)
             if path:find('Growler_NativeTheme.lua',1,true) then return realLoadfile(themePath) end
+            if path:find('Growler_MapRenderer.lua',1,true) then return realLoadfile(rendererPath) end
+            if path=='MissionEditor/data/NewMap/Classifier.lua' then return function() return {layers={}} end end
             if path:find('Growler_TacticalMap.lua',1,true) then return realLoadfile(mapPath) end
             return realLoadfile(path,...)
           end
@@ -36,6 +39,9 @@ class NativePanelLuaTests(unittest.TestCase):
             end
             function w:setSkin(skin) self.skin=skin end
             function w:setBounds(x,y,width,height) self.bounds={x=x,y=y,w=width,h=height} end
+            function w:setAngle(a) self.angle=a end
+            function w:setPivotPoint(x,y) self.pivot={x,y} end
+            function w:getWidgetIndex(item) for i,v in ipairs(widgets) do if v==item then return i-1 end end end
             function w:getSize() return self.width,self.height end
             function w:setSize(width,height)
               self.width=width; self.height=height
@@ -69,19 +75,28 @@ class NativePanelLuaTests(unittest.TestCase):
             end
           }
           package.loaded.Skin={getSkin=function() return {} end}
-          package.loaded.OverlayWidget={new=function()
-            local w=makeWidget('map'); w.kind='OverlayWidget'; w.lines={}; w.captions={}
-            function w:clearLines() self.lines={} end
-            function w:clearCaptions() self.captions={} end
-            function w:setCaptionFont(font,size) self.captionSize=size end
-            function w:addLine(x1,y1,x2,y2,color)
-              self.lines[#self.lines+1]={x1=x1,y1=y1,x2=x2,y2=y2,color=color}
-            end
-            function w:addCaption(text,x,y,color)
-              self.captions[#self.captions+1]={text=text,x=x,y=y,color=color}
-            end
+          package.loaded.OverlayWidget={new=function() error('Old OverlayWidget API must not be used') end}
+          package.loaded.GUIMapView={new=function()
+            local w=makeWidget('terrain'); w.kind='GUIMapView'; w.widget=w
+            function w:removeMouseCallbacks() self.mouseRemoved=true end
+            function w:loadClassifier() end
+            function w:setMapBounds() end
+            function w:initEDTerrainGraphics() end
+            function w:setMapMode(mode) self.mode=mode end
+            function w:showLayer() end
+            function w:setCamera(n,e) self.n=n; self.e=e end
+            function w:setScale(s) self.scale=s end
+            function w:getScale() return self.scale end
             return w
           end}
+          package.loaded.gui_map={GetMapPoint=function(w,x,y)
+            local mpp=w.scale/w.bounds.w
+            local offset=badProjection and 100000 or 0
+            return w.n+(w.bounds.h/2-y)*mpp+offset,w.e+(x-w.bounds.w/2)*mpp
+          end}
+          package.loaded.terrain={
+            GetTerrainConfig=function(key) return {-1000000,0,1000000} end,
+            convertMetersToLatLon=function(n,e) return 40+n/111000,30+e/111000 end}
           function findButton(label)
             for _,w in ipairs(widgets) do if w.kind=='Button' and w.text==label then return w end end
             error('Button missing: '..label)
@@ -267,10 +282,54 @@ class NativePanelLuaTests(unittest.TestCase):
                               'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':True}]})
         self.lua.execute("window.hotkey(); findButton('MAP').click(); window:setSize(990,720)")
         self.assertEqual(self.lua.eval("findButton('1').bounds.w"),33)
-        overlay=next(w for _,w in self.lua.globals().widgets.items() if w['kind']=='OverlayWidget')
-        self.assertGreater(len(overlay['lines']),0)
-        self.assertEqual(overlay['bounds']['w'],930)
+        lines=[w for _,w in self.lua.globals().widgets.items() if w['_mapLine'] and w['visible']]
+        self.assertGreater(len(lines),0)
+        self.assertTrue(all(w['skin']['skinData']['states']['released'][1]['picture']['file'].endswith('Growler_MapPixel.png') for w in lines))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(tactical={'available':False,'message':'Stale positions'})
-        self.assertEqual(len(overlay['lines']),0)
+        self.assertTrue(all(not w['visible'] for w in lines))
         self.assertFalse(self.lua.eval("findButton('1').visible"))
+
+    def test_clean_terrain_toggle_preserves_alignment_and_does_not_send_commands(self):
+        self.update(tactical={'available':True,'ownship':{'northM':1000,'eastM':2000},
+                              'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':True}]})
+        self.lua.execute("window.hotkey(); findButton('MAP').click()")
+        count=len(self.requests)
+        self.lua.execute("findButton('BG: CLEAN').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('BG: TERRAIN')"))
+        view=next(w for _,w in self.lua.globals().widgets.items() if w['kind']=='GUIMapView')
+        self.assertTrue(view['visible'])
+        self.assertTrue(view['mouseRemoved'])
+        self.assertEqual(view['mode'],'map')
+        self.assertEqual(view['n'],1000)
+        self.assertEqual(view['e'],2000)
+        self.lua.execute("window:setSize(990,720)")
+        self.assertEqual(view['bounds']['w'],930)
+        self.lua.execute("findButton('OPERATE').click()")
+        self.assertFalse(view['visible'])
+        self.lua.execute("findButton('MAP').click(); findButton('BG: TERRAIN').click()")
+        self.assertFalse(view['visible'])
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute('hook.onMissionLoadBegin()')
+        self.assertTrue(view['destroyed'])
+
+    def test_failed_terrain_falls_back_to_clean_and_can_be_retried(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]})
+        self.lua.execute("window.hotkey(); findButton('MAP').click(); badProjection=true; findButton('BG: CLEAN').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('BG: CLEAN')"))
+        self.assertTrue(any('Terrain unavailable; using clean grid' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("badProjection=false; findButton('BG: CLEAN').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('BG: TERRAIN')"))
+
+    def test_location_toggle_shows_inspected_transmitter_and_handles_no_terrain_conversion(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},
+            'contacts':[{'name':'Site','northM':111000,'eastM':222000,'selected':True},
+                        {'name':'Site 2','northM':-111000,'eastM':-222000,'selected':False}]})
+        self.lua.execute("window.hotkey(); findButton('MAP').click(); findButton('LOCATION: OFF').click()")
+        self.assertTrue(any('N 41.00000  E 32.00000' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('2').click()")
+        self.assertTrue(any('N 39.00000  E 28.00000' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("package.loaded.terrain.convertMetersToLatLon=nil; findButton('1').click()")
+        self.assertTrue(any('DCS GRID X 111000 / Z 222000 m' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('LOCATION: ON').click()")
+        self.assertFalse(any('DCS GRID X' in str(w['text']) for _,w in self.lua.globals().widgets.items()))

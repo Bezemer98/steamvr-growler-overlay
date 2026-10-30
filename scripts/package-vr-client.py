@@ -15,7 +15,7 @@ def main():
                  "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1",
                  "dcs/Growler_NativePanel.lua", "dcs/Growler_NativePanel.dlg",
                  "dcs/Growler_NativeTheme.lua",
-                 "dcs/Growler_TacticalMap.lua",
+                 "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapPixel.png",
                  "scripts/install-native-panel.ps1"):
         files.append((root / name, name))
     # Keep the package's existing entry-point guides, plus docs at their repo

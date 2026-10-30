@@ -18,7 +18,9 @@ local function boot()
   local running, paused, shown, ready = false, false, false, false
   local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
-  local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton
+  local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton, mapRenderer
+  local backgroundButton, locationButton
+  local terrainWanted, locationWanted = false, false
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapRangeIndex, mapFocus, mapSelection = 4, nil, ''
   local mapButtons, mapMarkers = {}, {}
@@ -83,11 +85,12 @@ local function boot()
 
   local function setPage(name)
     page = name
+    if mapOverlay then mapOverlay:hide() end
     for _, entry in ipairs(groups) do
       local visible=shown and (entry.page == nil or entry.page == page)
       if entry.targetIndex then visible=visible and targets[(targetPage-1)*8+entry.targetIndex]~=nil end
       if entry.empty then visible=visible and #targets==0 end
-      if entry.mapMarker then visible=false end
+      if entry.mapMarker or entry.mapDynamic then visible=false end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
@@ -195,22 +198,28 @@ local function boot()
     mapMessage:setText(mapError or scene.message)
     mapDetail:setText(scene.detail or 'Select an emitter for jamming, then open MAP. Markers inspect positions only.')
     if not mapOverlay then return end
-    local colors={grid={r=.20,g=.29,b=.34,a=1},muted={r=.60,g=.68,b=.74,a=1},
-                  own={r=.35,g=.80,b=1,a=1},selected={r=.31,g=.87,b=.69,a=1}}
-    local ok,err=pcall(function()
-      mapOverlay:clearLines(); mapOverlay:clearCaptions()
-      mapOverlay:setCaptionFont('DejaVuLGCSansCondensed-Bold.ttf',math.floor(12*currentScale+.5))
-      for _,line in ipairs(scene.lines) do
-        mapOverlay:addLine(line.x1*currentScale,line.y1*currentScale,line.x2*currentScale,line.y2*currentScale,colors[line.role])
-      end
-      for _,label in ipairs(scene.labels) do
-        mapOverlay:addCaption(label.text,label.x*currentScale,label.y*currentScale,colors[label.role],{r=0,g=0,b=0,a=0})
-      end
-    end)
-    if not ok then
-      local message='Map renderer unavailable: '..tostring(err):sub(1,300)
+    local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
+    if not drawn then
+      mapOverlay:hide()
+      local message='Map drawing failed: '..tostring(drawError):sub(1,180)
       if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
-      mapError=message; mapMessage:setText(message); return
+      mapError=message; mapMessage:setText(message)
+    end
+    if terrainWanted and scene.available then
+      local ok,err=mapOverlay:background(mapData,tactical.ranges[mapRangeIndex],currentScale)
+      if not ok then
+        terrainWanted=false
+        mapError='Terrain unavailable; using clean grid. '..tostring(err):sub(1,160)
+        log.write('GrowlerNativePanel',log.ERROR,mapError)
+        mapMessage:setText(mapError)
+      end
+    end
+    backgroundButton:setText(terrainWanted and 'BG: TERRAIN' or 'BG: CLEAN')
+    style(backgroundButton,'button',terrainWanted)
+    locationButton:setText(locationWanted and 'LOCATION: ON' or 'LOCATION: OFF')
+    style(locationButton,'button',locationWanted)
+    if locationWanted and scene.focused then
+      mapDetail:setText(scene.detail..'\n'..mapRenderer.location(scene.focused))
     end
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
@@ -340,7 +349,11 @@ local function boot()
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
 
-    widget('Static','TACTICAL MAP  /  AIRCRAFT CENTERED',20,206,620,22,'MAP','section')
+    widget('Static','TACTICAL MAP / GRID NORTH',20,206,302,22,'MAP','section')
+    locationButton=widget('Button','LOCATION: OFF',330,202,152,28,'MAP')
+    backgroundButton=widget('Button','BG: CLEAN',490,202,150,28,'MAP')
+    locationButton:addChangeCallback(function() locationWanted=not locationWanted; renderMap() end)
+    backgroundButton:addChangeCallback(function() terrainWanted=not terrainWanted; mapError=nil; renderMap() end)
     mapMessage=widget('Static','Waiting for tactical positions',20,230,620,22,'MAP','muted')
     local zoomOut=widget('Button','-',20,258,44,28,'MAP')
     mapRangeLabel=widget('Static','50 nm outer ring',72,258,160,28,'MAP','body')
@@ -352,17 +365,13 @@ local function boot()
     mapFitButton:addChangeCallback(function() mapRangeIndex=tactical.fit(mapData); renderMap() end)
     local canvas=widget('Static','',20,296,620,286,'MAP','plot')
     canvas._mapLayer=true
-    local overlayOk,overlayErr=pcall(function()
-      mapOverlay=require('OverlayWidget').new()
-      mapOverlay:setBounds(20,296,620,286)
-      window:insertWidget(mapOverlay)
-      groups[#groups+1]={item=mapOverlay,page='MAP',bounds={20,296,620,286}}
-      mapOverlay._mapLayer=true
-    end)
-    if not overlayOk then
-      if mapOverlay then pcall(function() mapOverlay:destroy() end) end
-      mapOverlay=nil; mapError='Map renderer unavailable: '..tostring(overlayErr):sub(1,250)
-    end
+    mapRenderer=assert(loadfile(base..'Growler_MapRenderer.lua'))()
+    mapOverlay=mapRenderer.new(window,canvas,function()
+      local item=widget('Static','',20,296,1,1,'MAP','muted')
+      item._mapLayer=true; byWidget[item].mapDynamic=true
+      item:setVisible(false)
+      return item
+    end,base)
     for i=1,12 do
       local index=i
       local button=widget('Button',tostring(i),20,296,22,22,'MAP')
@@ -418,13 +427,15 @@ local function boot()
       if message ~= uiError then log.write('GrowlerNativePanel',log.ERROR,'GUI creation failed: '..message) end
       uiError = message
       if window then pcall(function() window:destroy() end) end
-      window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}; mapButtons={}; mapOverlay=nil
+      window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}; mapButtons={}; mapOverlay=nil; mapError=nil
     end
   end
 
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
+    if mapOverlay then mapOverlay:resetTerrain() end
+    mapError=nil; mapFocus=nil; mapSelection=''
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end

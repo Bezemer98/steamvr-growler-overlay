@@ -11,7 +11,8 @@ preserved. All existing named actions and values remain accessible.
 - **CONFIGURE:** loadout, band and coverage directions.
 - **DISPLAY:** RWR/HTS feed, marker behavior, status display and message detail.
 - **MAP:** ownship-centered tactical grid, selected emitter positions, range
-  rings, zoom/fit, and read-only marker inspection. See [server/client map setup](TACTICAL-MAP.md).
+  rings, zoom/fit, read-only marker inspection, a clean/terrain background toggle,
+  and optional transmitter coordinates. See [server/client map setup](TACTICAL-MAP.md).
 
 The persistent header shows slot/link readiness, emission state, heat and pod
 allocation. `TRANSMIT ENABLED` describes the script's transmission setting;

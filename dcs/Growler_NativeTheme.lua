@@ -19,6 +19,9 @@ function theme.skin(kind, role, selected)
   local isButton = kind=='Button'
   local size = ({title=23,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
   local color = (role=='muted' or role=='section') and colors.muted or colors.text
+  if role=='mapown' then color='0x59ccffff' end
+  if role=='mapselected' then color=colors.accent end
+  if role=='mapmuted' then color=colors.muted end
   if role=='good' then color=colors.accent end
   if role=='warning' then color=colors.warning end
   local fill, border = colors.surface, colors.border
@@ -29,7 +32,7 @@ function theme.skin(kind, role, selected)
     local textColor = disabled and colors.disabled or color
     local data = {text={font='DejaVuLGCSansCondensed-Bold.ttf',fontSize=size,
       color=textColor,blur=0,shadowOffset={horz=0,vert=0},
-      horzAlign={type=isButton and 'middle' or 'min',offset=isButton and 0 or 8},
+      horzAlign={type=isButton and 'middle' or 'min',offset=(isButton or role:sub(1,3)=='map') and 0 or 8},
       vertAlign={type='middle'},lineHeight=0}}
     if isButton then
       data.bkg=background(disabled and '0x17212aff' or (hover and colors.hover or fill),

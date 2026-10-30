@@ -37,15 +37,9 @@ def render(fixture, page, output):
         b=widget['bounds']
         rect=QRect(b['x'],b['y']+header,b['w'],b['h'])
         assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height
-        if widget['kind']=='OverlayWidget':
-            for _,line in widget['lines'].items():
-                c=line['color']; painter.setPen(QColor.fromRgbF(c['r'],c['g'],c['b'],c['a']))
-                painter.drawLine(QPointF(rect.x()+line['x1'],rect.y()+line['y1']),QPointF(rect.x()+line['x2'],rect.y()+line['y2']))
-            font=QFont('Segoe UI'); font.setPixelSize(int(widget['captionSize'] or 12)); painter.setFont(font)
-            for _,label in widget['captions'].items():
-                c=label['color']; painter.setPen(QColor.fromRgbF(c['r'],c['g'],c['b'],c['a']))
-                painter.drawText(QRect(round(rect.x()+label['x']),round(rect.y()+label['y']),160,18),
-                                 Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignTop,label['text'])
+        if widget['_mapLine']:
+            line=widget['_mapLine']; painter.setPen(color(line['color']))
+            painter.drawLine(QPointF(line['x1'],line['y1']+header),QPointF(line['x2'],line['y2']+header))
             continue
         if not widget['_mapLayer']:
             for previous in visible:
