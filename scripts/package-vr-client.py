@@ -1,0 +1,32 @@
+"""Build the VR client from an explicit list; never include local credentials."""
+import json
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    profile = json.loads((root / "config/connection.lan.json").read_text(encoding="utf-8"))
+    if any(profile.get(key) for key in ("token", "pair_code", "ucid")):
+        raise ValueError("The shared LAN profile must not contain pilot credentials")
+    files = [(path, path.relative_to(root).as_posix())
+             for path in sorted((root / "overlay").glob("*.py"))]
+    for name in ("requirements.txt", "config/connection.lan.json",
+                 "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1"):
+        files.append((root / name, name))
+    # Keep the package's existing entry-point guides, plus docs at their repo
+    # paths so relative links in the guides continue to resolve.
+    for path in sorted((root / "docs").glob("*.md")):
+        files.append((path, "docs/" + path.name))
+    for name in ("CLIENT-INSTALL.md", "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
+        files.append((root / "docs" / name, name))
+    output = root / "dist" / "Growler-VR-client-LAN.zip"
+    output.parent.mkdir(exist_ok=True)
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for source, destination in files:
+            archive.write(source, destination)
+    print(f"Built {output} ({len(files)} files)")
+
+
+if __name__ == "__main__":
+    main()

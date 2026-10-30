@@ -91,6 +91,19 @@ means DCS is paused or not running a mission. `NOT READY` means its input API or
 saved disabled-device configuration could not be read. Physical VR mouse capture
 stays off until DCS acknowledges; the desktop mode remains usable without a hook.
 
+If the cockpit cursor disappears behind the board but still operates cockpit
+controls, the board is rendering without owning the physical mouse. With
+`INSTALL DCS HELPER`, close DCS and the overlay, run the installer above **from
+the same checkout you launch**, then restart both. The installer writes
+`config/input-gate.local.json`; the overlay reads that file at startup, so an
+already-running overlay must be restarted too. Looking at the board means
+pointing the center of your headset view at it; this uses head direction, not
+eye tracking. The green ring is the overlay's own cursor after capture.
+
+The pre-helper client ZIPs do not contain this installer or the native input
+handoff. Use an updated Git checkout or the rebuilt `Growler-VR-client-LAN.zip`.
+Maintainers can rebuild it with `python scripts/package-vr-client.py`.
+
 NumPy is now a declared dependency alongside PyOpenGL; installing the requirements
 above addresses the `OpenGL.arrays.numpymodule.NumpyHandler` warning.
 

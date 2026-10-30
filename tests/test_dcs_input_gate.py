@@ -47,6 +47,37 @@ class InputGateTests(unittest.TestCase):
         self.ack(900)
         self.assertFalse(self.gate.update(True, now=10.02))
 
+    def test_quick_recapture_requires_a_new_capture_ack(self):
+        self.gate.update(True, now=10)
+        self.ack(1)
+        self.assertTrue(self.gate.update(True, now=10.02))
+        self.assertFalse(self.gate.update(False, now=10.03))
+        self.assertFalse(self.gate.update(True, now=10.04))
+        self.ack(2, "RELEASED")
+        self.assertFalse(self.gate.update(True, now=10.05))
+        self.ack(3)
+        self.assertTrue(self.gate.update(True, now=10.06))
+
+    def test_capture_reply_delayed_across_release_is_ignored(self):
+        self.gate.update(True, now=10)
+        self.gate.update(False, now=10.01)
+        self.gate.update(True, now=10.02)
+        self.ack(1)
+        self.assertFalse(self.gate.update(True, now=10.03))
+
+    def test_reply_for_an_expired_request_cannot_renew_capture(self):
+        self.gate.update(True, now=10)
+        self.ack(1)
+        self.assertFalse(self.gate.update(True, now=10.5))
+        self.ack(2)
+        self.assertTrue(self.gate.update(True, now=10.52))
+
+    def test_reply_freshness_is_measured_from_request_time(self):
+        self.gate.update(True, now=10)
+        self.ack(1)
+        self.assertTrue(self.gate.update(True, now=10.3))
+        self.assertFalse(self.gate.update(True, now=10.41))
+
     def test_paused_dcs_does_not_allow_capture(self):
         self.gate.update(True, now=10)
         self.ack(1, "PAUSED")
