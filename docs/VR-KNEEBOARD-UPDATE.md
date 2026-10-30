@@ -56,15 +56,17 @@ existing host, port and certificate fingerprint values.
 
 ## Physical mouse
 
-Look at the board to give it gaze focus. Move your normal physical mouse: a green
-ring marks its position on the board. Left click operates controls and the wheel
-scrolls lists. No VR controllers are required. Mouse position within the active
-DCS/overlay desktop window maps to the board, like a virtual monitor.
+Press **Ctrl+Shift+F10** while DCS has focus to capture the physical mouse.
+After DCS acknowledges the local helper handoff, a green ring starts in the
+panel's center. Left click operates controls and the wheel scrolls lists.
+Press the shortcut again or middle-click to return input to DCS. A HOTAS button
+can be mapped to this keyboard chord; direct joystick binding is not implemented.
 
-Clicks and scroll are consumed only while your head points at the board and DCS
-or this app owns the foreground window. Look away to give normal clicks back to
-DCS. Movement itself is not blocked. Alt-tabbing to another application releases
-focus. The hook records no input and is removed when the overlay closes.
+Capture no longer depends on where you point your head. Movement, clicks and
+scroll are consumed while captured. Alt-tabbing to another application releases
+capture. The hook records no input and is removed when the overlay closes.
+See [VR mouse controls](VR-MOUSE-CONTROLS.md) for the required client helper,
+recovery behavior, and optional `--vr-mouse-mode gaze` compatibility mode.
 
 ## Rendering and verification
 

@@ -5,8 +5,10 @@ foreground app while the mouse operates the board; no VR controllers are needed.
 
 ## Use in DCS / SteamVR
 
-1. Look at the kneeboard and wait for **VR MOUSE · CAPTURED**. A green ring shows
-   the pointer. DCS must acknowledge the local mouse handoff first.
+1. With DCS in the foreground and mouse buttons released, press
+   **Ctrl+Shift+F10** to capture the mouse. Wait for **VR MOUSE · CAPTURED**.
+   A green ring starts in the center of the panel. DCS must acknowledge the
+   local mouse handoff first. Your head direction does not activate capture.
 2. Move the physical mouse and left-click buttons/tabs as in the desktop panel.
 3. Scroll over a list to scroll that list.
 4. Hold the left mouse button on the **top title bar** and move the mouse to
@@ -16,10 +18,14 @@ foreground app while the mouse operates the board; no VR controllers are needed.
 6. Use the wheel over the title bar or resize grip for small size adjustments.
    Wheel input over controls/lists still scrolls normally.
 
-The panel remains fixed when you turn your head. During a layout drag, capture
-continues if the board moves outside the center of your gaze, until you release
-the button. Layout handles never invoke jammer commands. Alt-tabbing away from
-DCS/the overlay or hiding the panel releases focus/cancels manipulation.
+The panel remains fixed when you turn your head, and capture stays active even
+when you look away. Press **Ctrl+Shift+F10** again to return the mouse to DCS.
+Map a HOTAS button to that keyboard chord in your controller's mapping software
+if you prefer a physical button; direct joystick binding is not implemented.
+The shortcut is registered globally, so the overlay window need not have focus.
+Do not also bind this chord to a DCS action. Layout handles never invoke jammer
+commands. Alt-tabbing away from DCS/the overlay or hiding the panel releases
+focus/cancels manipulation.
 
 The cursor moves privately on the board while Windows mouse movement, buttons
 and wheel are consumed. The DCS client hook also disables only DCS mouse devices
@@ -28,11 +34,20 @@ ordinary window messages. DCS retains keyboard focus; keyboard/HOTAS devices
 are untouched. The OS cursor returns to its previous position on release.
 
 **Middle-click releases the mouse immediately**, without clicking a panel control.
-Look away before looking back to capture again. Looking away, alt-tabbing, hiding
-the board, pausing DCS or closing the app also releases input. The DCS helper
+Press the shortcut to capture again; looking away is not required. Alt-tabbing,
+hiding the board, losing headset tracking, pausing DCS or closing the app also
+releases input. After active capture is interrupted, press the shortcut again
+to recapture. The DCS helper
 restores devices when its 750 ms heartbeat lease expires, including after an app
 crash. A paused/frozen DCS resumes restoration when its callback loop runs again.
 Previously disabled devices stay disabled. Saved DCS input settings are not edited.
+
+For the previous automatic head-direction behavior, launch with
+`--vr-mouse-mode gaze`. In that optional mode, pointing your headset at the board
+captures and looking away releases; after middle-click, look away before trying
+again. The global capture shortcut is only registered in the default toggle mode.
+If another application owns Ctrl+Shift+F10, startup reports a shortcut conflict;
+close that application or use gaze mode.
 
 ## Saved layout and recovery
 
@@ -96,9 +111,10 @@ controls, the board is rendering without owning the physical mouse. With
 `INSTALL DCS HELPER`, close DCS and the overlay, run the installer above **from
 the same checkout you launch**, then restart both. The installer writes
 `config/input-gate.local.json`; the overlay reads that file at startup, so an
-already-running overlay must be restarted too. Looking at the board means
-pointing the center of your headset view at it; this uses head direction, not
-eye tracking. The green ring is the overlay's own cursor after capture.
+already-running overlay must be restarted too. In the default button mode, press
+Ctrl+Shift+F10 after restarting. The green ring is the overlay's own cursor after
+capture. `FOCUS DCS WINDOW` means the foreground app is not DCS/the overlay;
+`RELEASE MOUSE BUTTONS` means an existing mouse press is delaying handoff.
 
 The pre-helper client ZIPs do not contain this installer or the native input
 handoff. Use an updated Git checkout or the rebuilt `Growler-VR-client-LAN.zip`.
@@ -109,10 +125,11 @@ above addresses the `OpenGL.arrays.numpymodule.NumpyHandler` warning.
 
 ## VR-PC acceptance check
 
-With DCS in the foreground, look at the board until **CAPTURED** appears. Click a
+With DCS in the foreground, press Ctrl+Shift+F10 once and wait for **CAPTURED**. Click a
 tab and scroll a list; confirm the cockpit does not also react or move. Drag the
-title bar and resize grip. Middle-click or look away and confirm the cockpit mouse
-works again. Repeat after pausing/resuming DCS and closing the overlay. Finally,
+title bar and resize grip. Look away and verify capture continues. Press the
+shortcut again or middle-click and confirm the cockpit mouse works again.
+Repeat after pausing/resuming DCS and closing the overlay. Finally,
 stop the overlay process while captured and verify DCS mouse input returns after
 the short watchdog lease. These checks require the actual VR client/headset.
 

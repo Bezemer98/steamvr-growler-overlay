@@ -8,6 +8,8 @@ For sharing updates between the server and VR PC, see the
 
 The SteamVR panel supports physical mouse controls, title-bar dragging, a corner
 resize grip, and saved per-PC layout. See [VR mouse controls](docs/VR-MOUSE-CONTROLS.md).
+Press **Ctrl+Shift+F10** to toggle mouse capture while DCS has focus, or map a
+HOTAS button to that chord. Capture no longer requires aiming your head at the panel.
 
 ## Goal
 

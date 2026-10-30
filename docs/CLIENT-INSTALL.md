@@ -45,7 +45,9 @@ config\connection.lan.pilot.local.json private; do not share it with other pilot
 This is a development build; live DCS/SteamVR validation is still required.
 
 The current client uses a small tracking-space kneeboard with a persistent GPU
-texture and physical mouse support. Look down/right to find it and look at it
-and wait for **VR MOUSE · CAPTURED** before clicking/scrolling. Middle-click or
-look away to return the mouse to DCS. See VR-KNEEBOARD-UPDATE.md in the package for
+texture and physical mouse support. Look down/right to find it. Press
+**Ctrl+Shift+F10** and wait for **VR MOUSE · CAPTURED** before clicking/scrolling.
+Press the shortcut again or middle-click to return the mouse to DCS. You can
+map a HOTAS button to that keyboard chord. Head direction does not control
+capture in the default mode. See VR-KNEEBOARD-UPDATE.md in the package for
 placement, recentering and update instructions.

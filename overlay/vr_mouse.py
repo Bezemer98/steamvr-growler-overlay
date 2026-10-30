@@ -1,8 +1,8 @@
-"""Exclusive Windows mouse routing for a gaze-focused kneeboard.
+"""Exclusive Windows mouse routing for a button- or gaze-activated kneeboard.
 
 The hook queues short input records only. Qt dispatch happens in the regular
 overlay timer. A virtual cursor keeps moving while the OS cursor is suppressed.
-No input is logged. Middle-click releases capture until you look away.
+No input is logged. Middle-click releases capture.
 """
 import ctypes
 from ctypes import wintypes
@@ -21,11 +21,14 @@ class PhysicalMouse:
     RIGHT_DOWN, RIGHT_UP, MIDDLE_DOWN, MIDDLE_UP = 0x0204, 0x0205, 0x0207, 0x0208
     X_DOWN, X_UP, H_WHEEL = 0x020B, 0x020C, 0x020E
 
-    def __init__(self, gate=None):
+    def __init__(self, gate=None, activation="toggle"):
         if os.name != "nt":
             raise RuntimeError("Physical VR mouse input currently requires Windows")
         self.events = deque(maxlen=256)
         self._gate = gate
+        self._activation = activation
+        self._manual_requested = False
+        self._focus_hint = ""
         self.active = False
         self._pressed = False
         self._foreground = None
@@ -61,7 +64,14 @@ class PhysicalMouse:
         if not self._hook:
             raise ctypes.WinError(ctypes.get_last_error())
 
-    def focus(self, gaze_inside):
+    def toggle_capture(self):
+        if self.active or self._manual_requested:
+            self.release_until_lookaway()
+        else:
+            self._release_latch = False
+            self._manual_requested = True
+
+    def focus(self, eligible):
         hwnd = self._user.GetForegroundWindow()
         if hwnd != self._foreground:
             self._foreground = hwnd
@@ -79,13 +89,20 @@ class PhysicalMouse:
                     finally:
                         self._kernel.CloseHandle(process)
             self._foreground_allowed = allowed
-        if not gaze_inside:
+        if not self._foreground_allowed:
+            self._manual_requested = False
+        if not eligible and self._activation == "gaze":
             self._release_latch = False
-        wanted = bool(gaze_inside and self._foreground_allowed and not self._release_latch)
+        requested = self._manual_requested if self._activation == "toggle" else True
+        wanted = bool(eligible and requested and self._foreground_allowed and not self._release_latch)
+        self._focus_hint = ""
+        if eligible and not self._foreground_allowed:
+            self._focus_hint = "FOCUS DCS WINDOW"
         if wanted and not self.active and any(
             self._user.GetAsyncKeyState(key) & 0x8000 for key in (1, 2, 4, 5, 6)
         ):
             wanted = False  # Let buttons already held in DCS finish before handoff.
+            self._focus_hint = "RELEASE MOUSE BUTTONS"
         if self._gate is not None:
             wanted = self._gate.update(wanted)
         if wanted and not self.active:
@@ -97,9 +114,9 @@ class PhysicalMouse:
                 self._capture_bounds = (origin.x, origin.y,
                                         origin.x + max(1, rect.right - rect.left) - 1,
                                         origin.y + max(1, rect.bottom - rect.top) - 1)
-                self._virtual_point = self._clamp_virtual(point.x, point.y)
                 self._restore_point = (point.x, point.y)
                 left, top, right, bottom = self._capture_bounds
+                self._virtual_point = ((left + right) // 2, (top + bottom) // 2)
                 # A fixed anchor at a screen edge would lose motion in that
                 # direction. Center only after DCS acknowledged the handoff.
                 if not self._user.SetCursorPos((left + right) // 2, (top + bottom) // 2):
@@ -109,6 +126,7 @@ class PhysicalMouse:
             if not wanted:
                 self.release_until_lookaway()
         if self.active and not wanted:
+            self._manual_requested = False  # Resume only after another button press.
             self._restore_cursor()
             self.events.clear()
             if self._pressed:
@@ -127,6 +145,7 @@ class PhysicalMouse:
 
     def release_until_lookaway(self):
         self.active = False
+        self._manual_requested = False
         self._restore_cursor()
         self._release_latch = True
         if self._gate is not None:
@@ -142,8 +161,12 @@ class PhysicalMouse:
             return "VR MOUSE · CAPTURED"
         if self._release_latch:
             return "VR MOUSE · RELEASED"
+        if self._focus_hint:
+            return "VR MOUSE · " + self._focus_hint
         if self._gate is not None and self._gate.status not in ("RELEASED", "CAPTURED"):
             return "VR MOUSE · " + self._gate.status.replace("_", " ")
+        if self._activation == "toggle" and not self._manual_requested:
+            return "VR MOUSE · CTRL+SHIFT+F10"
         return "VR MOUSE · DCS"
 
     def panel_point(self, width, height, screen_point=None):
@@ -214,6 +237,7 @@ class PhysicalMouse:
                     return 1
         except Exception:
             self.active = False  # Fail open rather than leave an unusable mouse capture.
+            self._manual_requested = False
             self._release_latch = True  # Next regular poll also releases the DCS lease.
         return self._user.CallNextHookEx(self._hook, code, message, data)
 

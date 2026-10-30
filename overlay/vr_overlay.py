@@ -18,9 +18,14 @@ from .dcs_input_gate import DcsInputGate
 
 class SteamVrOverlay:
     def __init__(self, panel: QWidget, settings: dict | None = None,
-                 layout_file: Path | None = None, input_gate_file: Path | None = None) -> None:
+                 layout_file: Path | None = None, input_gate_file: Path | None = None,
+                 mouse_mode: str = "toggle") -> None:
         import openvr
 
+        if mouse_mode not in ("toggle", "gaze"):
+            raise ValueError("VR mouse mode must be toggle or gaze")
+        self._mouse_mode = mouse_mode
+        self._hotkey = None
         self.openvr = openvr
         self.panel = panel
         self.settings = placement_settings(settings)
@@ -57,7 +62,10 @@ class SteamVrOverlay:
             self.overlay_api.setOverlayTextureBounds(self.handle, bounds)
             self._texture = OverlayTexture()
             self._input_gate = DcsInputGate(input_gate_file)
-            self._mouse = PhysicalMouse(self._input_gate)
+            self._mouse = PhysicalMouse(self._input_gate, activation=mouse_mode)
+            if mouse_mode == "toggle":
+                from .vr_hotkey import CaptureHotkey
+                self._hotkey = CaptureHotkey(self.toggle_mouse_capture)
             self.recenter()
             self.update_texture()
             if self._anchored:
@@ -147,10 +155,12 @@ class SteamVrOverlay:
 
     def _poll_physical_mouse(self):
         inside = False
+        tracking = False
         if self._anchored and self._visible:
             poses = self.system.getDeviceToAbsoluteTrackingPose(self._origin, 0.0, [])
             pose = poses[self.openvr.k_unTrackedDeviceIndex_Hmd]
-            if pose.bPoseIsValid:
+            tracking = bool(pose.bPoseIsValid and pose.bDeviceIsConnected)
+            if tracking and self._mouse_mode == "gaze":
                 m = pose.mDeviceToAbsoluteTracking.m
                 params = self.openvr.VROverlayIntersectionParams_t()
                 params.eOrigin = self._origin
@@ -158,7 +168,8 @@ class SteamVrOverlay:
                     params.vSource.v[i] = m[i][3]
                     params.vDirection.v[i] = -m[i][2]
                 inside, _ = self.overlay_api.computeOverlayIntersection(self.handle, params)
-        self._mouse.focus(inside or self._manipulation is not None)
+        eligible = tracking if self._mouse_mode == "toggle" else inside or self._manipulation is not None
+        self._mouse.focus(eligible)
         if self._manipulation is not None and not self._mouse.active:
             self._manipulation = None
             self._save_layout()
@@ -195,6 +206,10 @@ class SteamVrOverlay:
     def release_mouse(self):
         self._mouse.release_until_lookaway()
         self._cancel_pointer()
+
+    def toggle_mouse_capture(self):
+        if self._visible and self._anchored and self._mouse_mode == "toggle":
+            self._mouse.toggle_capture()
 
     def _placement_role(self, x, y):
         target = self.panel.childAt(QPoint(int(x), int(y)))
@@ -294,6 +309,7 @@ class SteamVrOverlay:
             self._pressed_target = None
             self._mouse_pressed = False
             self._mouse_point = None
+            self._mouse.release_until_lookaway()
             self._mouse.focus(False)
         if visible and self._anchored:
             self.overlay_api.showOverlay(self.handle)
@@ -304,6 +320,8 @@ class SteamVrOverlay:
         if self._closed:
             return
         self._closed = True
+        if self._hotkey is not None:
+            self._hotkey.close()
         if self._manipulation is not None:
             self._manipulation = None
             try:

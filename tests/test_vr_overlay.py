@@ -57,10 +57,13 @@ class VrOverlayTests(unittest.TestCase):
         self.mouse = Mock(active=False)
         self.mouse.drain.return_value = []
         mouse_module.PhysicalMouse = Mock(return_value=self.mouse)
+        hotkey_module = ModuleType("overlay.vr_hotkey")
+        self.hotkey = Mock()
+        hotkey_module.CaptureHotkey = Mock(return_value=self.hotkey)
         modules = {"PySide6": ModuleType("PySide6"), "PySide6.QtCore": qt_core,
                    "PySide6.QtGui": qt_gui, "PySide6.QtWidgets": qt_widgets,
                    "openvr": self.openvr, "overlay.gl_texture": texture_module,
-                   "overlay.vr_mouse": mouse_module}
+                   "overlay.vr_mouse": mouse_module, "overlay.vr_hotkey": hotkey_module}
         self.modules = patch.dict(sys.modules, modules)
         self.modules.start()
         self.addCleanup(self.modules.stop)
@@ -91,6 +94,34 @@ class VrOverlayTests(unittest.TestCase):
         overlay.close()
         self.api.destroyOverlay.assert_called_once_with(158913789974)
         self.openvr.shutdown.assert_called_once()
+        self.hotkey.close.assert_called_once()
+
+    def test_default_toggle_capture_ignores_head_angle_but_requires_tracking(self):
+        overlay = self.overlay_class(self.panel)
+        overlay._poll_physical_mouse()
+        self.mouse.focus.assert_called_with(True)
+        self.api.computeOverlayIntersection.assert_not_called()
+        overlay.toggle_mouse_capture()
+        self.mouse.toggle_capture.assert_called_once()
+        self.head.bPoseIsValid = False
+        overlay._poll_physical_mouse()
+        self.mouse.focus.assert_called_with(False)
+        overlay.set_visible(False)
+        overlay.toggle_mouse_capture()
+        self.assertEqual(self.mouse.toggle_capture.call_count, 1)
+        self.mouse.release_until_lookaway.assert_called_once()
+        overlay.close()
+
+    def test_gaze_mode_retains_intersection_capture_without_hotkey(self):
+        overlay = self.overlay_class(self.panel, mouse_mode="gaze")
+        overlay._poll_physical_mouse()
+        self.mouse.focus.assert_called_with(False)
+        self.api.computeOverlayIntersection.assert_called_once()
+        self.api.computeOverlayIntersection.return_value = (True, None)
+        overlay._poll_physical_mouse()
+        self.mouse.focus.assert_called_with(True)
+        self.assertIsNone(overlay._hotkey)
+        overlay.close()
 
     def test_drag_header_moves_board_without_sending_jammer_click(self):
         overlay = self.overlay_class(self.panel)
@@ -122,7 +153,7 @@ class VrOverlayTests(unittest.TestCase):
         overlay.close()
 
     def test_drag_keeps_capture_outside_gaze_until_release(self):
-        overlay = self.overlay_class(self.panel)
+        overlay = self.overlay_class(self.panel, mouse_mode="gaze")
         overlay._placement_role = lambda x, y: "move" if y < 60 else None
         overlay._send_mouse = Mock()
         self.mouse.focus.side_effect = lambda allowed: setattr(self.mouse, "active", allowed)
@@ -192,6 +223,7 @@ class VrOverlayTests(unittest.TestCase):
             self.overlay_class(self.panel)
         self.api.destroyOverlay.assert_called_once_with(158913789974)
         self.openvr.shutdown.assert_called_once()
+        self.hotkey.close.assert_called_once()
 
     def test_head_movement_does_not_move_world_anchor_until_recenter(self):
         overlay = self.overlay_class(self.panel)

@@ -475,6 +475,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Growler EW SteamVR panel")
     parser.add_argument("--config", type=Path, required=True, help="private pilot JSON config")
     parser.add_argument("--desktop", action="store_true", help="show the UI without connecting to SteamVR")
+    parser.add_argument("--vr-mouse-mode", choices=("toggle", "gaze"), default="toggle",
+                        help="toggle with global Ctrl+Shift+F10 (default), or capture by head direction")
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
@@ -493,7 +495,8 @@ def main() -> int:
             from .vr_overlay import SteamVrOverlay
             overlay = SteamVrOverlay(panel, settings.get("vr"),
                                      args.config.with_name(args.config.stem + ".vr.local.json"),
-                                     args.config.with_name("input-gate.local.json"))
+                                     args.config.with_name("input-gate.local.json"),
+                                     mouse_mode=args.vr_mouse_mode)
             panel.attach_overlay(overlay)
         except Exception as exc:
             panel._set_message(f"SteamVR overlay unavailable: {exc}")
