@@ -89,7 +89,7 @@ class BridgeClient:
         sequence = self._sequence
         if kind == "SET":
             line = f"REQ|{sequence}|SET|{quote(action, safe='')}|{quote(value, safe='')}\n"
-        elif kind in ("STATUS", "TARGETS"):
+        elif kind in ("STATUS", "TARGETS", "MAP"):
             line = f"REQ|{sequence}|{kind}\n"
         else:
             raise BridgeError("Unsupported request")

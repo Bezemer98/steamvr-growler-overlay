@@ -15,15 +15,18 @@ def main():
                  "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1",
                  "dcs/Growler_NativePanel.lua", "dcs/Growler_NativePanel.dlg",
                  "dcs/Growler_NativeTheme.lua",
+                 "dcs/Growler_TacticalMap.lua",
                  "scripts/install-native-panel.ps1"):
         files.append((root / name, name))
     # Keep the package's existing entry-point guides, plus docs at their repo
     # paths so relative links in the guides continue to resolve.
     for path in sorted((root / "docs").glob("*.md")):
         files.append((path, "docs/" + path.name))
-    for name in ("ui-preview-operate.png", "ui-preview-emitters.png"):
+    for name in ("ui-preview-operate.png", "ui-preview-emitters.png", "ui-preview-map.png"):
         files.append((root / "docs" / name, "docs/" + name))
-    for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
+        files.append((root / "docs" / name, name))
+    for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "UI-REDESIGN.md", "TACTICAL-MAP.md",
+                 "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
         files.append((root / "docs" / name, name))
     output = root / "dist" / "Growler-VR-client-LAN.zip"
     output.parent.mkdir(exist_ok=True)

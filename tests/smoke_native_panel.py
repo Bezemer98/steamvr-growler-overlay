@@ -12,11 +12,15 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QTimer
 from overlay.native_panel import NativePanelRelay
 from overlay.worker import NetworkWorker
+from overlay.protocol import BridgeError
+
+old_server='--old-server' in sys.argv
 
 
 class Remote:
     xmit = False
     commands = []
+    map_attempts = 0
 
     def __init__(self, **kwargs): pass
     def connect(self): pass
@@ -27,7 +31,12 @@ class Remote:
             Remote.xmit = value == 'ON'
             return {'ok': True, 'message': 'Applied'}
         if kind == 'STATUS':
-            return {'ready': True, 'xmit': self.xmit}
+            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke'}
+        if kind=='MAP':
+            Remote.map_attempts+=1
+            if old_server: raise BridgeError('Unsupported request')
+            if Remote.map_attempts==1: raise BridgeError('Map temporarily unavailable')
+            return {'available':True,'unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
         return []
 
 
@@ -38,6 +47,7 @@ worker.link_changed.connect(relay.link_changed)
 worker.status_received.connect(relay.status_received)
 worker.targets_received.connect(relay.targets_received)
 worker.command_finished.connect(relay.command_finished)
+worker.map_received.connect(relay.map_received)
 client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 client.setblocking(False)
 endpoint = relay._socket.getsockname()
@@ -55,14 +65,16 @@ def tick():
     if relay.status.get('ready') and not sent:
         kind, sent = 'set', True
     client.sendto(json.dumps({'v':1,'token':'a'*64,'session':'smoke','id':sequence,
-                             'kind':kind,'action':'xmit','value':'ON'}).encode(), endpoint)
+                             'kind':kind,'action':'xmit','value':'ON','map_visible':True}).encode(), endpoint)
     for _ in range(16):
         try:
             raw, address = client.recvfrom(60000)
         except BlockingIOError:
             break
         response = json.loads(raw)
-        if response.get('status', {}).get('xmit') is True:
+        map_ok=(old_server and time.monotonic()-start>=1.5 and Remote.map_attempts==1 and response.get('map',{}).get('available') is False) or (
+            not old_server and response.get('map',{}).get('available') is True)
+        if response.get('status', {}).get('xmit') is True and map_ok:
             success = True
             app.quit()
     if time.monotonic()-start > 4:
@@ -81,7 +93,9 @@ try:
     assert Remote.commands == [('xmit', 'ON')], Remote.commands
     assert 'PySide6.QtWidgets' not in sys.modules, 'Windowless relay loaded desktop widgets'
     assert 'overlay.vr_mouse' not in sys.modules, 'Windowless relay loaded Windows mouse capture'
-    print('PASS: real Qt worker/signals + UDP command/state round trip; no desktop widgets or mouse capture')
+    assert Remote.map_attempts==1 if old_server else Remote.map_attempts>=2
+    print('PASS: real Qt/UDP controls with ' + ('unsupported MAP disabled after one probe' if old_server else
+          'tactical map round trip and temporary failure recovery') + '; no mouse capture')
 finally:
     worker.stop()
     relay.close()

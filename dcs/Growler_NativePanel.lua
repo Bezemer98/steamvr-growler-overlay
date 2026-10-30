@@ -18,6 +18,11 @@ local function boot()
   local running, paused, shown, ready = false, false, false, false
   local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
+  local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton
+  local mapData={available=false,message='Open MAP to request tactical positions'}
+  local mapRangeIndex, mapFocus, mapSelection = 4, nil, ''
+  local mapButtons, mapMarkers = {}, {}
+  local mapError, renderMap
   local normalSkin, hiddenSkin
   local baseWindowSkin
   local baseWidth, baseHeight = 660, 720
@@ -47,7 +52,8 @@ local function boot()
   local function send(kind, action, value)
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
-                     kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError}
+                     kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
+                     map_visible=shown and page=='MAP'}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -81,9 +87,11 @@ local function boot()
       local visible=shown and (entry.page == nil or entry.page == page)
       if entry.targetIndex then visible=visible and targets[(targetPage-1)*8+entry.targetIndex]~=nil end
       if entry.empty then visible=visible and #targets==0 end
+      if entry.mapMarker then visible=false end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
+    if renderMap then renderMap() end
   end
 
   local function setShown(value)
@@ -114,8 +122,9 @@ local function boot()
         local b = entry.bounds
         entry.item:setBounds(math.floor(b[1]*scale+0.5), math.floor(b[2]*scale+0.5),
                              math.floor(b[3]*scale+0.5), math.floor(b[4]*scale+0.5))
-        entry.item:setSkin(scaledSkin(entry.skin, scale))
+        if entry.skin then entry.item:setSkin(scaledSkin(entry.skin, scale)) end
       end
+      if renderMap then renderMap() end
     end)
     resizing = false
     if not ok then error(err) end
@@ -172,6 +181,50 @@ local function boot()
     end
   end
 
+  renderMap=function()
+    if not tactical or not mapMessage then return end
+    if not shown or page~='MAP' then return end
+    for _,button in ipairs(mapButtons) do button:setVisible(false) end
+    local selected=false
+    for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
+      if type(contact)=='table' and contact.selected then selected=true end
+    end
+    mapFitButton:setEnabled(selected and mapData.available==true)
+    mapRangeLabel:setText(string.format('%g nm outer ring',tactical.ranges[mapRangeIndex]))
+    local scene=tactical.scene(mapData,tactical.ranges[mapRangeIndex],mapFocus)
+    mapMessage:setText(mapError or scene.message)
+    mapDetail:setText(scene.detail or 'Select an emitter for jamming, then open MAP. Markers inspect positions only.')
+    if not mapOverlay then return end
+    local colors={grid={r=.20,g=.29,b=.34,a=1},muted={r=.60,g=.68,b=.74,a=1},
+                  own={r=.35,g=.80,b=1,a=1},selected={r=.31,g=.87,b=.69,a=1}}
+    local ok,err=pcall(function()
+      mapOverlay:clearLines(); mapOverlay:clearCaptions()
+      mapOverlay:setCaptionFont('DejaVuLGCSansCondensed-Bold.ttf',math.floor(12*currentScale+.5))
+      for _,line in ipairs(scene.lines) do
+        mapOverlay:addLine(line.x1*currentScale,line.y1*currentScale,line.x2*currentScale,line.y2*currentScale,colors[line.role])
+      end
+      for _,label in ipairs(scene.labels) do
+        mapOverlay:addCaption(label.text,label.x*currentScale,label.y*currentScale,colors[label.role],{r=0,g=0,b=0,a=0})
+      end
+    end)
+    if not ok then
+      local message='Map renderer unavailable: '..tostring(err):sub(1,300)
+      if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
+      mapError=message; mapMessage:setText(message); return
+    end
+    mapMarkers=scene.markers
+    for i,marker in ipairs(scene.markers) do
+      local button=mapButtons[i]
+      local bounds={20+marker.x-11,296+marker.y-11,22,22}
+      byWidget[button].bounds=bounds
+      button:setBounds(math.floor(bounds[1]*currentScale+.5),math.floor(bounds[2]*currentScale+.5),
+                       math.floor(22*currentScale+.5),math.floor(22*currentScale+.5))
+      button:setText(tostring(i)..(marker.offscale and '>' or ''))
+      button:setVisible(true)
+      style(button,'button',marker.selected)
+    end
+  end
+
   local function render()
     if not uiReady then return end
     if socket.gettime()>resetArmedUntil then resetArmedUntil=0 end
@@ -222,12 +275,14 @@ local function boot()
     emitterLabel:setText(#lines > 0 and ('JAMMING '..#jammed..'  |  '..table.concat(lines, ' / '))
       or (ready and 'No emitters currently reported as jammed.' or 'Jamming status appears when your Growler is ready.'))
     if emitterLabel.setTooltipText then emitterLabel:setTooltipText(table.concat(jammed,'\n')) end
+    renderMap()
   end
 
   local function create()
     DialogLoader = DialogLoader or require('DialogLoader')
     window = assert(DialogLoader.spawnDialogFromFile(base .. 'Growler_NativePanel.dlg'), 'Cannot load native panel dialog')
     theme = assert(loadfile(base .. 'Growler_NativeTheme.lua'), 'Native theme missing; rerun installer')()
+    tactical = assert(loadfile(base .. 'Growler_TacticalMap.lua'), 'Tactical map module missing; rerun installer')()
     normalSkin = theme.window(window:getSkin())
     baseWindowSkin = normalSkin
     lastWidth, lastHeight = baseWidth, baseHeight
@@ -241,9 +296,9 @@ local function boot()
     heatLabel=widget('Static','HEAT  --',238,78,146,30,nil,'status')
     allocationLabel=widget('Static','PODS  --',394,78,246,30,nil,'status')
     messageLabel=widget('Static','Start the Growler relay to connect.',20,114,620,26,nil,'muted')
-    for i,name in ipairs({'OPERATE','EMITTERS','CONFIGURE','DISPLAY'}) do
+    for i,name in ipairs({'OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'}) do
       local selectedPage=name
-      local tab=widget('Button',name,20+(i-1)*157,150,149,38,nil,'tab')
+      local tab=widget('Button',name,20+(i-1)*126,150,116,38,nil,'tab')
       tab:addChangeCallback(function() setPage(selectedPage) end)
       tabs[name]=tab
     end
@@ -284,6 +339,41 @@ local function boot()
     clear._growlerAction='clear_targets'; clear._growlerValue=''
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
+
+    widget('Static','TACTICAL MAP  /  AIRCRAFT CENTERED',20,206,620,22,'MAP','section')
+    mapMessage=widget('Static','Waiting for tactical positions',20,230,620,22,'MAP','muted')
+    local zoomOut=widget('Button','-',20,258,44,28,'MAP')
+    mapRangeLabel=widget('Static','50 nm outer ring',72,258,160,28,'MAP','body')
+    local zoomIn=widget('Button','+',240,258,44,28,'MAP')
+    mapFitButton=widget('Button','FIT SELECTED',296,258,166,28,'MAP')
+    widget('Static','Cyan = your aircraft',472,258,168,28,'MAP','muted')
+    zoomOut:addChangeCallback(function() mapRangeIndex=math.min(#tactical.ranges,mapRangeIndex+1); renderMap() end)
+    zoomIn:addChangeCallback(function() mapRangeIndex=math.max(1,mapRangeIndex-1); renderMap() end)
+    mapFitButton:addChangeCallback(function() mapRangeIndex=tactical.fit(mapData); renderMap() end)
+    local canvas=widget('Static','',20,296,620,286,'MAP','plot')
+    canvas._mapLayer=true
+    local overlayOk,overlayErr=pcall(function()
+      mapOverlay=require('OverlayWidget').new()
+      mapOverlay:setBounds(20,296,620,286)
+      window:insertWidget(mapOverlay)
+      groups[#groups+1]={item=mapOverlay,page='MAP',bounds={20,296,620,286}}
+      mapOverlay._mapLayer=true
+    end)
+    if not overlayOk then
+      if mapOverlay then pcall(function() mapOverlay:destroy() end) end
+      mapOverlay=nil; mapError='Map renderer unavailable: '..tostring(overlayErr):sub(1,250)
+    end
+    for i=1,12 do
+      local index=i
+      local button=widget('Button',tostring(i),20,296,22,22,'MAP')
+      button._mapLayer=true; byWidget[button].mapMarker=true
+      button:addChangeCallback(function()
+        local marker=mapMarkers[index]
+        if marker then mapFocus=marker.name; renderMap() end
+      end)
+      mapButtons[i]=button
+    end
+    mapDetail=widget('Static','Select an emitter, then open MAP.',20,594,620,44,'MAP','body')
 
     row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
@@ -328,14 +418,14 @@ local function boot()
       if message ~= uiError then log.write('GrowlerNativePanel',log.ERROR,'GUI creation failed: '..message) end
       uiError = message
       if window then pcall(function() window:destroy() end) end
-      window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}
+      window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}; mapButtons={}; mapOverlay=nil
     end
   end
 
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
-    running=false; ready=false; linkUp=false; shown=false; state={}; targets={}
+    running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
@@ -357,6 +447,15 @@ local function boot()
           lastAccepted=data.id; lastReply=now
           ready=data.ready==true; linkUp=data.connected==true or ready
           state=data.status or {}; targets=data.targets or {}
+          mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
+          local names={}
+          for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
+            if type(contact)=='table' and contact.selected and type(contact.name)=='string' then names[#names+1]=contact.name end
+          end
+          table.sort(names)
+          local signature=table.concat(names,'|')
+          if signature~=mapSelection and signature~='' then mapRangeIndex=tactical.fit(mapData) end
+          mapSelection=signature
           if uiReady then
             statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
             messageLabel:setText(resetArmedUntil>now and 'Press CONFIRM RESET within 5 seconds to restore jammer settings.'
@@ -367,7 +466,7 @@ local function boot()
       end
     end
     if now-lastReply > 2 then
-      ready=false; linkUp=false; state={}; targets={}
+      ready=false; linkUp=false; state={}; targets={}; mapData={available=false,message='Relay unavailable; tactical positions hidden'}
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')
         messageLabel:setText('Start: python -m overlay.native_panel --config config/connection.lan.json')

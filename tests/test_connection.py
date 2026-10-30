@@ -14,6 +14,15 @@ from server.setup_connection import prepare
 
 
 class ConnectionTests(unittest.TestCase):
+    def test_map_request_uses_existing_authenticated_tls_transport(self):
+        port,thread=self.start_server()
+        client=BridgeClient('127.0.0.1',port,self.settings['token'],cert_sha256=self.settings['cert_sha256'])
+        self.addCleanup(client.close)
+        client.connect()
+        self.assertEqual(client.request('MAP'),{'ready':True})
+        thread.join(6)
+        self.assertEqual(self.received[1],b'REQ|1|MAP\n')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(self.temp.cleanup)

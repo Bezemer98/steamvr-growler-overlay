@@ -56,7 +56,7 @@ panel show the pairing command when needed.
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
-**OPERATE**, **EMITTERS**, **CONFIGURE** and **DISPLAY**. Highlighted controls
+**OPERATE**, **EMITTERS**, **MAP**, **CONFIGURE** and **DISPLAY**. Highlighted controls
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
@@ -67,6 +67,9 @@ explain the targeting state. CONFIGURE contains pod loadout, band and coverage.
 DISPLAY contains RWR/HTS, markers, messages and in-game status presentation.
 Resetting jammer settings requires a second click within five seconds.
 See [UI layout previews](UI-REDESIGN.md).
+The [tactical moving map](TACTICAL-MAP.md) shows your aircraft and selected
+eligible emitters, with range rings, zoom and marker inspection. It requires
+the updated server hook **and** mission adapter as well as the client update.
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
@@ -79,8 +82,9 @@ See [UI layout previews](UI-REDESIGN.md).
 - Old `VR MOUSE` badge/green ring: close the legacy overlay and launch the native relay.
 
 The local relay listens only on loopback UDP 44324, checks a random token and
-named action values, and uses the existing TLS server connection. No server,
-mission, firewall or mission-sandbox changes are required. Commands are not retried.
+named action values, and uses the existing TLS server connection. Normal controls
+need no additional server changes; MAP needs the server updates linked above.
+No new firewall or mission-sandbox changes are required. Commands are not retried.
 
 ## VR-PC acceptance
 

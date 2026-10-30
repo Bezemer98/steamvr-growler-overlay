@@ -1,0 +1,117 @@
+import json
+from pathlib import Path
+import unittest
+from lupa.lua51 import LuaRuntime
+
+
+class TacticalGeometryTests(unittest.TestCase):
+    def setUp(self):
+        self.lua=LuaRuntime(unpack_returned_tuples=True)
+        self.map=self.lua.execute(Path('dcs/Growler_TacticalMap.lua').read_text())
+
+    def snapshot(self, contacts=None, north=0, east=0):
+        return self.lua.table_from(dict(available=True,ownship=self.lua.table_from(dict(northM=north,eastM=east,headingDeg=90)),
+            contacts=self.lua.table_from([self.lua.table_from(c) for c in contacts or []])))
+
+    def test_grid_north_is_up_east_is_right_and_distances_are_nautical_miles(self):
+        scene=self.map.scene(self.snapshot([
+            dict(name='North',northM=1852*25,eastM=0,selected=True),
+            dict(name='East',northM=0,eastM=1852*25)]),50,None)
+        north,east=scene.markers[1],scene.markers[2]
+        self.assertEqual(north.x,310)
+        self.assertLess(north.y,143)
+        self.assertEqual(north.rangeNm,25)
+        self.assertEqual(north.bearingDeg,0)
+        self.assertGreater(east.x,310)
+        self.assertEqual(east.y,143)
+        self.assertEqual(east.bearingDeg,90)
+
+    def test_moving_ownship_changes_relative_target_location(self):
+        contact=dict(name='Site',northM=1852*25,eastM=0)
+        first=self.map.scene(self.snapshot([contact]),50,None).markers[1]
+        second=self.map.scene(self.snapshot([contact],north=1852*10),50,None).markers[1]
+        self.assertAlmostEqual(second.rangeNm,15)
+        self.assertGreater(second.y,first.y)
+
+    def test_offscale_markers_are_clipped_but_keep_real_distance(self):
+        scene=self.map.scene(self.snapshot([dict(name='Far',northM=1852*100,eastM=0,selected=True)]),25,None)
+        self.assertTrue(scene.markers[1].offscale)
+        self.assertEqual(scene.markers[1].rangeNm,100)
+        self.assertEqual(scene.markers[1].y,18)
+        self.assertIn('OFF SCALE',scene.detail)
+
+    def test_fit_selected_does_not_zoom_for_unselected_far_contact(self):
+        snapshot=self.snapshot([dict(name='Selected',northM=1852*20,eastM=0,selected=True),
+                                dict(name='Other',northM=1852*150,eastM=0)])
+        self.assertEqual(self.map.ranges[self.map.fit(snapshot)],25)
+
+    def test_missing_and_invalid_positions_never_make_fake_markers(self):
+        unavailable=self.lua.table_from(dict(available=False,message='Update server'))
+        self.assertFalse(self.map.scene(unavailable,50,None).available)
+        scene=self.map.scene(self.snapshot([dict(name='Bad',northM=float('nan'),eastM=0),
+                                           dict(name='Missing',northM=0)]),50,None)
+        self.assertEqual(len(scene.markers),0)
+
+
+class MissionMapAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.lua=LuaRuntime(unpack_returned_tuples=True)
+        source=Path('dcs/Growler_AEA_Script.lua').read_text()
+        helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
+        sorting=source[source.index('local function sortedGroupsForMenu'):source.index('\nlocal function ',source.index('local function sortedGroupsForMenu')+1)]
+        adapter=source[source.index('local function vrMapPoint'):source.index('GROWLER_AEA_VR_API=')]
+        self.lua.execute('''
+          NAME_PREFIX='[EA-18G]'; timer={getTime=function() return 100 end}
+          units={}; eligible={}
+          function makeUnit(player,north,east)
+            return {getPlayerName=function() return player end,
+              getPoint=function() return {x=north,z=east} end,
+              getPosition=function() return {x={x=0,z=1}} end}
+          end
+          units['[EA-18G] Alpha']=makeUnit('Alpha',1000,2000)
+          units['[EA-18G] Bravo']=makeUnit('Bravo',90000,80000)
+          AEA={jammers={['[EA-18G] Alpha']={unitName='[EA-18G] Alpha',manualTargets={Site=true}},
+                       ['[EA-18G] Bravo']={unitName='[EA-18G] Bravo',manualTargets={}}}}
+          Unit={getByName=function(name) return units[name] end}
+          safeExists=function(unit) return unit~=nil end
+          ensureManualTargetState=function(st) st.manualTargets=st.manualTargets or {} end
+          emitterGroupMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
+          eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
+          eligible['[EA-18G] Bravo']={Private={groupName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
+        '''+helpers+'\n'+sorting+'\n'+adapter+'\ngetMap=vrMap')
+
+    def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
+        alpha=json.loads(self.lua.globals().getMap('Alpha'))
+        bravo=json.loads(self.lua.globals().getMap('Bravo'))
+        self.assertEqual(alpha['ownship']['northM'],1000)
+        self.assertEqual(alpha['ownship']['headingDeg'],90)
+        self.assertEqual([c['name'] for c in alpha['contacts']],['Site'])
+        self.assertTrue(alpha['contacts'][0]['selected'])
+        self.assertEqual([c['name'] for c in bravo['contacts']],['Private'])
+        self.assertFalse(json.loads(self.lua.globals().getMap('Unknown'))['available'])
+
+    def test_dead_or_invalid_emitter_positions_are_omitted(self):
+        self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getPoint=function() error('destroyed') end")
+        result=json.loads(self.lua.globals().getMap('Alpha'))
+        self.assertEqual(result['contacts'],[])
+        self.assertEqual(result['omitted'],1)
+
+    def test_snapshot_stays_bounded_and_prioritizes_selected_contacts(self):
+        self.lua.execute('''
+          eligible['[EA-18G] Alpha']={}
+          for i=1,100 do
+            local name=string.rep('Long emitter name ',5)..i
+            eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1852,0)}
+            if i==100 then AEA.jammers['[EA-18G] Alpha'].manualTargets[name]=true end
+          end
+        ''')
+        raw=self.lua.globals().getMap('Alpha')
+        result=json.loads(raw)
+        self.assertLessEqual(len(raw.encode()),3800)
+        self.assertLessEqual(len(result['contacts']),12)
+        self.assertTrue(result['contacts'][0]['selected'])
+        self.assertEqual(result['omitted'],100-len(result['contacts']))
+
+    def test_original_gameplay_source_is_still_an_unchanged_prefix(self):
+        self.assertTrue(Path('dcs/Growler_AEA_Script.lua').read_bytes().startswith(
+            Path('Growler_AEA_Script_v2_0_jam_rework.lua').read_bytes()))

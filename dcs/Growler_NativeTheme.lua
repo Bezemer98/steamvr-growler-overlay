@@ -34,6 +34,8 @@ function theme.skin(kind, role, selected)
     if isButton then
       data.bkg=background(disabled and '0x17212aff' or (hover and colors.hover or fill),
                           disabled and '0x293944ff' or (pressed and colors.accent or border))
+    elseif role=='plot' then
+      data.bkg=background('0x0b1219ff',colors.border)
     elseif role=='status' or role=='good' or role=='warning' then
       data.bkg=background(colors.surface,colors.surface)
     end

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter
 
 
@@ -37,9 +37,20 @@ def render(fixture, page, output):
         b=widget['bounds']
         rect=QRect(b['x'],b['y']+header,b['w'],b['h'])
         assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height
-        for previous in visible:
-            assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
-        visible.append(rect)
+        if widget['kind']=='OverlayWidget':
+            for _,line in widget['lines'].items():
+                c=line['color']; painter.setPen(QColor.fromRgbF(c['r'],c['g'],c['b'],c['a']))
+                painter.drawLine(QPointF(rect.x()+line['x1'],rect.y()+line['y1']),QPointF(rect.x()+line['x2'],rect.y()+line['y2']))
+            font=QFont('Segoe UI'); font.setPixelSize(int(widget['captionSize'] or 12)); painter.setFont(font)
+            for _,label in widget['captions'].items():
+                c=label['color']; painter.setPen(QColor.fromRgbF(c['r'],c['g'],c['b'],c['a']))
+                painter.drawText(QRect(round(rect.x()+label['x']),round(rect.y()+label['y']),160,18),
+                                 Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignTop,label['text'])
+            continue
+        if not widget['_mapLayer']:
+            for previous in visible:
+                assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
+            visible.append(rect)
         state='released' if widget['enabled'] else 'disabled'
         skin=widget['skin']['skinData']['states'][state][1]
         background=skin['bkg']
@@ -53,7 +64,8 @@ def render(fixture, page, output):
         is_button=widget['kind']=='Button'
         flags=Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignHCenter if is_button else Qt.AlignmentFlag.AlignLeft)
         flags |= Qt.TextFlag.TextWordWrap
-        painter.drawText(rect.adjusted(8,1,-8,-1),flags,str(widget['text']))
+        padding=2 if widget['_mapLayer'] else 8
+        painter.drawText(rect.adjusted(padding,1,-padding,-1),flags,str(widget['text']))
     painter.end()
     assert image.save(str(output))
 
@@ -72,22 +84,27 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM')
     status['jammedSams']=fixture.lua.table_from(['SA-10 Battery','SA-6 Battery'])
-    fixture.update(status=status,targets=[
+    tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
+              'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
+              'contacts':[{'name':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True},
+                          {'name':'SA-6 Battery','northM':-10*1852,'eastM':26*1852,'selected':True},
+                          {'name':'Early warning radar','northM':65*1852,'eastM':-20*1852,'selected':False}]}
+    fixture.update(status=status,tactical=tactical,targets=[
         {'name':'SA-10 Battery','selected':True,'rangeNm':23.4},
         {'name':'SA-6 Battery','selected':False,'rangeNm':36.1},
         {'name':'Early warning radar','selected':False,'rangeNm':48.7},
     ])
     fixture.lua.execute('window.hotkey()')
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
-    for page in ('OPERATE','EMITTERS','CONFIGURE','DISPLAY'):
-        folder=Path('docs') if page in ('OPERATE','EMITTERS') else qa
+    for page in ('OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'):
+        folder=Path('docs') if page in ('OPERATE','EMITTERS','MAP') else qa
         render(fixture,page,folder/('ui-preview-'+page.lower()+'.png'))
     fixture.lua.execute('window:setSize(396,720)')
     render(fixture,'OPERATE',qa/'ui-preview-small.png')
     fixture.lua.execute('window:setSize(660,432); now=now+.3; hook.onSimulationFrame()')
     fixture.update(ready=False,targets=[])
     render(fixture,'OPERATE',qa/'ui-preview-offline.png')
-    print('PASS: all four pages, minimum size, and offline preview fit without widget overlaps')
+    print('PASS: all five pages, minimum size, and offline preview fit; tactical drawing layers may overlap intentionally')
 
 
 if __name__=='__main__':

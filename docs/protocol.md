@@ -36,6 +36,13 @@ The server hook then resolves the current DCS player name from that authenticate
 - `REQ|<sequence>|STATUS` requests the authenticated pilot's current panel state.
 - `REQ|<sequence>|SET|<action>|<value>` requests one allow-listed state change.
 - `REQ|<sequence>|TARGETS` requests the dynamic manual emitter list.
+- `REQ|<sequence>|MAP` requests a bounded, read-only tactical snapshot for the
+  authenticated pilot's occupied Growler. It has its own one-second rate limit.
+  It returns local-meter `ownship` and `contacts` positions (`northM`, `eastM`),
+  optional ownship `headingDeg`, selection flags, and total/omitted counts.
+  At most 12 groups are included, selected first, with JSON under 3800 bytes.
+  An updated hook with an older mission returns `unsupported: true`; the client
+  stops probing until reconnect while existing controls remain usable.
 
 Sequence numbers are strictly increasing for a connection. The server rejects malformed, repeated, stale, or unsupported requests. Status and target responses are scoped to the authenticated pilot's active Growler slot.
 

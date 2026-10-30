@@ -101,3 +101,28 @@ class NativeRelayTests(unittest.TestCase):
             first = load_settings(config)
             self.assertEqual(first, load_settings(config))
             self.assertNotIn('token', json.loads(config.read_text()))
+
+    def test_map_polling_is_requested_only_while_visible_and_expires(self):
+        self.call(map_visible=True)
+        self.worker.set_map_enabled.assert_called_with(True)
+        self.relay._map_wanted_at=time.monotonic()-2
+        self.socket.recvfrom.side_effect=BlockingIOError
+        self.relay.poll()
+        self.worker.set_map_enabled.assert_called_with(False)
+
+    def test_map_cache_expires_and_is_cleared_on_slot_change(self):
+        self.relay.status_received({'ready':True,'unit':'Alpha'})
+        self.relay.map_received({'available':True,'unit':'Alpha','ownship':{'northM':0,'eastM':0},'contacts':[]})
+        self.assertTrue(self.call()['map']['available'])
+        self.relay._map_time=time.monotonic()-5
+        self.assertFalse(self.call()['map']['available'])
+        self.relay.map_received({'available':True,'unit':'Alpha','ownship':{},'contacts':[]})
+        self.relay.status_received({'ready':True,'unit':'Bravo'})
+        self.assertFalse(self.call()['map']['available'])
+        self.relay.map_received({'available':True,'unit':'Alpha','ownship':{},'contacts':[]})
+        self.assertFalse(self.call()['map']['available'])
+
+    def test_unsupported_map_message_does_not_expire_into_a_false_waiting_state(self):
+        self.relay.map_received({'available':False,'unsupported':True,'message':'Update server mission adapter'})
+        self.relay._map_time=time.monotonic()-10
+        self.assertEqual(self.call()['map']['message'],'Update server mission adapter')

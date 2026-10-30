@@ -11,6 +11,9 @@ The default client uses a **native DCS GUI panel and DCS's own mouse**. Press
 window and does not capture the mouse or disable DCS devices. See
 [native DCS panel setup](docs/NATIVE-DCS-PANEL.md).
 The external SteamVR overlay is retained only behind `--legacy-steamvr`.
+The native [tactical MAP](docs/TACTICAL-MAP.md) follows your aircraft and shows
+selected eligible emitters. This feature requires updating the server hook and
+mission adapter as well as the client panel; the guide covers both sides.
 
 ## Goal
 

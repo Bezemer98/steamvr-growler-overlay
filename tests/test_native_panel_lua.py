@@ -14,10 +14,12 @@ class NativePanelLuaTests(unittest.TestCase):
             return 'encoded'
         self.lua.globals().encode = encode
         self.lua.globals().themePath = str(Path('dcs/Growler_NativeTheme.lua').resolve()).replace('\\','/')
+        self.lua.globals().mapPath = str(Path('dcs/Growler_TacticalMap.lua').resolve()).replace('\\','/')
         self.lua.execute('''
           local realLoadfile=loadfile
           loadfile=function(path,...)
             if path:find('Growler_NativeTheme.lua',1,true) then return realLoadfile(themePath) end
+            if path:find('Growler_TacticalMap.lua',1,true) then return realLoadfile(mapPath) end
             return realLoadfile(path,...)
           end
           now=100; widgets={}; incoming={}; forbidden=0
@@ -67,6 +69,19 @@ class NativePanelLuaTests(unittest.TestCase):
             end
           }
           package.loaded.Skin={getSkin=function() return {} end}
+          package.loaded.OverlayWidget={new=function()
+            local w=makeWidget('map'); w.kind='OverlayWidget'; w.lines={}; w.captions={}
+            function w:clearLines() self.lines={} end
+            function w:clearCaptions() self.captions={} end
+            function w:setCaptionFont(font,size) self.captionSize=size end
+            function w:addLine(x1,y1,x2,y2,color)
+              self.lines[#self.lines+1]={x1=x1,y1=y1,x2=x2,y2=y2,color=color}
+            end
+            function w:addCaption(text,x,y,color)
+              self.captions[#self.captions+1]={text=text,x=x,y=y,color=color}
+            end
+            return w
+          end}
           function findButton(label)
             for _,w in ipairs(widgets) do if w.kind=='Button' and w.text==label then return w end end
             error('Button missing: '..label)
@@ -81,18 +96,23 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
 
-    def update(self, ready=True, status=None, targets=None):
+    def update(self, ready=True, status=None, targets=None, tactical=None):
         session = self.requests[-1]['session']
         self.lua.globals().session = session
         self.lua.globals().reply_id = self.requests[-1]['id']
         self.lua.globals().is_ready = ready
         self.lua.globals().extraState = self.lua.table_from(status or {})
+        def table(value):
+            if isinstance(value,dict): return self.lua.table_from({k:table(v) for k,v in value.items()})
+            if isinstance(value,list): return self.lua.table_from([table(v) for v in value])
+            return value
+        self.lua.globals().testMap=table(tactical or {'available':False,'message':'Map positions unavailable'})
         self.lua.globals().testTargets = self.lua.table_from([
             self.lua.table_from(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
         self.lua.execute('''
           response={v=1,session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
-                    targets=testTargets,message='Live state'}
+                    targets=testTargets,map=testMap,message='Live state'}
           for key,value in pairs(extraState) do response.status[key]=value end
           incoming={'reply'}; hook.onSimulationFrame()
         ''')
@@ -228,3 +248,29 @@ class NativePanelLuaTests(unittest.TestCase):
         count=len(self.requests)
         self.lua.execute("findButton('RESET JAMMER SETTINGS').click()")
         self.assertEqual(len(self.requests),count)
+
+    def test_map_markers_inspect_positions_without_sending_jammer_commands(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0,'headingDeg':90},
+                              'contacts':[{'name':'SA-10 Group','northM':18520,'eastM':18520,'selected':True}],'total':1})
+        self.lua.execute("window.hotkey(); findButton('MAP').click()")
+        count=len(self.requests)
+        self.lua.execute("findButton('1').click()")
+        self.assertEqual(len(self.requests),count)
+        self.assertTrue(any('GRID BRG 045' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.assertTrue(self.requests[-1]['map_visible'])
+        self.lua.execute("findButton('OPERATE').click(); now=now+.3; hook.onSimulationFrame()")
+        self.assertFalse(self.requests[-1]['map_visible'])
+
+    def test_map_resizes_with_panel_and_removes_unavailable_positions(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},
+                              'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':True}]})
+        self.lua.execute("window.hotkey(); findButton('MAP').click(); window:setSize(990,720)")
+        self.assertEqual(self.lua.eval("findButton('1').bounds.w"),33)
+        overlay=next(w for _,w in self.lua.globals().widgets.items() if w['kind']=='OverlayWidget')
+        self.assertGreater(len(overlay['lines']),0)
+        self.assertEqual(overlay['bounds']['w'],930)
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(tactical={'available':False,'message':'Stale positions'})
+        self.assertEqual(len(overlay['lines']),0)
+        self.assertFalse(self.lua.eval("findButton('1').visible"))

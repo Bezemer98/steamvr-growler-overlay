@@ -14,6 +14,7 @@ class NetworkWorker(QThread):
     link_changed = Signal(bool, str)
     status_received = Signal(dict)
     targets_received = Signal(list)
+    map_received = Signal(dict)
     command_finished = Signal(str, str, bool, str)
 
     def __init__(self, settings: dict) -> None:
@@ -23,6 +24,10 @@ class NetworkWorker(QThread):
         self._stopping = False
         self._connected = False
         self._active_client: BridgeClient | None = None
+        self._map_enabled = False
+
+    def set_map_enabled(self, enabled: bool) -> None:
+        self._map_enabled = enabled
 
     def submit(self, action: str, value: str = "") -> bool:
         if not self._connected:
@@ -63,6 +68,8 @@ class NetworkWorker(QThread):
                 self.link_changed.emit(True, "Authenticated")
                 next_status = 0.0
                 next_targets = 0.0
+                next_map = 0.0
+                map_unsupported = False
                 while not self._stopping:
                     try:
                         action, value = self._commands.get_nowait()
@@ -93,6 +100,20 @@ class NetworkWorker(QThread):
                         if isinstance(targets, list):
                             self.targets_received.emit(targets)
                         next_targets = now + 2.1
+                    if self._map_enabled and not map_unsupported and now >= next_map:
+                        try:
+                            snapshot = client.request("MAP")
+                            if isinstance(snapshot, dict):
+                                map_unsupported = snapshot.get("unsupported") is True
+                                self.map_received.emit(snapshot)
+                        except BridgeError as exc:
+                            # An old hook/mission must not break the working
+                            # controls when only the optional map is unavailable.
+                            map_unsupported = "Unsupported request" in str(exc)
+                            self.map_received.emit({"available": False,
+                                "message": ("Update server hook and mission adapter for tactical MAP. " if map_unsupported else
+                                            "Tactical positions temporarily unavailable. ") + str(exc)})
+                        next_map = time.monotonic() + 1.1
                     self.msleep(25)
             except Exception as exc:
                 self.link_changed.emit(False, str(exc))

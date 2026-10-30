@@ -17,6 +17,7 @@ local MAX_LINE_BYTES = 8192
 local MAX_BUFFER_BYTES = 16384
 local STATUS_INTERVAL = 0.75
 local TARGETS_INTERVAL = 2.0
+local MAP_INTERVAL = 1.0
 local COMMAND_INTERVAL = 0.15
 local CLIENT_IDLE_TIMEOUT = 120
 local AUTH_TIMEOUT = 10
@@ -214,6 +215,7 @@ local function handleRequest(client, state, line, now)
     state.lastSequence = 0
     state.lastStatusAt = 0
     state.lastTargetsAt = 0
+    state.lastMapAt = 0
     state.lastCommandAt = 0
     return sendLine(client, "AUTH_OK|1")
   end
@@ -226,9 +228,11 @@ local function handleRequest(client, state, line, now)
   local kind = fields[3]
   local minInterval = kind == "STATUS" and STATUS_INTERVAL
     or kind == "TARGETS" and TARGETS_INTERVAL
+    or kind == "MAP" and MAP_INTERVAL
     or COMMAND_INTERVAL
   local lastKey = kind == "STATUS" and "lastStatusAt"
     or kind == "TARGETS" and "lastTargetsAt"
+    or kind == "MAP" and "lastMapAt"
     or "lastCommandAt"
   if now - (state[lastKey] or 0) < minInterval then
     return response(client, sequence, false, "Rate limited")
@@ -246,6 +250,9 @@ local function handleRequest(client, state, line, now)
     expression = "GROWLER_AEA_VR_API.status(" .. escapedPlayer .. ")"
   elseif kind == "TARGETS" and #fields == 3 then
     expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. ")"
+  elseif kind == "MAP" and #fields == 3 then
+    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. ") or "
+      .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
   elseif kind == "SET" and #fields == 5 then
     local action = percentDecode(fields[4])
     local value = percentDecode(fields[5])

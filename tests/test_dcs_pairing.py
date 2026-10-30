@@ -298,3 +298,21 @@ class PairingTests(unittest.TestCase):
         self.globals.occupants["[EA-18G] Two"] = "Alpha"
         self.assertEqual(self.globals.findPlayer("Alpha")[1].id, 2)
         self.assertIsNone(self.globals.findPlayer("Bravo"))
+
+    def test_map_request_uses_authenticated_pilot_and_its_own_rate_limit(self):
+        self.lua.execute('''sandbox.GROWLER_AEA_VR_API.map=function(player)
+          calls[#calls+1]='map('..player..')'; return '{"available":true}' end''')
+        client=self.pair(2,'a'*32,'c'*32)
+        self.assertIn('RES|1|OK|',self.globals.send(client,'REQ|1|MAP'))
+        self.assertEqual(self.globals.calls[len(self.globals.calls)],'map(Alpha)')
+        self.lua.execute('now=now+.2')
+        self.assertIn('Rate%20limited',self.globals.send(client,'REQ|2|MAP'))
+        self.assertIn('RES|3|OK|',self.globals.send(client,'REQ|3|STATUS'))
+
+    def test_missing_map_api_does_not_break_existing_controls(self):
+        client=self.pair(2,'a'*32,'c'*32)
+        reply=self.globals.send(client,'REQ|1|MAP')
+        self.assertIn('RES|1|OK|',reply)
+        self.assertIn('unsupported',reply)
+        self.assertFalse(client.closed)
+        self.assertIn('RES|2|OK|',self.globals.send(client,'REQ|2|STATUS'))

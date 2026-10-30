@@ -10,6 +10,8 @@ preserved. All existing named actions and values remain accessible.
   explicit selected state, selection count, page count and clear selection.
 - **CONFIGURE:** loadout, band and coverage directions.
 - **DISPLAY:** RWR/HTS feed, marker behavior, status display and message detail.
+- **MAP:** ownship-centered tactical grid, selected emitter positions, range
+  rings, zoom/fit, and read-only marker inspection. See [server/client map setup](TACTICAL-MAP.md).
 
 The persistent header shows slot/link readiness, emission state, heat and pod
 allocation. `TRANSMIT ENABLED` describes the script's transmission setting;
@@ -31,8 +33,9 @@ widget bounds and theme. DCS font rendering and hover behavior may differ.
 ![Emitter selection layout preview](ui-preview-emitters.png)
 
 `python docs/render_native_ui.py` regenerates the previews with PySide6 and lupa
-available. It checks all four pages, minimum size and offline layout for bounds
+available. It checks all five pages, minimum size and offline layout for bounds
 and widget overlap. Other QA images go under `build/native-ui-preview`.
+Map drawing layers intentionally overlap the map canvas and markers.
 
 Update with [the native-panel installer](NATIVE-DCS-PANEL.md). It now copies
 `Growler_NativeTheme.lua` alongside the dialog. Restart DCS after installing.

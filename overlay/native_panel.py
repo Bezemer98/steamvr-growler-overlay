@@ -45,6 +45,9 @@ class NativePanelRelay:
         self._lock = threading.RLock()
         self._commands = OrderedDict()
         self._ui_report = None
+        self._map = {"available": False, "message": "Open MAP to request tactical positions"}
+        self._map_time = 0.0
+        self._map_wanted_at = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self._socket.bind(("127.0.0.1", port))
@@ -59,9 +62,14 @@ class NativePanelRelay:
             self.message = detail
             if not connected:
                 self.status, self.targets = {}, []
+                self._map = {"available": False, "message": "Server disconnected"}
+                self._map_time = 0.0
 
     def status_received(self, status):
         with self._lock:
+            if status.get("unit") != self.status.get("unit") or not status.get("ready"):
+                self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
+                self._map_time = 0.0
             self.status = status
             self._state_time = time.monotonic()
 
@@ -72,6 +80,12 @@ class NativePanelRelay:
     def command_finished(self, action, value, ok, detail):
         with self._lock:
             self.message = detail or ("Command applied" if ok else "Command rejected")
+
+    def map_received(self, snapshot):
+        with self._lock:
+            self._map = snapshot if not snapshot.get("available") or snapshot.get("unit") == self.status.get("unit") else {
+                "available": False, "message": "Aircraft changed; waiting for tactical positions"}
+            self._map_time = time.monotonic()
 
     def handle(self, raw, address):
         if address[0] != "127.0.0.1" or len(raw) > 4096:
@@ -89,6 +103,9 @@ class NativePanelRelay:
                 or not isinstance(session, str) or not 1 <= len(session) <= 64):
             return None
         with self._lock:
+            if req.get("map_visible") is True:
+                self._map_wanted_at = time.monotonic()
+                self.worker.set_map_enabled(True)
             if type(req.get("ui_ready")) is bool:
                 report = (req["ui_ready"], str(req.get("ui_error", ""))[:500])
                 if report != self._ui_report:
@@ -124,7 +141,9 @@ class NativePanelRelay:
             response = {"v": 1, "session": session, "id": seq, "connected": fresh,
                         "ready": ready, "status": self.status if fresh else {},
                         "targets": self.targets if fresh else [], "message": self.message,
-                        "accepted": accepted}
+                        "accepted": accepted,
+                        "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
+                            {"available": False, "message": "Waiting for fresh tactical positions"}}
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             if len(encoded) > 60000:
                 response.update(ready=False, targets=[], status={}, message="Native panel state exceeds datagram limit")
@@ -132,6 +151,9 @@ class NativePanelRelay:
             return encoded
 
     def poll(self):
+        if self._map_wanted_at and time.monotonic()-self._map_wanted_at > 1.0:
+            self.worker.set_map_enabled(False)
+            self._map_wanted_at = 0.0
         for _ in range(32):
             try:
                 raw, address = self._socket.recvfrom(4097)
@@ -168,6 +190,7 @@ def run(settings, config):
     worker.status_received.connect(relay.status_received)
     worker.targets_received.connect(relay.targets_received)
     worker.command_finished.connect(relay.command_finished)
+    worker.map_received.connect(relay.map_received)
     timer = QTimer()
     timer.timeout.connect(relay.poll)
     timer.start(30)

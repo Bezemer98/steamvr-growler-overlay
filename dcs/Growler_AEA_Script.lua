@@ -1936,9 +1936,53 @@ local function vrTargets(playerName)
   return vrJson(out)
 end
 
+local function vrMapPoint(object)
+  if not object then return nil end
+  local ok,point=pcall(function() return object:getPoint() end)
+  if not ok or type(point)~="table" then return nil end
+  local x,z=point.x,point.z
+  if type(x)~="number" or type(z)~="number" or x~=x or z~=z or math.abs(x)>1e9 or math.abs(z)>1e9 then return nil end
+  return {northM=math.floor(x+0.5),eastM=math.floor(z+0.5)}
+end
+
+local function vrMap(playerName)
+  local unit,st=vrFindPlayer(playerName)
+  if not unit then return vrJson({available=false,message="No active Growler slot"}) end
+  local own=vrMapPoint(unit)
+  if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
+  local ok,pose=pcall(function() return unit:getPosition() end)
+  if ok and type(pose)=="table" and type(pose.x)=="table" then
+    local x,z=pose.x.x,pose.x.z
+    if type(x)=="number" and type(z)=="number" and x==x and z==z and math.abs(x)<2 and math.abs(z)<2 and math.abs(x)+math.abs(z)>1e-9 then
+      own.headingDeg=(math.deg(math.atan2(z,x))+360)%360
+    end
+  end
+  -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
+  -- position feed or gameplay calculations are added to the UI adapter.
+  local eligible=emitterGroupMapForJammer(unit,st)
+  local list=sortedGroupsForMenu(eligible,st)
+  local result={version=1,available=true,unit=st.unitName,time=timer.getTime(),
+                ownship=own,contacts={},total=#list,omitted=#list}
+  for _,entry in ipairs(list) do
+    local group=eligible[entry.groupName]
+    local point=vrMapPoint(group and group.bestUnit)
+    if point and #result.contacts<12 then
+      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true}
+      result.contacts[#result.contacts+1]=contact
+      result.omitted=#list-#result.contacts
+      if #vrJson(result)>3800 then
+        result.contacts[#result.contacts]=nil
+        result.omitted=#list-#result.contacts
+      end
+    end
+  end
+  return vrJson(result)
+end
+
 GROWLER_AEA_VR_API={
   version=1,
   command=vrCommand,
   status=vrStatus,
   targets=vrTargets,
+  map=vrMap,
 }
