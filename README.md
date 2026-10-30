@@ -6,6 +6,9 @@ For sharing updates between the server and VR PC, see the
 [Git workflow](docs/git-workflow.md). VR-PC dependencies are installed with
 `uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt`.
 
+The SteamVR panel supports physical mouse controls, title-bar dragging, a corner
+resize grip, and saved per-PC layout. See [VR mouse controls](docs/VR-MOUSE-CONTROLS.md).
+
 ## Goal
 
 Provide a large, readable, controller-operable EW panel visible over DCS through SteamVR. Each pilot runs the overlay on their own PC and connects to the dedicated server. Each pilot can control only their own occupied Growler. Keep the existing F10 menu as a fallback.

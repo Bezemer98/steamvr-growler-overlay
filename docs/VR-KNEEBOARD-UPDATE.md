@@ -1,5 +1,10 @@
 # Stable VR kneeboard and physical mouse update
 
+The current Git version adds mouse title-bar dragging, a corner resize grip,
+wheel scaling over the handles, and automatically saved local layouts. See
+[VR mouse controls](VR-MOUSE-CONTROLS.md) for the current interaction and Git
+update steps. The ZIP instructions below describe the initial kneeboard release.
+
 ## Install on the VR PC
 
 1. Close the Growler application.

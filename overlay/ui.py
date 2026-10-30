@@ -112,15 +112,18 @@ class Panel(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(12)
 
-        header = QHBoxLayout()
-        self.title = QLabel("◉  GROWLER · EW CONTROL")
+        header_host = QWidget()
+        header_host.setProperty("vrPlacementRole", "move")
+        header = QHBoxLayout(header_host)
+        header.setContentsMargins(0, 0, 0, 0)
+        self.title = QLabel("◉  GROWLER · drag to move · wheel to scale")
         self.title.setObjectName("title")
         header.addWidget(self.title)
         header.addStretch(1)
         self.link_badge = QLabel("MP LINK · CONNECTING")
         self.link_badge.setObjectName("statusPill")
         header.addWidget(self.link_badge)
-        root.addLayout(header)
+        root.addWidget(header_host)
 
         self.slot_status = QLabel("Waiting for an authenticated pilot slot")
         self.slot_status.setWordWrap(True)
@@ -143,6 +146,15 @@ class Panel(QWidget):
         self.recenter_button.setEnabled(False)
         self.recenter_button.clicked.connect(self._recenter_overlay)
         footer_row.addWidget(self.recenter_button)
+        self.reset_layout_button = QPushButton("Reset VR layout")
+        self.reset_layout_button.setEnabled(False)
+        self.reset_layout_button.clicked.connect(self._reset_overlay_layout)
+        footer_row.addWidget(self.reset_layout_button)
+        self.resize_grip = QLabel("↘ Drag to resize")
+        self.resize_grip.setObjectName("muted")
+        self.resize_grip.setProperty("vrPlacementRole", "resize")
+        self.resize_grip.setMinimumWidth(145)
+        footer_row.addWidget(self.resize_grip)
         root.addLayout(footer_row)
 
     def _section(self, text: str) -> QLabel:
@@ -411,6 +423,15 @@ class Panel(QWidget):
     def attach_overlay(self, overlay) -> None:
         self.overlay = overlay
         self.recenter_button.setEnabled(True)
+        self.reset_layout_button.setEnabled(True)
+
+    def _reset_overlay_layout(self):
+        if self.overlay is not None:
+            try:
+                self.overlay.reset_layout()
+                self._set_message("VR kneeboard restored to its default size and placement")
+            except Exception as exc:
+                self._set_message(f"VR placement: {exc}")
 
     def _recenter_overlay(self) -> None:
         if self.overlay is not None:
@@ -462,7 +483,8 @@ def main() -> int:
     if not args.desktop:
         try:
             from .vr_overlay import SteamVrOverlay
-            overlay = SteamVrOverlay(panel, settings.get("vr"))
+            overlay = SteamVrOverlay(panel, settings.get("vr"),
+                                     args.config.with_name(args.config.stem + ".vr.local.json"))
             panel.attach_overlay(overlay)
         except Exception as exc:
             panel._set_message(f"SteamVR overlay unavailable: {exc}")

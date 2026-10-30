@@ -1,7 +1,9 @@
 """Regression checks for pyopenvr's Python API, without a headset or Qt GUI."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -79,7 +81,7 @@ class VrOverlayTests(unittest.TestCase):
     def test_create_returns_handle_and_none_texture_result_is_success(self):
         overlay = self.overlay_class(self.panel)
         self.assertEqual(overlay.handle, 158913789974)
-        self.api.setOverlayWidthInMeters.assert_called_once_with(158913789974, 0.38)
+        self.api.setOverlayWidthInMeters.assert_called_with(158913789974, 0.38)
         self.api.showOverlay.assert_called_once_with(158913789974)
         overlay.update_texture()
         self.assertEqual(self.texture.submit.call_count, 2)
@@ -89,6 +91,77 @@ class VrOverlayTests(unittest.TestCase):
         overlay.close()
         self.api.destroyOverlay.assert_called_once_with(158913789974)
         self.openvr.shutdown.assert_called_once()
+
+    def test_drag_header_moves_board_without_sending_jammer_click(self):
+        overlay = self.overlay_class(self.panel)
+        overlay._placement_role = lambda x, y: "move" if y < 60 else None
+        overlay._send_mouse = Mock()
+        overlay._route_pointer(100, 30, 1)
+        overlay._route_pointer(300, 150, 3)
+        self.assertIsNotNone(overlay._manipulation)
+        self.assertGreater(overlay.settings["right_m"], .25)
+        self.assertGreater(overlay.settings["down_m"], .40)
+        overlay._route_pointer(300, 150, 2)
+        self.assertIsNone(overlay._manipulation)
+        overlay._send_mouse.assert_not_called()
+        overlay.close()
+
+    def test_corner_resize_and_header_wheel_do_not_scroll_controls(self):
+        overlay = self.overlay_class(self.panel)
+        overlay._placement_role = lambda x, y: "resize"
+        overlay._send_mouse = Mock()
+        overlay._send_wheel = Mock()
+        overlay._route_pointer(1100, 850, 1)
+        overlay._route_pointer(1250, 940, 2)
+        enlarged = overlay.settings["width_m"]
+        self.assertGreater(enlarged, .38)
+        overlay._route_wheel(1100, 850, -120)
+        self.assertLess(overlay.settings["width_m"], enlarged)
+        overlay._send_mouse.assert_not_called()
+        overlay._send_wheel.assert_not_called()
+        overlay.close()
+
+    def test_drag_keeps_capture_outside_gaze_until_release(self):
+        overlay = self.overlay_class(self.panel)
+        overlay._placement_role = lambda x, y: "move" if y < 60 else None
+        overlay._send_mouse = Mock()
+        self.mouse.focus.side_effect = lambda allowed: setattr(self.mouse, "active", allowed)
+        self.mouse.panel_point.return_value = (300, 150)
+        self.mouse.drain.return_value = [("up", 0, None)]
+        overlay._route_pointer(100, 30, 1)
+        overlay._poll_physical_mouse()
+        self.mouse.focus.assert_called_with(True)
+        self.assertIsNone(overlay._manipulation)
+        self.assertGreater(overlay.settings["right_m"], .25)
+        overlay._send_mouse.assert_not_called()
+        overlay.close()
+
+    def test_hiding_panel_cancels_layout_drag_and_releases_mouse(self):
+        overlay = self.overlay_class(self.panel)
+        overlay._placement_role = lambda x, y: "move"
+        overlay._route_pointer(100, 30, 1)
+        overlay.set_visible(False)
+        self.assertIsNone(overlay._manipulation)
+        self.mouse.focus.assert_called_with(False)
+        self.assertIsNone(overlay._mouse_point)
+        overlay.close()
+
+    def test_layout_saved_reloaded_and_reset_without_touching_pilot_config(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+            layout = Path(folder) / "connection.lan.vr.local.json"
+            overlay = self.overlay_class(self.panel, layout_file=layout)
+            overlay._placement_role = lambda x, y: "resize"
+            overlay._route_pointer(1100, 850, 1)
+            overlay._route_pointer(1250, 940, 2)
+            width = overlay.settings["width_m"]
+            overlay.close()
+            self.assertEqual(json.loads(layout.read_text())["placement"]["width_m"], width)
+            again = self.overlay_class(self.panel, layout_file=layout)
+            self.assertEqual(again.settings["width_m"], width)
+            again.reset_layout()
+            self.assertEqual(again.settings["width_m"], .38)
+            self.assertEqual(json.loads(layout.read_text())["placement"]["width_m"], .38)
+            again.close()
 
     def test_poll_uses_two_args_and_stops_on_false_tuple(self):
         overlay = self.overlay_class(self.panel)

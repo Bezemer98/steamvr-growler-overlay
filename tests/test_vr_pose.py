@@ -1,6 +1,6 @@
 import math
 import unittest
-from overlay.vr_pose import kneeboard_transform, placement_settings
+from overlay.vr_pose import kneeboard_transform, moved_placement, placement_settings, resized_width
 
 
 class PlacementTests(unittest.TestCase):
@@ -27,3 +27,18 @@ class PlacementTests(unittest.TestCase):
         for values in ({"width_m": 8}, {"distance_m": 0}, {"down_m": float('nan')}):
             with self.assertRaises(ValueError):
                 placement_settings(values)
+
+    def test_drag_right_and_up_moves_board_without_changing_size(self):
+        head = [[1, 0, 0, 0], [0, 1, 0, 1.2], [0, 0, 1, 0]]
+        settings = placement_settings()
+        pose = kneeboard_transform(head, settings)
+        moved = moved_placement(settings, head, pose, 300, -200, 1280)
+        self.assertGreater(moved["right_m"], settings["right_m"])
+        self.assertLess(moved["down_m"], settings["down_m"])
+        self.assertEqual(moved["width_m"], settings["width_m"])
+
+    def test_corner_drag_scales_uniformly_and_enforces_limits(self):
+        self.assertGreater(resized_width(.38, 100, 80, 1280, 960), .38)
+        self.assertLess(resized_width(.38, -100, -80, 1280, 960), .38)
+        self.assertEqual(resized_width(.38, 100000, 100000, 1280, 960), 1.2)
+        self.assertEqual(resized_width(.38, -100000, -100000, 1280, 960), .15)

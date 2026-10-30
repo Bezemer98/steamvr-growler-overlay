@@ -2,22 +2,32 @@
 
 from __future__ import annotations
 
+import json
+import math
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QWheelEvent
 from PySide6.QtWidgets import QApplication, QAbstractButton, QAbstractScrollArea, QTabBar, QWidget
 
 from .gl_texture import OverlayTexture
-from .vr_pose import kneeboard_transform, placement_settings
+from .vr_pose import bounded, kneeboard_transform, moved_placement, placement_settings, resized_width
 from .vr_mouse import PhysicalMouse
 
 
 class SteamVrOverlay:
-    def __init__(self, panel: QWidget, settings: dict | None = None) -> None:
+    def __init__(self, panel: QWidget, settings: dict | None = None,
+                 layout_file: Path | None = None) -> None:
         import openvr
 
         self.openvr = openvr
         self.panel = panel
         self.settings = placement_settings(settings)
+        self._default_settings = dict(self.settings)
+        self._layout_file = Path(layout_file) if layout_file is not None else None
+        if self._layout_file is not None and self._layout_file.exists():
+            saved = json.loads(self._layout_file.read_text(encoding="utf-8"))
+            self.settings = placement_settings(saved["placement"])
         self.system = openvr.init(openvr.VRApplication_Overlay)
         self.handle = None
         self.overlay_api = None
@@ -29,6 +39,7 @@ class SteamVrOverlay:
         self._mouse_point = None
         self._mouse_pressed = False
         self._pressed_target = None
+        self._manipulation = None
         try:
             self.overlay_api = openvr.VROverlay()
             # pyopenvr returns the handle and raises on native OpenVR errors.
@@ -62,15 +73,37 @@ class SteamVrOverlay:
         pose = poses[self.openvr.k_unTrackedDeviceIndex_Hmd]
         if not pose.bPoseIsValid or not pose.bDeviceIsConnected:
             return False
-        transform = kneeboard_transform(pose.mDeviceToAbsoluteTracking.m, self.settings)
+        self._anchor_head = [list(row) for row in pose.mDeviceToAbsoluteTracking.m]
+        self._origin = origin
+        self._manipulation = None
+        self._apply_placement(self.settings)
+        self._anchored = True
+        return True
+
+    def _apply_placement(self, settings):
+        self.settings = dict(settings)
+        transform = kneeboard_transform(self._anchor_head, self.settings)
         matrix = self.openvr.HmdMatrix34_t()
         for row in range(3):
             for column in range(4):
                 matrix.m[row][column] = transform[row][column]
-        self.overlay_api.setOverlayTransformAbsolute(self.handle, origin, matrix)
-        self._origin = origin
-        self._anchored = True
-        return True
+        self.overlay_api.setOverlayWidthInMeters(self.handle, self.settings["width_m"])
+        self.overlay_api.setOverlayTransformAbsolute(self.handle, self._origin, matrix)
+        self._pose = transform
+
+    def _save_layout(self):
+        if self._layout_file is not None:
+            self._layout_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._layout_file.with_name(self._layout_file.stem + ".saving.local.json")
+            temporary.write_text(json.dumps({"version": 1, "placement": self.settings}, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(self._layout_file)
+
+    def reset_layout(self):
+        self.settings = dict(self._default_settings)
+        self._manipulation = None
+        if self._anchored:
+            self._apply_placement(self.settings)
+        self._save_layout()
 
     def update_texture(self) -> None:
         image = self.panel.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
@@ -107,7 +140,7 @@ class SteamVrOverlay:
     def _dispatch_mouse(self, event, event_type: QEvent.Type) -> None:
         mouse = event.data.mouse
         x, y = float(mouse.x), float(mouse.y)
-        self._send_mouse(x, self.panel.height() - y, event_type)
+        self._route_pointer(x, self.panel.height() - y, event_type)
 
     def _poll_physical_mouse(self):
         inside = False
@@ -122,19 +155,69 @@ class SteamVrOverlay:
                     params.vSource.v[i] = m[i][3]
                     params.vDirection.v[i] = -m[i][2]
                 inside, _ = self.overlay_api.computeOverlayIntersection(self.handle, params)
-        self._mouse.focus(inside)
+        self._mouse.focus(inside or self._manipulation is not None)
+        if self._manipulation is not None and not self._mouse.active:
+            self._manipulation = None
+            self._save_layout()
         if self._mouse.active:
-            self._mouse_point = self._mouse.panel_point(self.panel.width(), self.panel.height())
-            self._send_mouse(*self._mouse_point, QEvent.Type.MouseMove)
+            point = self._mouse.panel_point(self.panel.width(), self.panel.height())
+            self._route_pointer(*point, QEvent.Type.MouseMove)
         elif not self._mouse_pressed:
             self._mouse_point = None
-        for kind, delta in self._mouse.drain():
-            point = self._mouse_point or (self.panel.width() / 2, self.panel.height() / 2)
+        for kind, delta, screen_point in self._mouse.drain():
+            point = self._mouse.panel_point(self.panel.width(), self.panel.height(), screen_point)
             if kind == "wheel":
-                self._send_wheel(*point, delta)
+                self._route_wheel(*point, delta)
             else:
-                event_type = QEvent.Type.MouseButtonPress if kind == "down" else QEvent.Type.MouseButtonRelease
-                self._send_mouse(*point, event_type)
+                event_type = {"move": QEvent.Type.MouseMove, "down": QEvent.Type.MouseButtonPress,
+                              "up": QEvent.Type.MouseButtonRelease}[kind]
+                self._route_pointer(*point, event_type)
+
+    def _placement_role(self, x, y):
+        target = self.panel.childAt(QPoint(int(x), int(y)))
+        while target is not None and target is not self.panel:
+            role = target.property("vrPlacementRole")
+            if role in ("move", "resize"):
+                return role
+            target = target.parentWidget()
+        return None
+
+    def _route_pointer(self, x, y, event_type):
+        self._mouse_point = (x, y)
+        role = self._placement_role(x, y)
+        if event_type == QEvent.Type.MouseButtonPress and role:
+            self._manipulation = {"role": role, "point": (x, y),
+                                  "settings": dict(self.settings),
+                                  "pose": [row[:] for row in self._pose]}
+            return
+        drag = self._manipulation
+        if drag is not None:
+            dx, dy = x - drag["point"][0], y - drag["point"][1]
+            if event_type in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
+                if drag["role"] == "move":
+                    settings = moved_placement(drag["settings"], self._anchor_head,
+                                               drag["pose"], dx, dy, self.panel.width())
+                else:
+                    settings = {**drag["settings"], "width_m": resized_width(
+                        drag["settings"]["width_m"], dx, dy, self.panel.width(), self.panel.height())}
+                self._apply_placement(settings)
+                self._mouse_point = drag["point"]
+            if event_type == QEvent.Type.MouseButtonRelease:
+                self._manipulation = None
+                self._save_layout()
+            return
+        self._send_mouse(x, y, event_type)
+
+    def _route_wheel(self, x, y, delta):
+        if self._manipulation is not None or self._placement_role(x, y) in ("move", "resize"):
+            settings = dict(self.settings)
+            settings["width_m"] = bounded("width_m", settings["width_m"] * math.exp(delta / 1200))
+            self._apply_placement(settings)
+            if self._manipulation is not None:
+                self._manipulation["settings"]["width_m"] = settings["width_m"]
+            self._save_layout()
+            return
+        self._send_wheel(x, y, delta)
 
     def _send_mouse(self, x, y, event_type):
         x = max(0, min(self.panel.width() - 1, int(x)))
@@ -179,6 +262,16 @@ class SteamVrOverlay:
 
     def set_visible(self, visible: bool) -> None:
         self._visible = visible
+        if not visible:
+            if self._manipulation is not None:
+                self._manipulation = None
+                self._save_layout()
+            if isinstance(self._pressed_target, QAbstractButton):
+                self._pressed_target.setDown(False)
+            self._pressed_target = None
+            self._mouse_pressed = False
+            self._mouse_point = None
+            self._mouse.focus(False)
         if visible and self._anchored:
             self.overlay_api.showOverlay(self.handle)
         else:
@@ -188,6 +281,12 @@ class SteamVrOverlay:
         if self._closed:
             return
         self._closed = True
+        if self._manipulation is not None:
+            self._manipulation = None
+            try:
+                self._save_layout()
+            except OSError:
+                pass  # Always remove the input hook, even if layout storage fails.
         if self._mouse is not None:
             self._mouse.close()
         try:

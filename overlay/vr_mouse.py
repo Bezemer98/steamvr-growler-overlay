@@ -70,9 +70,12 @@ class PhysicalMouse:
             self._foreground_allowed = allowed
         self.active = bool(gaze_inside and self._foreground_allowed)
 
-    def panel_point(self, width, height):
+    def panel_point(self, width, height, screen_point=None):
         point = wintypes.POINT()
-        self._user.GetCursorPos(ctypes.byref(point))
+        if screen_point is None:
+            self._user.GetCursorPos(ctypes.byref(point))
+        else:
+            point.x, point.y = screen_point
         rect = wintypes.RECT()
         origin = wintypes.POINT()
         if not self._user.GetClientRect(self._foreground, ctypes.byref(rect)):
@@ -85,17 +88,20 @@ class PhysicalMouse:
     def _on_mouse(self, code, message, data):
         try:
             if code >= 0:
+                mouse = ctypes.cast(data, ctypes.POINTER(_MouseData)).contents if data else None
+                point = (mouse.pt.x, mouse.pt.y) if mouse is not None else None
+                if message == self.MOVE and (self.active or self._pressed):
+                    self.events.append(("move", 0, point))
                 if message == self.DOWN and self.active:
                     self._pressed = True
-                    self.events.append(("down", 0))
+                    self.events.append(("down", 0, point))
                     return 1
                 if message == self.UP and self._pressed:
                     self._pressed = False
-                    self.events.append(("up", 0))
+                    self.events.append(("up", 0, point))
                     return 1
                 if message == self.WHEEL and self.active:
-                    mouse = ctypes.cast(data, ctypes.POINTER(_MouseData)).contents
-                    self.events.append(("wheel", ctypes.c_short(mouse.mouseData >> 16).value))
+                    self.events.append(("wheel", ctypes.c_short(mouse.mouseData >> 16).value, point))
                     return 1
         except Exception:
             pass  # Never disrupt the desktop's input path on a hook failure.

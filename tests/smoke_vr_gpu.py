@@ -8,6 +8,11 @@ from overlay.vr_mouse import PhysicalMouse
 from overlay.vr_overlay import SteamVrOverlay
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QWidget, QPushButton, QScrollArea
+from PySide6.QtWidgets import QLabel
+from overlay.vr_pose import placement_settings, kneeboard_transform
+from pathlib import Path
+import tempfile
+import json
 
 
 app = QApplication([])
@@ -67,11 +72,47 @@ host = object.__new__(SteamVrOverlay)
 host.panel = panel
 host._pressed_target = None
 host._mouse_pressed = False
-host._send_mouse(40, 25, QEvent.Type.MouseButtonPress)
-host._send_mouse(40, 25, QEvent.Type.MouseButtonRelease)
+host._manipulation = None
+host._route_pointer(40, 25, QEvent.Type.MouseButtonPress)
+host._route_pointer(40, 25, QEvent.Type.MouseButtonRelease)
 assert clicked == [True], clicked
-host._send_wheel(200, 80, -120)
+host._route_wheel(200, 80, -120)
 app.processEvents()
 assert scroll.verticalScrollBar().value() > 0
-panel.close()
 print("PASS: Qt mouse press/release clicks the button and wheel scrolls the panel")
+
+header = QLabel("Drag to move", panel)
+header.setProperty("vrPlacementRole", "move")
+header.setGeometry(0, 0, 400, 35)
+header.show()
+grip = QLabel("Resize", panel)
+grip.setProperty("vrPlacementRole", "resize")
+grip.setGeometry(280, 210, 120, 30)
+grip.show()
+host.settings = placement_settings()
+host._default_settings = dict(host.settings)
+host._anchor_head = [[1,0,0,0],[0,1,0,1.2],[0,0,1,0]]
+host._pose = kneeboard_transform(host._anchor_head, host.settings)
+host._manipulation = None
+host._origin = 1
+host._anchored = True
+host.openvr = SimpleNamespace(HmdMatrix34_t=lambda: SimpleNamespace(m=[[0.0]*4 for _ in range(3)]))
+transforms = []
+host.handle = 7
+host.overlay_api = SimpleNamespace(setOverlayTransformAbsolute=lambda h,o,m: transforms.append(m),
+                                  setOverlayWidthInMeters=lambda h,w: None)
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+    host._layout_file = Path(folder)/"test.vr.local.json"
+    host._route_pointer(40,20,QEvent.Type.MouseButtonPress)
+    host._route_pointer(130,90,QEvent.Type.MouseMove)
+    host._route_pointer(130,90,QEvent.Type.MouseButtonRelease)
+    assert host.settings['right_m'] > .25
+    host._route_pointer(330,225,QEvent.Type.MouseButtonPress)
+    host._route_pointer(390,239,QEvent.Type.MouseButtonRelease)
+    assert host.settings['width_m'] > .38
+    saved=json.loads(host._layout_file.read_text())
+    assert saved['placement']==host.settings
+    assert clicked==[True], 'Moving/resizing must not click a jammer button'
+    assert transforms
+panel.close()
+print("PASS: real Qt header/corner hit-testing moves and scales the VR board, saves layout, and sends no control clicks")
