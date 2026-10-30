@@ -56,20 +56,24 @@ panel show the pairing command when needed.
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
-**OPERATE**, **EMITTERS**, **MAP**, **CONFIGURE** and **DISPLAY**. Highlighted controls
+**HSD**, **OPERATE**, **EMITTERS**, **CONFIGURE** and **DISPLAY**. Highlighted controls
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
-Start in OPERATE for transmission, power and pod strategy. **SELECT EMITTERS**
+The panel opens on HSD. Pick targets there in MANUAL PICK mode; EXPAND x4
+centers on the picked transmitter and RETURN restores the aircraft view. The
+compact header and live jam reports remain visible on every tab.
+Use OPERATE for power and pod strategy. **SELECT EMITTERS**
 requests manual targeting and opens EMITTERS; rows become clickable after the
 server confirms manual mode. Empty lists, selection counts and page navigation
 explain the targeting state. CONFIGURE contains pod loadout, band and coverage.
 DISPLAY contains RWR/HTS, markers, messages and in-game status presentation.
 Resetting jammer settings requires a second click within five seconds.
 See [UI layout previews](UI-REDESIGN.md).
-The [tactical moving map](TACTICAL-MAP.md) shows your aircraft and selected
-eligible emitters, with range rings, zoom and marker inspection. It requires
-the updated server hook **and** mission adapter as well as the client update.
+The [HSD guide](TACTICAL-MAP.md) covers direct target picking and transmitter-
+centered expansion. Initial tactical-map setup needs the server hook and mission
+adapter. This HSD layout update needs only a VR-PC reinstall if positions already
+arrive.
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
@@ -83,7 +87,8 @@ the updated server hook **and** mission adapter as well as the client update.
 
 The local relay listens only on loopback UDP 44324, checks a random token and
 named action values, and uses the existing TLS server connection. Normal controls
-need no additional server changes; MAP needs the server updates linked above.
+need no additional server changes; initial HSD position support needs the server
+updates linked above.
 No new firewall or mission-sandbox changes are required. Commands are not retried.
 
 ## VR-PC acceptance
@@ -108,7 +113,7 @@ requires rerunning the client installer and restarting DCS. The optional
 `test_dcs_dialog_loader.py` check uses installed DCS loader files; set
 `GROWLER_DCS_ROOT` to your installation path to run it on another machine.
 
-The MAP tab currently uses the clean tactical grid and offers **LOCATION: OFF / ON**.
+HSD uses the clean tactical grid and offers **COORD: OFF / ON**.
 Terrain backgrounds are deferred. This renderer update needs only a VR-PC
 reinstall when the map server adapter is already active.
 See [tactical map details](TACTICAL-MAP.md).

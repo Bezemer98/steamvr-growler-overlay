@@ -17,13 +17,14 @@ class TacticalGeometryTests(unittest.TestCase):
         scene=self.map.scene(self.snapshot([
             dict(name='North',northM=1852*25,eastM=0,selected=True),
             dict(name='East',northM=0,eastM=1852*25)]),50,None)
-        north,east=scene.markers[1],scene.markers[2]
-        self.assertEqual(north.x,310)
-        self.assertLess(north.y,143)
+        markers={v.name:v for v in scene.markers.values()}
+        north,east=markers['North'],markers['East']
+        self.assertEqual(north.plotX,310)
+        self.assertLess(north.plotY,210)
         self.assertEqual(north.rangeNm,25)
         self.assertEqual(north.bearingDeg,0)
-        self.assertGreater(east.x,310)
-        self.assertEqual(east.y,143)
+        self.assertGreater(east.plotX,310)
+        self.assertEqual(east.plotY,210)
         self.assertEqual(east.bearingDeg,90)
 
     def test_moving_ownship_changes_relative_target_location(self):
@@ -37,7 +38,7 @@ class TacticalGeometryTests(unittest.TestCase):
         scene=self.map.scene(self.snapshot([dict(name='Far',northM=1852*100,eastM=0,selected=True)]),25,None)
         self.assertTrue(scene.markers[1].offscale)
         self.assertEqual(scene.markers[1].rangeNm,100)
-        self.assertEqual(scene.markers[1].y,18)
+        self.assertEqual(scene.markers[1].plotY,18)
         self.assertIn('OFF SCALE',scene.detail)
 
     def test_fit_selected_does_not_zoom_for_unselected_far_contact(self):
@@ -51,6 +52,41 @@ class TacticalGeometryTests(unittest.TestCase):
         scene=self.map.scene(self.snapshot([dict(name='Bad',northM=float('nan'),eastM=0),
                                            dict(name='Missing',northM=0)]),50,None)
         self.assertEqual(len(scene.markers),0)
+
+    def test_expand_uses_transmitter_position_and_preserves_ownship_bearing_range(self):
+        snapshot=self.snapshot([dict(name='Anchor',northM=1852*40,eastM=1852*20,selected=True),
+                                dict(name='Neighbor',northM=1852*41,eastM=1852*20)])
+        normal=self.map.scene(snapshot,50,'Anchor',None)
+        expanded=self.map.scene(snapshot,50,'Anchor','Anchor')
+        self.assertEqual(expanded.center.northM,1852*40)
+        self.assertEqual(expanded.center.eastM,1852*20)
+        self.assertEqual(expanded.rangeNm,12.5)
+        self.assertEqual(expanded.focused.plotX,310)
+        self.assertEqual(expanded.focused.plotY,210)
+        self.assertAlmostEqual(expanded.focused.rangeNm,normal.focused.rangeNm)
+        self.assertAlmostEqual(expanded.focused.bearingDeg,normal.focused.bearingDeg)
+        self.assertTrue(expanded.ownOutside)
+        other=expanded.markers[2]
+        self.assertAlmostEqual(210-other.plotY,192/12.5)
+        self.assertFalse(self.map.scene(snapshot,50,'Anchor','Gone').expanded)
+
+    def test_twelve_coincident_contacts_have_distinct_hit_boxes_and_real_anchors(self):
+        contacts=[dict(name=f'Target {i:02}',northM=185200,eastM=18520,selected=True) for i in range(12)]
+        scene=self.map.scene(self.snapshot(contacts),50,'Target 11','Target 11')
+        markers=list(scene.markers.values())
+        self.assertEqual(len(markers),12)
+        for i,marker in enumerate(markers):
+            self.assertEqual((marker.plotX,marker.plotY),(310,210))
+            self.assertEqual((marker.northM,marker.eastM),(185200,18520))
+            self.assertGreaterEqual(marker.x,16)
+            self.assertLessEqual(marker.x,604)
+            for other in markers[:i]:
+                self.assertTrue(abs(marker.x-other.x)>=30 or abs(marker.y-other.y)>=30)
+        anchor=next(m for m in markers if m.name=='Target 11')
+        self.assertEqual((anchor.x,anchor.y),(310,210))
+        self.assertLessEqual(len(scene.lines),144)
+        self.assertLessEqual(len(scene.labels),32)
+
 
 
 class MissionMapAdapterTests(unittest.TestCase):

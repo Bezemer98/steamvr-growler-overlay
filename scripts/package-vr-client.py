@@ -22,7 +22,7 @@ def main():
     # paths so relative links in the guides continue to resolve.
     for path in sorted((root / "docs").glob("*.md")):
         files.append((path, "docs/" + path.name))
-    for name in ("ui-preview-operate.png", "ui-preview-emitters.png", "ui-preview-map.png"):
+    for name in ("ui-preview-operate.png", "ui-preview-emitters.png", "ui-preview-map.png", "ui-preview-hsd-expanded.png"):
         files.append((root / "docs" / name, "docs/" + name))
         files.append((root / "docs" / name, name))
     for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "UI-REDESIGN.md", "TACTICAL-MAP.md",

@@ -1,12 +1,12 @@
 -- Native DCS widgets only. Avoid OverlayWidget's version-dependent draw API.
 local renderer = {}
-local colors={grid='0x344a57ff',own='0x59ccffff',selected='0x50dfb0ff'}
+local colors={grid='0x344a57ff',muted='0x9aafbdff',own='0x59ccffff',selected='0x50dfb0ff'}
 local function rounded(n) return math.floor(n+.5) end
 
 function renderer.new(makeStatic, base)
   local self={lines={},labels={}}
-  for i=1,104 do self.lines[i]=makeStatic() end
-  for i=1,24 do self.labels[i]=makeStatic() end
+  for i=1,144 do self.lines[i]=makeStatic() end
+  for i=1,32 do self.labels[i]=makeStatic() end
 
   function self:hide()
     for _,item in ipairs(self.lines) do item:setVisible(false) end
@@ -26,7 +26,7 @@ function renderer.new(makeStatic, base)
       local state={{picture=picture}}
       item:setSkin({version=1,skinData={type='Static',params={insets={left=0,right=0,top=0,bottom=0}},
         states={released=state,disabled=state,hover=state,pressed=state,focused={}}}})
-      item:setBounds(rounded((20+line.x1)*scale),rounded((296+line.y1)*scale),width,height)
+      item:setBounds(rounded((scene.x+line.x1)*scale),rounded((scene.y+line.y1)*scale),width,height)
       item:setPivotPoint(0,0)
       -- Static rotates counterclockwise; screen Y grows downward.
       item:setAngle(-math.deg(math.atan2(dy,dx)))
@@ -43,8 +43,8 @@ function renderer.new(makeStatic, base)
         for _,part in ipairs(state) do if part.text then part.text.fontSize=rounded(12*scale) end end
       end
       item:setSkin(skin)
-      item:setBounds(rounded((20+label.x)*scale),rounded((296+label.y)*scale),
-                     rounded(math.min(165,620-label.x)*scale),rounded(math.min(17,286-label.y)*scale))
+      item:setBounds(rounded((scene.x+label.x)*scale),rounded((scene.y+label.y)*scale),
+                     rounded(math.min(label.width or 165,scene.width-label.x)*scale),rounded(math.min(17,scene.height-label.y)*scale))
       item:setText(label.text); item:setVisible(true)
     end
   end

@@ -17,17 +17,18 @@ end
 function theme.skin(kind, role, selected)
   role = role or (kind=='Button' and 'button' or 'body')
   local isButton = kind=='Button'
-  local size = ({title=23,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
+  local size = ({title=23,compactTitle=18,feed=12,feedgood=12,feedwarning=12,badgegood=12,badgewarning=12,pending=13,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
   local color = (role=='muted' or role=='section') and colors.muted or colors.text
   if role=='mapown' then color='0x59ccffff' end
   if role=='mapselected' then color=colors.accent end
   if role=='mapmuted' then color=colors.muted end
-  if role=='good' then color=colors.accent end
-  if role=='warning' then color=colors.warning end
+  if role=='good' or role=='feedgood' or role=='badgegood' then color=colors.accent end
+  if role=='warning' or role=='feedwarning' or role=='badgewarning' or role=='pending' then color=colors.warning end
   local fill, border = colors.surface, colors.border
   if role=='primary' then fill=colors.selected; color=colors.accent end
   if role=='danger' then fill=colors.dangerFill; color=colors.danger end
   if selected then fill=colors.selected; border=colors.accent; color=colors.accent end
+  if role=='focus' then border='0x59ccffff' end
   local function state(disabled, hover, pressed)
     local textColor = disabled and colors.disabled or color
     local data = {text={font='DejaVuLGCSansCondensed-Bold.ttf',fontSize=size,

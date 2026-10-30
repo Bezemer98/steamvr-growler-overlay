@@ -1,42 +1,65 @@
-# Tactical moving map
+# HSD jammer panel
 
-The native **MAP** tab follows your aircraft and shows eligible emitter groups
-on a range grid. Cyan is your aircraft and heading; selected jamming targets are
-highlighted green. Select targets in EMITTERS, then open MAP to see their location.
-The map automatically fits a changed selection. Your aircraft stays centered as
-you move. The current version uses the **clean grid only**; terrain backgrounds
-are deferred while the normal map is stabilized. **LOCATION: OFF / ON** shows
-the inspected transmitter's latitude/longitude below the map. If coordinate
-conversion is unavailable, it explicitly shows DCS local X/Z metres instead.
-Coordinates describe the group's representative emitter, even when its marker
-is off scale; they are not the clipped edge-marker position.
+**HSD** is the default native DCS page. Its 620 x 420 tactical plot is 47% larger
+than the previous 620 x 286 map. The compact header stays visible on every tab:
+transmit/stop, heat, offensive/defensive pod allocation, link/slot readiness and
+two live jammer reports. More than two reports rotate through the header every
+five seconds; hover either row for the full list. Reports come directly from the
+script, including JAMMED, REACQ, BURNTHROUGH and diagnostic messages. A selected
+or picked target is a request, not proof that it is being jammed.
 
-Use **+ / -** to zoom, or **FIT SELECTED** to fit selected emitters again. The
-half-range and full-range rings are labeled in nautical miles. A numbered marker
-at the outer ring with `>` is beyond the selected range; it indicates bearing,
-not the actual range. Click a marker to inspect its name, real range and grid
-bearing below the map. Marker clicks never select/deselect or command the jammer.
+## Pick and expand a transmitter
 
-Grid north follows DCS local +X; east follows +Z. Grid bearings are not advertised
-as magnetic or geodetic true bearings. Each group uses one representative emitter
-from the existing scoring scan. This can differ from the nearest unit in the
-group, whose range appears in the emitter list. Only the existing eligible-emitter
-set is exported; this does not add a coalition-wide contact feed.
+1. Press **AUTO TARGET** to request manual targeting. Wait for **MANUAL PICK**;
+   mode and target highlights change only after the server confirms them.
+2. Click a numbered emitter to pick or release its group. Its name, actual
+   aircraft-relative range and grid bearing appear below the HSD. A pending
+   command shows `*` and temporarily disables that target to avoid double toggles.
+   Clicking while AUTO is active inspects the target without changing selection.
+3. With the transmitter picked, press **EXPAND x4**. The expansion center is
+   **that transmitter**, following its current position, rather than your aircraft
+   or an anonymous cluster. The displayed outer-ring range becomes one quarter
+   of the normal range: 50 NM becomes 12.5 NM.
+4. Pick neighboring contacts directly in the expanded view. Overlapping symbols
+   are separated into distinct hit boxes, with leader lines and small crosses at
+   their true plot positions. Names carry the corresponding symbol number.
+   The expansion stays anchored to the original transmitter while inspecting or
+   picking its neighbors. If it disappears from the exported contacts, HSD returns
+   to the aircraft-centered view.
+5. **RETURN** restores the aircraft-centered view. **FIT** exits expansion and
+   fits all picked contacts. **+ / -** changes range. Target selection does not
+   automatically change the range or recenter the view.
 
-## Installing the clean-map renderer fix
+Cyan is your aircraft, green is a confirmed manual pick, and the cyan outline
+marks the inspected contact. An aircraft outside the expanded area is explicitly
+reported as **OWN AIRCRAFT OUTSIDE EXPAND**; it is never drawn at the expansion
+center. Distances and grid bearings below the plot always refer to your aircraft.
+A symbol with `>` is off scale relative to the current view; its real range and
+coordinates are retained. Picking an exported group still goes through the
+server's existing eligibility checks and manual-target command.
 
-If tactical positions already arrive from your server, this fix is **client
-only**. Close DCS and the relay, pull Git, rerun the VR-PC installer below, and
-restart DCS and the relay. The installer also copies `Growler_MapRenderer.lua`
-and its tiny `Growler_MapPixel.png` texture. Line drawing now uses standard
-native Static widgets instead of the `OverlayWidget:addLine` call that produced
-`Invalid arguments` on the VR client. DCS continues to own rendering and input.
-No server or mission reload is needed for this renderer fix or coordinates.
+**COORD: OFF / ON** shows the inspected transmitter's latitude/longitude below
+the plot. If conversion is unavailable, it explicitly shows DCS local X/Z metres.
+With coordinates off, the inspected emitter's current jammer report appears
+there when provided by the script. The header's reports remain visible either
+way. Terrain backgrounds remain deferred.
 
-The clean-map correction uses DCS Static's counterclockwise rotation convention
-with screen Y increasing downwards. Segments overlap slightly to close rounding
-gaps in the rings. The layout preview now draws the actual native widget bounds,
-picture size and rotation, rather than ideal untransformed scene endpoints.
+Grid north follows DCS local +X; east follows +Z. Grid bearings are not magnetic
+or geodetic true bearings. Each group uses one representative emitter from the
+existing scoring scan. This can differ from the nearest unit in the group, whose
+range appears in the emitter list. Only the existing eligible-emitter set is
+exported; there is no coalition-wide contact feed.
+
+## Updating an existing tactical-map client
+
+This HSD update is **client only** if your server already supplies tactical
+positions. Close DCS and the relay, pull Git, rerun the VR-PC installer below,
+and restart DCS and the relay. No server/mission reload or Python bridge change
+is needed. The original jammer gameplay source and its adapter are unchanged.
+
+DCS owns rendering, mouse input and window placement. This update reuses the
+working Static-based renderer, its counterclockwise rotation correction, and the
+existing target/transmit commands. It introduces no desktop input capture.
 
 ## Initial tactical-map installation (server and client)
 
@@ -83,7 +106,7 @@ is disabled for that connection to avoid repeatedly probing an old server.
 
 ## Freshness and limits
 
-Positions are requested about once every 1.1 seconds while MAP is visible; they
+Positions are requested about once every 1.1 seconds while HSD is visible; they
 are not frame-rate telemetry. Each snapshot contains your own aircraft and up
 to 12 eligible groups, with selected groups first. The server keeps the JSON
 under 3800 bytes and reports omitted contacts. Contacts without valid current
@@ -92,21 +115,29 @@ there is no invented bearing or stale-track extrapolation. Changing aircraft or
 losing the link clears the map. Existing controls and script calculations are
 unchanged.
 
-If MAP says to update the server, verify **both** its hook and mission adapter
+If HSD says to update the server, verify **both** its hook and mission adapter
 were replaced and restarted/reloaded. If it reports a renderer error, paste that
 message: native map drawing is isolated so the other pages stay usable.
 
 ## Acceptance
 
-On the VR PC, select a known emitter and open MAP. Compare its location/bearing
-with the mission setup. Fly toward and past it: range and position should update
-while the aircraft remains centered. Check heading, zoom, fit, off-scale markers,
-marker inspection, coordinate toggling, edge resizing, slot changes and
-disconnects. Check that the rings join and the selected bearing line reaches
-its numbered marker at multiple zoom levels and panel sizes. Verify marker
-inspection sends no jammer command. Live DCS/VR rendering still needs this
-check; automated geometry, transport and UI tests do not replace it.
+On the VR PC, show HSD with Ctrl+Shift+J. Confirm the header and jam feed remain
+visible while changing tabs. Switch AUTO/MANUAL, click a known target, and verify
+one command is sent, `*` clears after confirmation and selection matches EMITTERS.
+Check that a double click does not immediately toggle back. Check pause, cooldown,
+slot changes, stale positions and disconnects.
 
-Preview below uses illustrative data, not live mission contacts.
+Pick a transmitter, expand, and compare the plot center with its position. Verify
+nearby targets have separate hit boxes and leader lines preserve their real
+positions. Move the aircraft and, if possible, the transmitter: the expanded view
+follows the transmitter while range/bearing still reference the aircraft. Check
+RETURN, FIT, zoom, coordinate toggling and edge resizing, including minimum size.
+Confirm DCS retains focus and cockpit switches do not operate under the panel.
+Live DCS/VR rendering and hit-testing require this headset check; automated tests
+and sample-data previews do not replace it.
 
-![Tactical map layout preview](ui-preview-map.png)
+These layout previews use sample mission data:
+
+![Normal HSD](ui-preview-map.png)
+
+![Transmitter-centered expansion](ui-preview-hsd-expanded.png)

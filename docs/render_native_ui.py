@@ -19,7 +19,8 @@ def color(value):
 
 
 def render(fixture, page, output):
-    fixture.lua.execute(f"findButton('{page}').click()")
+    tab="HSD" if page=="MAP" else page
+    fixture.lua.execute(f"findButton('{tab}').click()")
     width,height=fixture.lua.eval('window.width'),fixture.lua.eval('window.height')
     header=round(20*width/660)
     image=QImage(width,height,QImage.Format.Format_ARGB32)
@@ -82,7 +83,7 @@ def main():
                 preset='BALANCED',heat=38,offPods=2,defPods=1,loadout='3xALQ99',
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM')
-    status['jammedSams']=fixture.lua.table_from(['SA-10 Battery','SA-6 Battery'])
+    status['jammedSams']=fixture.lua.table_from(['SA-10 Battery 031Ã‚Â° 23nm JAMMED 8s','SA-6 Battery 111Ã‚Â° 28nm REACQ 3s'])
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
               'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
               'contacts':[{'name':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True},
@@ -90,7 +91,7 @@ def main():
                           {'name':'Early warning radar','northM':65*1852,'eastM':-20*1852,'selected':False}]}
     fixture.update(status=status,tactical=tactical,targets=[
         {'name':'SA-10 Battery','selected':True,'rangeNm':23.4},
-        {'name':'SA-6 Battery','selected':False,'rangeNm':36.1},
+        {'name':'SA-6 Battery','selected':True,'rangeNm':28.0},
         {'name':'Early warning radar','selected':False,'rangeNm':48.7},
     ])
     fixture.lua.execute('window.hotkey()')
@@ -98,6 +99,21 @@ def main():
     for page in ('OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'):
         folder=Path('docs') if page in ('OPERATE','EMITTERS','MAP') else qa
         render(fixture,page,folder/('ui-preview-'+page.lower()+'.png'))
+    cluster={'available':True,'unit':'[EA-18G] Growler','total':3,
+             'ownship':{'northM':0,'eastM':0,'headingDeg':35},
+             'contacts':[{'name':'SA-10 STR','northM':25*1852,'eastM':-15*1852,'selected':True},
+                         {'name':'SA-10 SR','northM':25*1852+400,'eastM':-15*1852+450,'selected':False},
+                         {'name':'SA-15 TELAR','northM':25*1852-600,'eastM':-15*1852-200,'selected':True}]}
+    fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+    status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329Â° 29nm JAMMED 8s','SA-15 TELAR 329Â° 29nm REACQ 3s'])
+    fixture.update(status=status,tactical=cluster,targets=[{'name':c['name'],'selected':c['selected']} for c in cluster['contacts']])
+    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
+    render(fixture,'MAP',Path('docs/ui-preview-hsd-expanded.png'))
+    fixture.lua.execute("findButton('RETURN').click(); window:setSize(396,window.height)")
+    render(fixture,'MAP',qa/'ui-preview-hsd-small.png')
+    fixture.lua.execute("findButton('EXPAND x4').click()")
+    render(fixture,'MAP',qa/'ui-preview-hsd-expanded-small.png')
+    fixture.lua.execute("findButton('RETURN').click()")
     fixture.lua.execute('window:setSize(396,720)')
     render(fixture,'OPERATE',qa/'ui-preview-small.png')
     fixture.lua.execute('window:setSize(660,432); now=now+.3; hook.onSimulationFrame()')

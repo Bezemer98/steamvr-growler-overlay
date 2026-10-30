@@ -19,10 +19,8 @@ local function boot()
   local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton, mapRenderer
-  local locationButton
-  local locationWanted = false
+  local hsd={pending={},rangeIndex=4,location=false}
   local mapData={available=false,message='Open MAP to request tactical positions'}
-  local mapRangeIndex, mapFocus, mapSelection = 4, nil, ''
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
   local normalSkin, hiddenSkin
@@ -43,7 +41,7 @@ local function boot()
     end
     return result
   end
-  local page, targetPage, currentScale = 'OPERATE', 1, 1
+  local page, targetPage, currentScale = 'MAP', 1, 1
   local controls, targets, targetButtons, groups = {}, {}, {}, {}
   local byWidget, tabs = {}, {}
   local state = {}
@@ -71,6 +69,7 @@ local function boot()
   end
 
   local function widget(kind, text, x, y, w, h, group, role)
+    if group and group~='MAP' then y=y-72 end
     local name = 'GrowlerWidget' .. tostring(#groups + 1)
     local item = DialogLoader.spawnWidget(name, {
       type=kind, params={text=text, bounds={x=x,y=y,w=w,h=h}, visible=true, enabled=true},
@@ -164,6 +163,21 @@ local function boot()
     return false
   end
 
+  local function pickTarget(name)
+    if not ready or paused or state.targetingMode~='MANUAL' or hsd.pending[name] then return false end
+    for _,target in ipairs(targets) do
+      if target.name==name then
+        if command('target',name) then
+          hsd.pending[name]={before=target.selected==true,time=socket.gettime(),id=sequence}
+          return true
+        end
+        return false
+      end
+    end
+    messageLabel:setText('Emitter list refreshing; this target is not currently selectable.')
+    return false
+  end
+
   local function row(group, y, label, action, field, values)
     widget('Static', label, 20, y, 620, 22, group,'section')
     local width = math.floor((620-(#values-1)*8) / #values)
@@ -189,47 +203,90 @@ local function boot()
     if not shown or page~='MAP' then return end
     for _,button in ipairs(mapButtons) do button:setVisible(false) end
     local selected=false
+    local targetByName={}
+    for _,target in ipairs(targets) do targetByName[target.name]=target end
     for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
-      if type(contact)=='table' and contact.selected then selected=true end
+      if type(contact)=='table' then
+        local target=targetByName[contact.name]
+        if state.targetingMode=='MANUAL' then contact.selected=target~=nil and target.selected==true end
+        if contact.selected then selected=true end
+      end
     end
     mapFitButton:setEnabled(selected and mapData.available==true)
-    mapRangeLabel:setText(string.format('%g nm outer ring',tactical.ranges[mapRangeIndex]))
-    local scene=tactical.scene(mapData,tactical.ranges[mapRangeIndex],mapFocus)
-    mapMessage:setText(mapError or scene.message)
-    mapDetail:setText(scene.detail or 'Select an emitter for jamming, then open MAP. Markers inspect positions only.')
-    if not mapOverlay then return end
-    local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
-    if not drawn then
-      mapOverlay:hide()
-      local message='Map drawing failed: '..tostring(drawError):sub(1,180)
-      if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
-      mapError=message; mapMessage:setText(message)
+    local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName)
+    hsd.scene=scene
+    if not scene.expanded then hsd.expandName=nil end
+    mapRangeLabel:setText(string.format('%g NM',scene.rangeNm or tactical.ranges[hsd.rangeIndex]))
+    hsd.expandButton:setText(scene.expanded and 'RETURN' or 'EXPAND x4')
+    hsd.expandButton:setEnabled(scene.available and (scene.expanded or (scene.focused and scene.focused.selected==true and not hsd.pending[scene.focused.name])) or false)
+    style(hsd.expandButton,'button',scene.expanded)
+    if hsd.expandButton.setTooltipText then
+      hsd.expandButton:setTooltipText(scene.expanded and ('Return from '..tostring(hsd.expandName)) or
+        (scene.focused and ('Expand around selected '..scene.focused.name) or 'Select a transmitter first'))
     end
-    if drawn then
-      mapError=nil
-      mapMessage:setText(scene.message)
+    local manual=state.targetingMode=='MANUAL'
+    hsd.modeButton:setText(manual and 'MANUAL PICK' or 'AUTO TARGET')
+    hsd.modeButton:setEnabled(ready and not paused)
+    style(hsd.modeButton,'button',manual)
+    local hint=manual and 'Click target to pick / release' or 'Press AUTO TARGET to enable manual picks'
+    mapMessage:setText(scene.available and (scene.message..'  |  '..hint) or scene.message)
+    mapDetail:setText(scene.detail or 'Select a transmitter, then EXPAND x4 to inspect nearby contacts.')
+    if mapOverlay then
+      local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
+      if not drawn then
+        mapOverlay:hide()
+        local message='HSD drawing failed: '..tostring(drawError):sub(1,160)
+        if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
+        mapError=message; mapMessage:setText(message)
+      else mapError=nil end
     end
-    locationButton:setText(locationWanted and 'LOCATION: ON' or 'LOCATION: OFF')
-    style(locationButton,'button',locationWanted)
-    if locationWanted and scene.focused then
-      mapDetail:setText(scene.detail..'\n'..mapRenderer.location(scene.focused))
+    hsd.locationButton:setText(hsd.location and 'COORD: ON' or 'COORD: OFF')
+    style(hsd.locationButton,'button',hsd.location)
+    if scene.focused then
+      local detail=scene.detail
+      local report
+      for _,line in ipairs(state.jammedSams or {}) do
+        if line:sub(1,#scene.focused.name+1)==scene.focused.name..' ' and
+            line:sub(#scene.focused.name+2):match('^%d%d%d') then report=line; break end
+      end
+      if hsd.pending[scene.focused.name] then detail=detail..' / PENDING' end
+      if hsd.location then detail=detail..'\n'..mapRenderer.location(scene.focused)
+      elseif report then detail=detail..'\n'..report end
+      mapDetail:setText(detail)
+      if mapDetail.setTooltipText then mapDetail:setTooltipText(report or 'Picked targets are requests; live jam reports show their current effect.') end
     end
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
-      local bounds={20+marker.x-11,296+marker.y-11,22,22}
+      local size=tactical.markerSize
+      local bounds={tactical.x+marker.x-size/2,tactical.y+marker.y-size/2,size,size}
       byWidget[button].bounds=bounds
       button:setBounds(math.floor(bounds[1]*currentScale+.5),math.floor(bounds[2]*currentScale+.5),
-                       math.floor(22*currentScale+.5),math.floor(22*currentScale+.5))
-      button:setText(tostring(i)..(marker.offscale and '>' or ''))
+                       math.floor(size*currentScale+.5),math.floor(size*currentScale+.5))
+      local pending=hsd.pending[marker.name]~=nil
+      button._growlerMapTarget=marker.name
+      button:setText(tostring(i)..(pending and '*' or marker.offscale and '>' or ''))
       button:setVisible(true)
-      style(button,'button',marker.selected)
+      button:setEnabled(ready and not paused and not pending)
+      style(button,pending and 'pending' or (scene.focused==marker and 'focus' or 'button'),not pending and marker.selected)
+      if button.setTooltipText then button:setTooltipText(marker.name..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
     end
   end
 
   local function render()
     if not uiReady then return end
     if socket.gettime()>resetArmedUntil then resetArmedUntil=0 end
+    for name,pending in pairs(hsd.pending) do
+      local found=false
+      for _,target in ipairs(targets) do
+        if target.name==name then
+          found=true
+          if (target.selected==true)~=pending.before then hsd.pending[name]=nil end
+          break
+        end
+      end
+      if not ready or not found or socket.gettime()-pending.time>5 then hsd.pending[name]=nil end
+    end
     local selectedCount=0
     for _,target in ipairs(targets) do if target.selected then selectedCount=selectedCount+1 end end
     for _, entry in ipairs(controls) do
@@ -248,7 +305,7 @@ local function boot()
       local target = targets[(targetPage-1)*8+i]
       button:setText(target and ((target.selected and 'SELECTED  |  ' or '') .. tostring(target.name)
                      .. (target.rangeNm and string.format('  |  %.1f nm', target.rangeNm) or '')) or '')
-      button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil)
+      button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil and not hsd.pending[target.name])
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',target and target.selected==true)
     end
@@ -260,23 +317,35 @@ local function boot()
     selectionHint:setText(state.targetingMode=='MANUAL' and 'Click an emitter to select or deselect it.'
       or 'Automatic targeting is active. Choose PICK MANUALLY to select specific emitters.')
     statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
-    style(statusLabel,ready and not paused and 'good' or 'warning',false)
+    style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     contextLabel:setText(ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
       or 'Connect to the server and occupy your Growler slot.')
     local cooling=tonumber(state.lockoutSeconds) or 0
-    transmissionLabel:setText(not ready and 'EMISSION  --' or (cooling>0 and string.format('COOLDOWN  %.0fs',cooling)
-      or (state.xmit and 'TRANSMIT ENABLED' or 'STANDBY')))
+    transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and string.format('COOLDOWN  %.0fs',cooling)
+      or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
     style(transmissionLabel,cooling>0 and 'warning' or (state.xmit and ready and 'good' or 'status'),false)
+    transmissionLabel:setEnabled(ready and not paused and (state.xmit or cooling<=0))
     heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
-    allocationLabel:setText(ready and string.format('PODS  %s attack / %s protect',tostring(state.offPods or 0),tostring(state.defPods or 0))
+    allocationLabel:setText(ready and string.format('PODS %s ATTACK / %s PROTECT',tostring(state.offPods or 0),tostring(state.defPods or 0))
       or 'PODS  --')
     local jammed = state.jammedSams or {}
-    local lines = {}
-    for i=1,math.min(2,#jammed) do lines[#lines+1] = tostring(jammed[i]) end
-    emitterLabel:setText(#lines > 0 and ('JAMMING '..#jammed..'  |  '..table.concat(lines, ' / '))
-      or (ready and 'No emitters currently reported as jammed.' or 'Jamming status appears when your Growler is ready.'))
-    if emitterLabel.setTooltipText then emitterLabel:setTooltipText(table.concat(jammed,'\n')) end
+    local function feed(item,line)
+      item:setText(line)
+      local role=line:find(' JAMMED ',1,true) and 'feedgood' or
+        ((line:find(' REACQ ',1,true) or line:find('BURNTHROUGH',1,true)) and 'feedwarning' or 'feed')
+      style(item,role,false)
+      if item.setTooltipText then item:setTooltipText(table.concat(jammed,'\n')) end
+    end
+    local first=#jammed>2 and (math.floor(socket.gettime()/5)%#jammed+1) or 1
+    local second=#jammed>1 and (first%#jammed+1) or 2
+    local function report(index,fallback)
+      local line=jammed[index]
+      if not line then return fallback end
+      return (#jammed>2 and string.format('[%d/%d] ',index,#jammed) or '')..tostring(line)
+    end
+    feed(emitterLabel,report(first,ready and 'JAM FEED: No active emitter report.' or 'JAM FEED: Waiting for your Growler.'))
+    feed(hsd.jamSecond,report(second,#jammed==0 and ready and 'Picked targets are requests; live JAMMED / REACQ reports show their effect.' or ''))
     renderMap()
   end
 
@@ -291,16 +360,19 @@ local function boot()
     hiddenSkin = assert(require('Skin').getSkin('windowSkinChatMin'), 'Hidden window skin unavailable')
     window.onClose = function() setShown(false) end
     window:addCloseCallback(function() setShown(false) end)
-    widget('Static','GROWLER  /  EW CONTROL',20,12,400,30,nil,'title')
-    statusLabel=widget('Static','LINK OFFLINE',434,16,206,26,nil,'warning')
-    contextLabel=widget('Static','Waiting for your Growler slot',20,47,620,22,nil,'muted')
-    transmissionLabel=widget('Static','EMISSION  --',20,78,208,30,nil,'status')
-    heatLabel=widget('Static','HEAT  --',238,78,146,30,nil,'status')
-    allocationLabel=widget('Static','PODS  --',394,78,246,30,nil,'status')
-    messageLabel=widget('Static','Start the Growler relay to connect.',20,114,620,26,nil,'muted')
+    widget('Static','GROWLER / EW',20,2,190,26,nil,'compactTitle')
+    statusLabel=widget('Static','LINK OFFLINE',500,6,140,22,nil,'warning')
+    contextLabel=widget('Static','Waiting for your Growler slot',218,6,274,22,nil,'muted')
+    transmissionLabel=widget('Button','TX --',20,32,208,24,nil,'status')
+    transmissionLabel:addChangeCallback(function() command('xmit',state.xmit and 'OFF' or 'ON') end)
+    heatLabel=widget('Static','HEAT --',236,32,145,24,nil,'status')
+    allocationLabel=widget('Static','PODS --',389,32,251,24,nil,'status')
+    emitterLabel=widget('Static','JAM FEED: Waiting for your Growler.',20,60,620,15,nil,'feed')
+    hsd.jamSecond=widget('Static','',20,75,620,15,nil,'feed')
+    messageLabel=widget('Static','Start the Growler relay to connect.',20,642,620,16,nil,'muted')
     for i,name in ipairs({'OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'}) do
       local selectedPage=name
-      local tab=widget('Button',name,20+(i-1)*126,150,116,38,nil,'tab')
+      local tab=widget('Button',name=='MAP' and 'HSD' or name,20+(i-1)*126,94,116,28,nil,'tab')
       tab:addChangeCallback(function() setPage(selectedPage) end)
       tabs[name]=tab
     end
@@ -314,7 +386,6 @@ local function boot()
     widget('Static','ATTACK uses offensive pods. PROTECT uses defensive pods.',20,456,620,24,'OPERATE','muted')
     row('OPERATE',502,'TARGET SELECTION','targeting','targetingMode',{
       {'AUTOMATIC','AUTO'},{'SELECT EMITTERS','MANUAL',page='EMITTERS'}})
-    emitterLabel=widget('Static','No emitters currently reported as jammed.',20,584,620,48,'OPERATE','body')
 
     row('EMITTERS',206,'TARGET SELECTION','targeting','targetingMode',{
       {'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}})
@@ -329,7 +400,7 @@ local function boot()
       byWidget[button].targetIndex=i
       button:addChangeCallback(function()
         local target=targets[(targetPage-1)*8+index]
-        if target and state.targetingMode=='MANUAL' then command('target',target.name) end
+        if target then pickTarget(target.name); render() end
       end)
       targetButtons[i]=button
     end
@@ -342,38 +413,50 @@ local function boot()
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
 
-    widget('Static','TACTICAL MAP / GRID NORTH',20,206,452,22,'MAP','section')
-    locationButton=widget('Button','LOCATION: OFF',488,202,152,28,'MAP')
-    locationButton:addChangeCallback(function() locationWanted=not locationWanted; renderMap() end)
-    mapMessage=widget('Static','Waiting for tactical positions',20,230,620,22,'MAP','muted')
-    local zoomOut=widget('Button','-',20,258,44,28,'MAP')
-    mapRangeLabel=widget('Static','50 nm outer ring',72,258,160,28,'MAP','body')
-    local zoomIn=widget('Button','+',240,258,44,28,'MAP')
-    mapFitButton=widget('Button','FIT SELECTED',296,258,166,28,'MAP')
-    widget('Static','Cyan = your aircraft',472,258,168,28,'MAP','muted')
-    zoomOut:addChangeCallback(function() mapRangeIndex=math.min(#tactical.ranges,mapRangeIndex+1); renderMap() end)
-    zoomIn:addChangeCallback(function() mapRangeIndex=math.max(1,mapRangeIndex-1); renderMap() end)
-    mapFitButton:addChangeCallback(function() mapRangeIndex=tactical.fit(mapData); renderMap() end)
-    local canvas=widget('Static','',20,296,620,286,'MAP','plot')
+    local zoomOut=widget('Button','-',20,130,30,28,'MAP')
+    mapRangeLabel=widget('Static','50 NM',54,130,90,28,'MAP','body')
+    local zoomIn=widget('Button','+',148,130,30,28,'MAP')
+    mapFitButton=widget('Button','FIT',184,130,64,28,'MAP')
+    hsd.expandButton=widget('Button','EXPAND x4',254,130,100,28,'MAP')
+    hsd.modeButton=widget('Button','AUTO TARGET',360,130,132,28,'MAP')
+    hsd.locationButton=widget('Button','COORD: OFF',498,130,142,28,'MAP')
+    hsd.locationButton:addChangeCallback(function() hsd.location=not hsd.location; renderMap() end)
+    hsd.modeButton:addChangeCallback(function() command('targeting',state.targetingMode=='MANUAL' and 'AUTO' or 'MANUAL') end)
+    hsd.expandButton:addChangeCallback(function()
+      if hsd.expandName then hsd.expandName=nil
+      elseif hsd.scene and hsd.scene.focused and hsd.scene.focused.selected and hsd.scene.available and not hsd.pending[hsd.scene.focused.name] then
+        hsd.focus=hsd.scene.focused.name; hsd.expandName=hsd.focus
+      end
+      renderMap()
+    end)
+    zoomOut:addChangeCallback(function() hsd.rangeIndex=math.min(#tactical.ranges,hsd.rangeIndex+1); renderMap() end)
+    zoomIn:addChangeCallback(function() hsd.rangeIndex=math.max(1,hsd.rangeIndex-1); renderMap() end)
+    mapFitButton:addChangeCallback(function() hsd.expandName=nil; hsd.rangeIndex=tactical.fit(mapData); renderMap() end)
+    local canvas=widget('Static','',tactical.x,tactical.y,tactical.width,tactical.height,'MAP','plot')
     canvas._mapLayer=true
     mapRenderer=assert(loadfile(base..'Growler_MapRenderer.lua'))()
     mapOverlay=mapRenderer.new(function()
-      local item=widget('Static','',20,296,1,1,'MAP','muted')
+      local item=widget('Static','',tactical.x,tactical.y,1,1,'MAP','muted')
       item._mapLayer=true; byWidget[item].mapDynamic=true
       item:setVisible(false)
       return item
     end,base)
     for i=1,12 do
       local index=i
-      local button=widget('Button',tostring(i),20,296,22,22,'MAP')
+      local button=widget('Button',tostring(i),tactical.x,tactical.y,tactical.markerSize,tactical.markerSize,'MAP')
       button._mapLayer=true; byWidget[button].mapMarker=true
       button:addChangeCallback(function()
         local marker=mapMarkers[index]
-        if marker then mapFocus=marker.name; renderMap() end
+        if marker and ready and not paused and not hsd.pending[marker.name] then
+          hsd.focus=marker.name
+          if state.targetingMode=='MANUAL' then pickTarget(marker.name) end
+          renderMap()
+        end
       end)
       mapButtons[i]=button
     end
-    mapDetail=widget('Static','Select an emitter, then open MAP.',20,594,620,44,'MAP','body')
+    mapMessage=widget('Static','Waiting for HSD positions',20,590,620,18,'MAP','muted')
+    mapDetail=widget('Static','Pick a transmitter, then EXPAND x4.',20,610,620,30,'MAP','feed')
 
     row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
@@ -393,15 +476,15 @@ local function boot()
     row('DISPLAY',502,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
     row('DISPLAY',576,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
 
-    local resetSize=widget('Button','Reset size',20,660,150,30,nil,'tab')
+    local resetSize=widget('Button','Reset size',20,666,150,24,nil,'tab')
     resetSize:addChangeCallback(function() resize(1) end)
-    local close=widget('Button','Hide  /  Ctrl+Shift+J',180,660,460,30,nil,'tab')
+    local close=widget('Button','Hide  /  Ctrl+Shift+J',180,666,460,24,nil,'tab')
     close:addChangeCallback(function() setShown(false) end)
     window:addHotKeyCallback('Ctrl+Shift+J', function()
       if running then setShown(not shown) end
     end)
     window:addSizeCallback(onResize)
-    page='OPERATE'; setShown(false)
+    page='MAP'; setShown(false)
     uiReady = true
     render()
     log.write('GrowlerNativePanel', log.INFO, 'Native DCS widgets ready; toggle Ctrl+Shift+J')
@@ -425,7 +508,7 @@ local function boot()
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
-    mapError=nil; mapFocus=nil; mapSelection=''
+    mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.pending={}
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end
@@ -446,17 +529,17 @@ local function boot()
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now
+          if data.accepted==false then
+            for name,pending in pairs(hsd.pending) do
+              if pending.id==data.id then hsd.pending[name]=nil end
+            end
+          end
           ready=data.ready==true; linkUp=data.connected==true or ready
+          if state.unit~=data.status.unit then hsd.focus=nil; hsd.expandName=nil; hsd.pending={} end
           state=data.status or {}; targets=data.targets or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
-          local names={}
-          for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
-            if type(contact)=='table' and contact.selected and type(contact.name)=='string' then names[#names+1]=contact.name end
-          end
-          table.sort(names)
-          local signature=table.concat(names,'|')
-          if signature~=mapSelection and signature~='' then mapRangeIndex=tactical.fit(mapData) end
-          mapSelection=signature
+          if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
+          if mapData.available~=true then hsd.expandName=nil; hsd.focus=nil end
           if uiReady then
             statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
             messageLabel:setText(resetArmedUntil>now and 'Press CONFIRM RESET within 5 seconds to restore jammer settings.'
