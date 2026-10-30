@@ -1,0 +1,63 @@
+# Sharing the project between the server and VR PC
+
+Use a private GitHub repository as the shared source. Source changes are pushed
+from the server and pulled on the VR PC. The server key, pilot credentials,
+virtual environments, backups and generated ZIPs stay local and are ignored.
+`config/connection.lan.json` contains the LAN endpoint and public certificate
+fingerprint only, so both PCs can use the same tracked profile.
+
+## First clone on the VR PC
+
+Once the private GitHub repository is created, clone its URL to a new folder
+such as `C:\GrowlerVR-Git`. Do not clone over the existing nonempty C:\GrowlerVR.
+
+```powershell
+git clone https://github.com/Bezemer98/steamvr-growler-overlay.git C:\GrowlerVR-Git
+cd C:\GrowlerVR-Git
+uv venv .venv-client
+uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
+```
+
+To retain the existing pairing, copy only your own private
+`config\connection.lan.pilot.local.json` from the old client folder to the new
+clone's config folder. This file is ignored by Git. Alternatively, let the new
+client generate credentials and pair again in DCS chat. Do not copy another
+pilot's credential file or the server's config/private folder.
+
+Launch from the new clone:
+
+```powershell
+.\.venv-client\Scripts\python.exe -m overlay.ui --config config/connection.lan.json
+```
+
+## Subsequent updates on the VR PC
+
+Close the overlay first, then from the clone:
+
+```powershell
+git pull --ff-only
+uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
+```
+
+Launch again with the same command. Git updates the code without replacing
+ignored credentials or the virtual environment. If pull reports local changes,
+inspect them rather than resetting or discarding files.
+
+## Server development
+
+Review changed files, commit a tested change, and push to the private repository:
+
+```powershell
+git status
+git add <changed-source-files>
+git commit -m "Describe the change"
+git push
+```
+
+Editing a tracked hook does not automatically update the installed DCS copy.
+Back up and copy it into the dedicated server's Scripts/Hooks folder and restart
+DCS when needed. Client-only changes do not require a server restart.
+
+GitHub authentication and repository access must be configured on each PC.
+Repository visibility is private on GitHub; local Git alone does not create or
+publish a GitHub repository.

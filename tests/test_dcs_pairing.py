@@ -1,0 +1,300 @@
+"""Exercise the real server hook in Lua with simulated DCS/socket APIs."""
+from pathlib import Path
+import unittest
+
+from lupa.lua51 import LuaRuntime
+
+
+class PairingTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute('''
+          now = 100
+          messages, calls, incomingClients, events = {}, {}, {}, {}
+          players = { [2]={ucid="pilot-a",name="Alpha"}, [3]={ucid="pilot-b",name="Bravo"} }
+          logs={}
+          log = {ERROR=1, WARNING=2, INFO=3, write=function(tag,level,msg) logs[#logs+1]=msg end}
+          lfs = {writedir=function() return "unused/" end}
+          dofile = function() error("No manual credentials configured") end
+          net = {
+            get_player_info=function(id) return players[id] end,
+            get_player_list=function() return {2,3} end,
+            send_chat_to=function(msg,id) messages[#messages+1]={id=id,msg=msg} end,
+            dostring_in=function(zone,code)
+              assert(zone=="mission", "wrong Lua environment")
+              local fn, err=loadstring(code)
+              assert(fn,err)
+              setfenv(fn,missionInterface)
+              return fn(), true
+            end
+          }
+          -- Separate globals reproduce DCS's interface/DO SCRIPT boundary.
+          -- a_do_script deliberately discards every return value, as in the logs.
+          sandbox={type=type,pcall=pcall,error=error,string=string,tostring=tostring}
+          sandbox.env={info=function(msg) logs[#logs+1]=msg end}
+          sandbox.trigger={action={userEvent=function(...)
+            -- DCS's native event boundary coerces numeric-looking strings.
+            local args={...}
+            for i,value in ipairs(args) do
+              if type(value)=="string" and tonumber(value) then args[i]=tonumber(value) end
+            end
+            events[#events+1]=args
+          end}}
+          sandbox.GROWLER_AEA_VR_API={
+            status=function(player)
+              calls[#calls+1]='status(' .. string.format('%q',player) .. ')'
+              return '{"ready":true}'
+            end,
+            targets=function(player) return '[]' end,
+            command=function(player,action,value)
+              calls[#calls+1]='command(' .. string.format('%q',player) .. ')'
+              return '{"ok":true}'
+            end
+          }
+          missionInterface={type=type,a_do_script=function(code)
+            local fn,err=loadstring(code)
+            assert(fn,err)
+            setfenv(fn,sandbox)
+            fn()
+            return ""
+          end}
+          function deliverEvents()
+            while #events>0 do
+              local event=table.remove(events,1)
+              hook.onGameEvent('user_event',unpack(event))
+            end
+          end
+          DCS = {setUserCallbacks=function(value) hook=value end}
+          local listener = {
+            listen=function() return true end, settimeout=function() end,
+            accept=function() return table.remove(incomingClients,1) end
+          }
+          package.preload.socket=function() return {
+            bind=function() return listener end, gettime=function() return now end
+          } end
+          function newClient()
+            local client={incoming="",out={},closed=false}
+            function client:settimeout() end
+            function client:send(line) self.out[#self.out+1]=line; return #line end
+            function client:receive() local data=self.incoming; self.incoming=""; return nil,"timeout",data end
+            function client:close() self.closed=true end
+            incomingClients[#incomingClients+1]=client
+            return client
+          end
+          function send(client,line)
+            client.incoming=line .. "\\n"
+            hook:onSimulationFrame()
+            if not delayEvents then deliverEvents(); hook:onSimulationFrame() end
+            return client.out[#client.out]
+          end
+        ''')
+        self.lua.execute(Path("dcs/Growler_AEA_Hook.lua").read_text(encoding="utf-8"))
+        self.globals = self.lua.globals()
+
+    def pair(self, player, token, code):
+        client = self.globals.newClient()
+        self.assertEqual(self.globals.send(client, f"PAIR|1|{token}|{code}"), "PAIR_PENDING|1\n")
+        self.assertEqual(self.globals.hook.onPlayerTrySendChat(player, f"/growler {code}", -1), "")
+        self.assertEqual(self.globals.send(client, f"AUTH|1|{token}"), "AUTH_OK|1\n")
+        return client
+
+    def test_multiple_pilots_resolve_to_their_own_dcs_sessions(self):
+        a = self.pair(2, "a" * 32, "c" * 32)
+        b = self.pair(3, "b" * 32, "d" * 32)
+        self.globals.send(a, "REQ|1|STATUS")
+        self.globals.send(b, "REQ|1|STATUS")
+        self.assertIn('status("Alpha")', self.globals.calls[1])
+        self.assertIn('status("Bravo")', self.globals.calls[2])
+
+    def test_expired_pairing_and_code_replay_fail(self):
+        client = self.globals.newClient()
+        self.globals.send(client, f'PAIR|1|{"a" * 32}|{"c" * 32}')
+        self.globals.now = 221
+        self.globals.hook.onPlayerTrySendChat(2, f'/growler {"c" * 32}', -1)
+        self.assertIn("expired", self.globals.messages[1].msg)
+        other = self.pair(2, "b" * 32, "d" * 32)
+        self.globals.hook.onPlayerTrySendChat(3, f'/growler {"d" * 32}', -1)
+        self.assertIn("expired", self.globals.messages[3].msg)
+        self.globals.send(other, "REQ|1|STATUS")
+        self.assertIn('status("Alpha")', self.globals.calls[1])
+
+    def test_repair_revokes_previous_overlay(self):
+        old = self.pair(2, "a" * 32, "c" * 32)
+        self.pair(2, "b" * 32, "d" * 32)
+        self.assertTrue(old.closed)
+        unknown = self.globals.newClient()
+        self.assertEqual(self.globals.send(unknown, f'AUTH|1|{"a" * 32}'), "ERROR|AUTH\n")
+
+    def test_unrelated_chat_is_untouched(self):
+        self.assertIsNone(self.globals.hook.onPlayerTrySendChat(2, "normal chat", -1))
+
+    def test_mission_result_failure_is_not_forwarded_as_success(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.lua.execute('net.dostring_in=function() return "permission denied", false end')
+        self.assertIn("|ERROR|Mission%20dispatch%20unavailable", self.globals.send(client, "REQ|1|STATUS"))
+
+    def test_empty_wrapper_return_still_delivers_mission_json(self):
+        self.assertIsNone(self.globals.missionInterface.GROWLER_AEA_VR_API)
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.assertIn("RES|1|OK|%7B%22ready%22%3Atrue%7D", self.globals.send(client, "REQ|1|STATUS"))
+
+    def test_delayed_out_of_order_events_go_to_correct_clients(self):
+        a = self.pair(2, "a" * 32, "c" * 32)
+        b = self.pair(3, "b" * 32, "d" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(a, "REQ|1|STATUS")
+        self.globals.send(b, "REQ|1|TARGETS")
+        self.assertEqual(a.out[len(a.out)], "AUTH_OK|1\n")
+        self.lua.execute('events[1],events[2]=events[2],events[1]; deliverEvents(); hook:onSimulationFrame()')
+        self.assertIn("RES|1|OK|%7B", a.out[len(a.out)])
+        self.assertEqual(b.out[len(b.out)], "RES|1|OK|%5B%5D\n")
+
+    def test_missing_reply_times_out_and_late_event_is_ignored(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(client, "REQ|1|STATUS")
+        self.globals.now = 104
+        self.lua.execute('hook:onSimulationFrame()')
+        self.assertIn("RES|1|ERROR|Mission%20reply%20timed%20out", client.out[len(client.out)])
+        count = len(client.out)
+        self.lua.execute('deliverEvents(); hook:onSimulationFrame()')
+        self.assertEqual(len(client.out), count)
+        self.globals.delayEvents = False
+        self.assertIn("RES|2|OK|", self.globals.send(client, "REQ|2|STATUS"))
+
+    def test_missing_api_and_oversized_results_return_bounded_errors(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.sandbox.GROWLER_AEA_VR_API = None
+        self.assertIn("|ERROR|Mission%20API%20unavailable", self.globals.send(client, "REQ|1|STATUS"))
+        self.lua.execute('sandbox.GROWLER_AEA_VR_API={status=function() return "["..string.rep("x",5000).."]" end}; now=102')
+        self.assertIn("|ERROR|Mission%20API%20response%20too%20large", self.globals.send(client, "REQ|2|STATUS"))
+
+    def test_missing_executor_or_event_api_does_not_apply_commands(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.sandbox.trigger.action.userEvent = None
+        self.globals.send(client, "REQ|1|SET|xmit|ON")
+        self.assertEqual(len(self.globals.calls), 0)
+        self.globals.now = 104
+        self.lua.execute('hook:onSimulationFrame()')
+        self.assertIn("|ERROR|Mission%20reply%20timed%20out", client.out[len(client.out)])
+        self.globals.missionInterface.a_do_script = None
+        self.assertIn("|ERROR|Mission%20dispatch%20unavailable", self.globals.send(client, "REQ|2|SET|xmit|ON"))
+        self.assertEqual(len(self.globals.calls), 0)
+
+    def test_malformed_or_unrelated_events_cannot_complete_request(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(client, "REQ|1|STATUS")
+        self.lua.execute('''
+          hook.onGameEvent('user_event','other','vr-1',true,'{}')
+          hook.onGameEvent('user_event','GrowlerAEA.VR.reply.v1','vr-999',true,'{}')
+          hook.onGameEvent('user_event','GrowlerAEA.VR.reply.v1','vr-1','true','{}')
+          hook.onGameEvent('user_event','GrowlerAEA.VR.reply.v1','vr-1',true,'bad')
+          hook.onGameEvent('user_event','GrowlerAEA.VR.reply.v1','vr-1',true,string.rep('x',5000))
+          hook:onSimulationFrame()
+        ''')
+        self.assertEqual(client.out[len(client.out)], "AUTH_OK|1\n")
+        self.lua.execute('deliverEvents(); hook:onSimulationFrame()')
+        self.assertIn("RES|1|OK|", client.out[len(client.out)])
+
+    def test_disconnect_discards_pending_reply(self):
+        old = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(old, "REQ|1|STATUS")
+        self.pair(2, "b" * 32, "d" * 32)
+        self.assertTrue(old.closed)
+        self.lua.execute('deliverEvents(); hook:onSimulationFrame()')
+        self.assertEqual(old.out[len(old.out)], "AUTH_OK|1\n")
+
+    def test_mission_stop_cancels_pending_request(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(client, "REQ|1|STATUS")
+        self.lua.execute('hook.onSimulationStop(); deliverEvents(); hook:onSimulationFrame()')
+        self.assertIn("RES|1|ERROR|Mission%20stopped", client.out[len(client.out)])
+
+    def test_quoted_pilot_name_is_data_and_command_executes_once(self):
+        name = 'Alpha"\\n; error("injected") --'
+        self.globals.players[2].name = name
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.assertIn("RES|1|OK|", self.globals.send(client, "REQ|1|SET|xmit|ON"))
+        self.assertEqual(len(self.globals.calls), 1)
+
+    def test_synchronous_event_and_duplicate_reply(self):
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.lua.execute('''sandbox.trigger.action.userEvent=function(...)
+          hook.onGameEvent('user_event',...)
+          hook.onGameEvent('user_event',...)
+        end''')
+        before = len(client.out)
+        self.assertIn("RES|1|OK|", self.globals.send(client, "REQ|1|STATUS"))
+        self.assertEqual(len(client.out), before + 1)
+
+    def test_startup_probe_verifies_mission_roundtrip_without_pilot(self):
+        self.lua.execute('hook.onSimulationStart(); now=113; hook:onSimulationFrame(); deliverEvents(); hook:onSimulationFrame()')
+        logs = [self.globals.logs[i] for i in range(1, len(self.globals.logs) + 1)]
+        self.assertIn("Mission sandbox/API round trip verified", logs)
+
+    def test_startup_diagnostics_identify_missing_user_event(self):
+        self.lua.execute('sandbox.trigger.action.userEvent=nil; hook.onSimulationStart(); now=113; hook:onSimulationFrame()')
+        logs = "\n".join(self.globals.logs[i] for i in range(1, len(self.globals.logs) + 1))
+        self.assertIn("sandbox entered; trigger=table action=table userEvent=nil api=table status=function", logs)
+        self.assertIn("userEvent unavailable; response cannot be emitted", logs)
+        self.assertNotIn("fixed scalar userEvent call succeeded", logs)
+
+    def test_native_numeric_string_coercion_preserves_prefixed_request_id(self):
+        self.lua.execute('sandbox.trigger.action.userEvent("test","1"); numericProbe=events[1][2]; events={}')
+        self.assertEqual(self.globals.numericProbe, 1)
+        client = self.pair(2, "a" * 32, "c" * 32)
+        self.globals.delayEvents = True
+        self.globals.send(client, "REQ|1|STATUS")
+        self.assertEqual(self.globals.events[1][2], "vr-1")
+        self.lua.execute('deliverEvents(); hook:onSimulationFrame()')
+        self.assertIn("RES|1|OK|", client.out[len(client.out)])
+
+    def test_startup_diagnostics_distinguish_failed_event_call(self):
+        self.lua.execute('''
+          sandbox.trigger.action.userEvent=function() error('native failure') end
+          hook.onSimulationStart(); now=113; hook:onSimulationFrame()
+        ''')
+        logs = "\n".join(self.globals.logs[i] for i in range(1, len(self.globals.logs) + 1))
+        self.assertIn("fixed scalar userEvent call succeeded=false", logs)
+        self.assertIn("API invocation ok=true", logs)
+        self.assertIn("correlated userEvent call succeeded=false", logs)
+
+    def test_startup_diagnostics_distinguish_success_without_delivery(self):
+        self.lua.execute('''
+          sandbox.trigger.action.userEvent=function() end
+          hook.onSimulationStart(); now=113; hook:onSimulationFrame(); now=117; hook:onSimulationFrame()
+        ''')
+        logs = "\n".join(self.globals.logs[i] for i in range(1, len(self.globals.logs) + 1))
+        self.assertIn("fixed scalar userEvent call succeeded=true", logs)
+        self.assertIn("correlated userEvent call succeeded=true", logs)
+        self.assertIn("Mission reply timed out", logs)
+        self.assertNotIn("fixed scalar user event received by hook", logs)
+
+    def test_startup_diagnostics_confirm_event_arrival_without_logging_payload(self):
+        self.lua.execute('hook.onSimulationStart(); now=113; hook:onSimulationFrame(); deliverEvents(); hook:onSimulationFrame()')
+        logs = "\n".join(self.globals.logs[i] for i in range(1, len(self.globals.logs) + 1))
+        self.assertIn("fixed scalar user event received by hook", logs)
+        self.assertIn("argumentTypes=string,string,string,boolean,string", logs)
+        self.assertIn("replyTagMatches=true", logs)
+        self.assertNotIn('{"ready":true}', logs)
+
+    def test_adapter_follows_occupied_eligible_unit(self):
+        source = Path("dcs/Growler_AEA_Script.lua").read_text(encoding="utf-8")
+        finder = source[source.index("local function vrFindPlayer"):source.index("local function vrResult")]
+        self.lua.execute('''
+          NAME_PREFIX="[EA-18G]"
+          AEA={jammers={ ["[EA-18G] One"]={id=1}, ["[EA-18G] Two"]={id=2}, ["Other"]={id=3} }}
+          occupants={ ["[EA-18G] One"]="Alpha", ["[EA-18G] Two"]="Bravo", Other="Charlie" }
+          Unit={getByName=function(unit) return {getPlayerName=function() return occupants[unit] end} end}
+          safeExists=function(unit) return unit~=nil end
+        ''' + finder + '\nfindPlayer=vrFindPlayer')
+        self.assertEqual(self.globals.findPlayer("Alpha")[1].id, 1)
+        self.assertEqual(self.globals.findPlayer("Bravo")[1].id, 2)
+        self.assertIsNone(self.globals.findPlayer("Charlie"))
+        self.globals.occupants["[EA-18G] One"] = None
+        self.globals.occupants["[EA-18G] Two"] = "Alpha"
+        self.assertEqual(self.globals.findPlayer("Alpha")[1].id, 2)
+        self.assertIsNone(self.globals.findPlayer("Bravo"))

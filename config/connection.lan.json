@@ -1,0 +1,6 @@
+{
+  "host": "192.168.1.76",
+  "port": 44321,
+  "cert_sha256": "9d9af8b9fbc8e810c90b1b653e4e01bb49650d64bb0acf88fb0666a52fdfa1a4",
+  "ca_file": ""
+}

@@ -1,0 +1,41 @@
+import ctypes
+from collections import deque
+from unittest.mock import Mock
+import unittest
+from overlay.vr_mouse import PhysicalMouse, _MouseData
+
+
+class PhysicalMouseTests(unittest.TestCase):
+    def setUp(self):
+        self.mouse = object.__new__(PhysicalMouse)
+        self.mouse.active = False
+        self.mouse._pressed = False
+        self.mouse.events = deque()
+        self.mouse._hook = 1
+        self.mouse._user = Mock()
+        self.mouse._user.CallNextHookEx.return_value = 99
+
+    def test_mouse_passthrough_when_not_focused(self):
+        for message in (PhysicalMouse.MOVE, PhysicalMouse.DOWN, PhysicalMouse.UP, PhysicalMouse.WHEEL):
+            self.assertEqual(self.mouse._on_mouse(0, message, 0), 99)
+        self.assertFalse(self.mouse.events)
+
+    def test_captured_press_releases_even_after_looking_away(self):
+        self.mouse.active = True
+        self.assertEqual(self.mouse._on_mouse(0, PhysicalMouse.DOWN, 0), 1)
+        self.mouse.active = False
+        self.assertEqual(self.mouse._on_mouse(0, PhysicalMouse.UP, 0), 1)
+        self.assertEqual(self.mouse.drain(), [("down", 0), ("up", 0)])
+        self.assertFalse(self.mouse.events)
+
+    def test_wheel_is_consumed_only_for_active_panel(self):
+        self.mouse.active = True
+        data = _MouseData()
+        data.mouseData = 120 << 16
+        self.assertEqual(self.mouse._on_mouse(0, PhysicalMouse.WHEEL, ctypes.addressof(data)), 1)
+        self.assertEqual(self.mouse.drain(), [("wheel", 120)])
+
+    def test_negative_hook_code_passes_through(self):
+        self.mouse.active = True
+        self.assertEqual(self.mouse._on_mouse(-1, PhysicalMouse.DOWN, 0), 99)
+        self.assertFalse(self.mouse.events)

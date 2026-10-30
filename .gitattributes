@@ -1,0 +1,10 @@
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.lua text eol=lf
+*.png binary
+
+# Preserve the supplied gameplay baseline and its byte-identical adapter prefix.
+Growler_AEA_Script_v2_0_jam_rework.lua -text
+dcs/Growler_AEA_Script.lua -text

@@ -1,0 +1,438 @@
+-- Growler EW SteamVR bridge for the DCS server user-hook environment.
+-- Bound to loopback only. Public TLS termination is handled by server/bridge.py.
+-- The client is never allowed to provide Lua code, a DCS player name, or a unit name.
+
+local okSocket, socket = pcall(require, "socket")
+if not okSocket then
+  log.write("GrowlerAEA", log.ERROR, "LuaSocket is unavailable; VR hook not started")
+  return
+end
+
+local HOOK_DIR = lfs.writedir() .. [[Scripts\Hooks\]]
+local CONFIG_PATH = HOOK_DIR .. [[Growler_AEA_VR_Users.lua]]
+local LOCAL_HOST = "127.0.0.1"
+local LOCAL_PORT = 44322
+local MAX_CLIENTS = 32
+local MAX_LINE_BYTES = 8192
+local MAX_BUFFER_BYTES = 16384
+local STATUS_INTERVAL = 0.75
+local TARGETS_INTERVAL = 2.0
+local COMMAND_INTERVAL = 0.15
+local CLIENT_IDLE_TIMEOUT = 120
+local AUTH_TIMEOUT = 10
+local MISSION_REPLY_TIMEOUT = 3
+local MAX_MISSION_PAYLOAD = 4096
+local MISSION_EVENT = "GrowlerAEA.VR.reply.v1"
+local pendingMissionRequests = {}
+local nextMissionRequest = 0
+local missionChannelVerified = false
+local missionProbeAt = nil
+local MISSION_PROBE_EVENT = "GrowlerAEA.VR.diagnostic.v1"
+local diagnosticWatchUntil = 0
+local diagnosticEventSamples = 0
+
+local configOk, users = pcall(dofile, CONFIG_PATH)
+if not configOk or type(users) ~= "table" then
+  -- Manual mappings are optional; pilots can pair through their DCS session.
+  users = {}
+end
+
+local tokenToUcid = {}
+for token, ucid in pairs(users) do
+  if type(token) == "string" and #token == 32 and token:match("^%x+$")
+    and type(ucid) == "string" and ucid ~= "" then
+    tokenToUcid[token:lower()] = ucid
+  else
+    log.write("GrowlerAEA", log.WARNING, "Ignoring malformed VR pilot credential entry")
+  end
+end
+
+local pendingPairs = {}
+local sessionTokens = {}
+local PAIR_TIMEOUT = 120
+local function isToken(value)
+  return type(value) == "string" and #value == 32 and value:match("^%x+$") ~= nil
+end
+
+local function percentDecode(s)
+  if not s then return "" end
+  return (s:gsub("%%(%x%x)", function(hex)
+    return string.char(tonumber(hex, 16))
+  end))
+end
+
+local function percentEncode(s)
+  return (tostring(s or ""):gsub("([^%w%-%._~])", function(c)
+    return string.format("%%%02X", string.byte(c))
+  end))
+end
+
+local function splitFields(line)
+  local out = {}
+  for field in (line .. "|"):gmatch("(.-)|") do
+    out[#out + 1] = field
+  end
+  return out
+end
+
+local function sendLine(client, line)
+  local _, err = client:send(line .. "\n")
+  return err == nil
+end
+
+local function closeClient(client, clients)
+  local state = clients[client]
+  if state and state.pendingMissionRequest then
+    pendingMissionRequests[state.pendingMissionRequest] = nil
+  end
+  pcall(function() client:close() end)
+  clients[client] = nil
+end
+
+local function playerNameForUcid(ucid)
+  local ids = net.get_player_list() or {}
+  for _, id in ipairs(ids) do
+    local info = net.get_player_info(id)
+    if info and info.ucid == ucid and type(info.name) == "string" then
+      return info.name
+    end
+  end
+  return nil
+end
+
+-- Execute in the DO SCRIPT sandbox. Replies travel through DCS user events,
+-- not a_do_script's return value (which is empty on affected DCS versions).
+local function queueMissionRequest(client, state, sequence, expression, now)
+  nextMissionRequest = nextMissionRequest + 1
+  -- DCS can coerce numeric-looking event strings ("1") into numbers. A prefix
+  -- preserves the string type across the native mission-to-hook boundary.
+  local requestId = "vr-" .. tostring(nextMissionRequest)
+  local request = {
+    client = client, state = state, sequence = sequence,
+    deadline = now + MISSION_REPLY_TIMEOUT,
+    diagnostic = client == nil,
+  }
+  pendingMissionRequests[requestId] = request
+  state.pendingMissionRequest = requestId
+  if request.diagnostic then
+    diagnosticWatchUntil = now + 6
+    diagnosticEventSamples = 0
+    log.write("GrowlerAEA", log.INFO, "Diagnostic: dispatching read-only mission startup probe")
+  end
+
+  local code = string.format([[
+local diagnostic = %s
+local function diag(message)
+  if diagnostic and env and type(env.info) == "function" then
+    env.info("[GrowlerAEA Diagnostic] " .. message)
+  end
+end
+local reply = trigger and trigger.action and trigger.action.userEvent
+local api = GROWLER_AEA_VR_API
+diag("sandbox entered; trigger=" .. type(trigger)
+  .. " action=" .. type(trigger and trigger.action)
+  .. " userEvent=" .. type(reply) .. " api=" .. type(api)
+  .. " status=" .. type(type(api) == "table" and api.status or nil))
+if diagnostic and type(reply) == "function" then
+  local sent = pcall(reply, %q, "fixed", true, "probe")
+  diag("fixed scalar userEvent call succeeded=" .. tostring(sent))
+end
+if type(reply) ~= "function" then
+  diag("userEvent unavailable; response cannot be emitted")
+end
+if type(reply) ~= "function" then return "GROWLER_NO_USER_EVENT" end
+local ok, payload = pcall(function()
+  if type(GROWLER_AEA_VR_API) ~= "table" then error("API unavailable") end
+  return %s
+end)
+if not ok then
+  payload = "Mission API unavailable or command failed"
+elseif type(payload) ~= "string" or not payload:match("^%%s*[%%[{]") then
+  ok, payload = false, "Invalid mission API response"
+elseif #payload > %d then
+  ok, payload = false, "Mission API response too large"
+end
+diag("API invocation ok=" .. tostring(ok) .. " payloadType=" .. type(payload)
+  .. " payloadBytes=" .. tostring(type(payload) == "string" and #payload or 0))
+local emitted = pcall(reply, %q, %q, ok, payload)
+diag("correlated userEvent call succeeded=" .. tostring(emitted))
+return "GROWLER_DISPATCHED"
+]], tostring(request.diagnostic), MISSION_PROBE_EVENT, expression, MAX_MISSION_PAYLOAD, MISSION_EVENT, requestId)
+  local wrapped = "if type(a_do_script)~='function' then return 'GROWLER_NO_EXECUTOR' end; "
+    .. "return a_do_script(" .. string.format("%q", code) .. ")"
+  local callOk, value, success = pcall(function()
+    return net.dostring_in("mission", wrapped)
+  end)
+  if request.diagnostic then
+    log.write("GrowlerAEA", log.INFO, string.format(
+      "Diagnostic: outer dispatch callOk=%s success=%s returnType=%s returnBytes=%d noExecutor=%s noUserEvent=%s",
+      tostring(callOk), tostring(success), type(value), type(value) == "string" and #value or 0,
+      tostring(value == "GROWLER_NO_EXECUTOR"), tostring(value == "GROWLER_NO_USER_EVENT")))
+  end
+  -- An empty return is expected: only the correlated event completes a request.
+  if not callOk or success == false or value == "GROWLER_NO_EXECUTOR"
+    or value == "GROWLER_NO_USER_EVENT" then
+    request.result = { ok = false, payload = "Mission dispatch unavailable" }
+    log.write("GrowlerAEA", log.ERROR, "Mission dispatch unavailable; check mission executor and API permissions")
+  end
+end
+
+local function response(client, sequence, ok, payload)
+  local status = ok and "OK" or "ERROR"
+  return sendLine(client, table.concat({ "RES", tostring(sequence), status,
+    percentEncode(payload) }, "|"))
+end
+
+local function handleRequest(client, state, line, now)
+  if #line > MAX_LINE_BYTES then return false end
+  local fields = splitFields(line)
+  if fields[1] == "PAIR" then
+    if state.ucid or #fields ~= 4 or fields[2] ~= "1"
+      or not isToken(fields[3]) or not isToken(fields[4]) then return false end
+    local token, code = fields[3]:lower(), fields[4]:lower()
+    if tokenToUcid[token] then return sendLine(client, "PAIR_OK|1") end
+    local count = 0
+    for key, pending in pairs(pendingPairs) do
+      if now > pending.expires then pendingPairs[key] = nil else count = count + 1 end
+    end
+    local pending = pendingPairs[code]
+    if pending and pending.token ~= token then return false end
+    if not pending then
+      if count >= MAX_CLIENTS then return false end
+      pendingPairs[code] = { token = token, expires = now + PAIR_TIMEOUT }
+    end
+    return sendLine(client, "PAIR_PENDING|1")
+  end
+  if fields[1] == "AUTH" then
+    if state.ucid or fields[2] ~= "1" or not fields[3] then return false end
+    local ucid = tokenToUcid[fields[3]:lower()]
+    if not ucid then
+      sendLine(client, "ERROR|AUTH")
+      return false
+    end
+    state.ucid = ucid
+    state.lastSequence = 0
+    state.lastStatusAt = 0
+    state.lastTargetsAt = 0
+    state.lastCommandAt = 0
+    return sendLine(client, "AUTH_OK|1")
+  end
+
+  if fields[1] ~= "REQ" or not state.ucid or #fields < 3 then return false end
+  local sequence = tonumber(fields[2])
+  if not sequence or sequence <= state.lastSequence or sequence % 1 ~= 0 then return false end
+  if state.pendingMissionRequest then return false end
+  state.lastSequence = sequence
+  local kind = fields[3]
+  local minInterval = kind == "STATUS" and STATUS_INTERVAL
+    or kind == "TARGETS" and TARGETS_INTERVAL
+    or COMMAND_INTERVAL
+  local lastKey = kind == "STATUS" and "lastStatusAt"
+    or kind == "TARGETS" and "lastTargetsAt"
+    or "lastCommandAt"
+  if now - (state[lastKey] or 0) < minInterval then
+    return response(client, sequence, false, "Rate limited")
+  end
+  state[lastKey] = now
+
+  local playerName = playerNameForUcid(state.ucid)
+  if not playerName then
+    return response(client, sequence, false, "Pilot is not connected")
+  end
+  local escapedPlayer = string.format("%q", playerName)
+  local expression
+
+  if kind == "STATUS" and #fields == 3 then
+    expression = "GROWLER_AEA_VR_API.status(" .. escapedPlayer .. ")"
+  elseif kind == "TARGETS" and #fields == 3 then
+    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. ")"
+  elseif kind == "SET" and #fields == 5 then
+    local action = percentDecode(fields[4])
+    local value = percentDecode(fields[5])
+    if #action > 40 or #value > 256 then return false end
+    expression = "GROWLER_AEA_VR_API.command(" .. escapedPlayer .. ","
+      .. string.format("%q", action) .. "," .. string.format("%q", value) .. ")"
+  else
+    return response(client, sequence, false, "Unsupported request")
+  end
+
+  queueMissionRequest(client, state, sequence, expression, now)
+  return true
+end
+
+local listener, bindErr = socket.bind(LOCAL_HOST, LOCAL_PORT)
+if not listener then
+  log.write("GrowlerAEA", log.ERROR, "Could not bind local VR bridge: " .. tostring(bindErr))
+  return
+end
+listener:settimeout(0)
+
+local clients = {}
+log.write("GrowlerAEA", log.INFO,
+  string.format("VR hook listening on %s:%d with %d pilot credentials", LOCAL_HOST,
+    LOCAL_PORT, (function() local n=0 for _ in pairs(tokenToUcid) do n=n+1 end return n end)()))
+log.write("GrowlerAEA", log.INFO, "Mission bridge: a_do_script commands / user-event replies (v1)")
+log.write("GrowlerAEA", log.INFO, "Startup diagnostics v2 enabled (server-only; no pilot needed)")
+
+local GrowlerAeaVrHook = {}
+
+function GrowlerAeaVrHook.onGameEvent(...)
+  local event, tag, requestId, ok, payload = ...
+  -- Sample argument types only: never log event payloads or pilot credentials.
+  if socket.gettime() <= diagnosticWatchUntil and diagnosticEventSamples < 4 then
+    local relevant = event == "user_event"
+    local types = {}
+    for i = 1, math.min(select("#", ...), 10) do
+      local value = select(i, ...)
+      types[#types+1] = type(value)
+      if value == MISSION_EVENT or value == MISSION_PROBE_EVENT then relevant = true end
+    end
+    if relevant then
+      diagnosticEventSamples = diagnosticEventSamples + 1
+      log.write("GrowlerAEA", log.INFO, "Diagnostic: hook event observed; argumentTypes="
+        .. table.concat(types, ",") .. " replyTagMatches=" .. tostring(tag == MISSION_EVENT)
+        .. " probeTagMatches=" .. tostring(tag == MISSION_PROBE_EVENT))
+    end
+  end
+  if event == "user_event" and tag == MISSION_PROBE_EVENT
+    and socket.gettime() <= diagnosticWatchUntil then
+    log.write("GrowlerAEA", log.INFO, "Diagnostic: fixed scalar user event received by hook")
+    return
+  end
+  if event ~= "user_event" or tag ~= MISSION_EVENT then return end
+  if type(requestId) ~= "string" then return end
+  local request = pendingMissionRequests[requestId]
+  if not request or request.result or socket.gettime() > request.deadline then return end
+  if type(ok) ~= "boolean" or type(payload) ~= "string" then return end
+  if #payload > MAX_MISSION_PAYLOAD then return end
+  if ok and not payload:match("^%s*[%[{]") then return end
+  request.result = { ok = ok, payload = payload }
+  if not missionChannelVerified then
+    missionChannelVerified = true
+    log.write("GrowlerAEA", log.INFO, "Mission user-event response channel verified")
+  end
+end
+
+local function flushMissionReplies(now)
+  for requestId, request in pairs(pendingMissionRequests) do
+    local result = request.result
+    if not result and now >= request.deadline then
+      result = { ok = false, payload = "Mission reply timed out; check userEvent support and mission script" }
+      log.write("GrowlerAEA", log.ERROR, "Mission reply timed out; no correlated user event received")
+    end
+    if result then
+      pendingMissionRequests[requestId] = nil
+      request.state.pendingMissionRequest = nil
+      if request.diagnostic then
+        log.write("GrowlerAEA", result.ok and log.INFO or log.ERROR,
+          result.ok and "Mission sandbox/API round trip verified"
+            or "Mission sandbox/API self-test failed; check mission script and userEvent support")
+      elseif clients[request.client] == request.state then
+        if not response(request.client, request.sequence, result.ok, result.payload) then
+          closeClient(request.client, clients)
+        end
+      end
+    end
+  end
+end
+
+function GrowlerAeaVrHook.onSimulationStop()
+  missionProbeAt = nil
+  for _, request in pairs(pendingMissionRequests) do
+    request.result = { ok = false, payload = "Mission stopped" }
+  end
+  flushMissionReplies(socket.gettime())
+  missionChannelVerified = false
+end
+
+function GrowlerAeaVrHook.onSimulationStart()
+  missionProbeAt = socket.gettime() + 12
+end
+
+function GrowlerAeaVrHook.onPlayerTrySendChat(playerId, message, to)
+  if type(message) ~= "string" or not message:match("^/growler%s") then return end
+  local code = message:match("^/growler%s+(%x+)%s*$")
+  local pending = code and pendingPairs[code:lower()]
+  local info = net.get_player_info(playerId)
+  if pending and pending.expires >= socket.gettime() and info and info.ucid then
+    -- Use DCS's authenticated sender identity, never an identity supplied over TCP.
+    local previous = sessionTokens[info.ucid]
+    if previous then
+      tokenToUcid[previous] = nil
+      for client, state in pairs(clients) do
+        if state.ucid == info.ucid then closeClient(client, clients) end
+      end
+    end
+    tokenToUcid[pending.token] = info.ucid
+    sessionTokens[info.ucid] = pending.token
+    pendingPairs[code:lower()] = nil
+    net.send_chat_to("Growler VR paired. Controls follow your occupied [EA-18G] aircraft.", playerId)
+  else
+    net.send_chat_to("Growler VR pairing expired or invalid. Keep the overlay connecting and retry its code.", playerId)
+  end
+  return ""
+end
+
+local function pumpClients()
+  flushMissionReplies(socket.gettime())
+  if missionProbeAt and socket.gettime() >= missionProbeAt then
+    missionProbeAt = nil
+    queueMissionRequest(nil, {}, 0,
+      'GROWLER_AEA_VR_API.status("__growler_bridge_selftest_no_pilot__")', socket.gettime())
+  end
+  local accepted = listener:accept()
+  if accepted then
+    if (function() local n=0 for _ in pairs(clients) do n=n+1 end return n end)() >= MAX_CLIENTS then
+      accepted:close()
+    else
+      accepted:settimeout(0)
+      local acceptedAt = socket.gettime()
+      clients[accepted] = { buffer = "", connectedAt = acceptedAt, lastActivityAt = acceptedAt }
+    end
+  end
+
+  local now = socket.gettime()
+  for client, state in pairs(clients) do
+    local ok, keep = pcall(function()
+      local chunk, err, partial = client:receive(4096)
+      local data = chunk or partial
+      if data and #data > 0 then
+        state.lastActivityAt = now
+        state.buffer = state.buffer .. data
+        if #state.buffer > MAX_BUFFER_BYTES then return false end
+        while true do
+          local newline = state.buffer:find("\n", 1, true)
+          if not newline then break end
+          local line = state.buffer:sub(1, newline - 1):gsub("\r$", "")
+          state.buffer = state.buffer:sub(newline + 1)
+          if not handleRequest(client, state, line, now) then return false end
+        end
+      elseif err and err ~= "timeout" then
+        return false
+      end
+      if (not state.ucid and now - state.connectedAt > AUTH_TIMEOUT)
+        or now - state.lastActivityAt > CLIENT_IDLE_TIMEOUT then
+        return false
+      end
+      return true
+    end)
+    if not ok or not keep then
+      closeClient(client, clients)
+    end
+  end
+  flushMissionReplies(socket.gettime())
+end
+
+local lastFrameErrorAt = 0
+function GrowlerAeaVrHook:onSimulationFrame()
+  local ok, err = pcall(pumpClients)
+  if not ok then
+    local now = socket.gettime()
+    if now - lastFrameErrorAt >= 5 then
+      log.write("GrowlerAEA", log.ERROR, "VR bridge frame error: " .. tostring(err))
+      lastFrameErrorAt = now
+    end
+  end
+end
+
+DCS.setUserCallbacks(GrowlerAeaVrHook)

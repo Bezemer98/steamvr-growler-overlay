@@ -1,0 +1,1944 @@
+-- Script by _Timberwolf_
+-- Patched for per-unit messaging and multiplayer-safe unit-state behaviour
+-- Integrated manual targeting by emitter group with dynamic F10 list
+-- UPDATED: Defensive missile spoof/delete logic + F10 toggle + XMIT message
+-- UPDATED (Channel presets): Loadout-driven jammer channels + F10 PRESETS (OFF/BAL/DEF) + feedback
+-- UPDATED (UI cleanup): COMPACT/FULL display modes, reduced header spam, hide TRACKING state
+-- UPDATED (User request): COMPACT header always on top + DISPLAY MODE moved to SCRIPT -> MESSAGES
+-- UPDATED (User request): NGJ (ALQ-249) offensive jamming limited to forward/aft sectors only
+-- UPDATED (User request): Removed ship/naval range cap for jammer (ships use normal maxJamRangeNm)
+-- UPDATED (User request): Simplified weighted jamming model for offensive + defensive ECM
+-- UPDATED (User request): Defensive missile spoof/delete cleaned: probability-only + hard range gate
+-- UPDATED v1.52: Added configurable visual explosion effect for spoofed/deleted missiles
+-- UPDATED v1.63: RWR/HTS root menu + sticky mode with stale markers
+-- UPDATED v1.65: F10 menu restructured (XMIT / TARGETING / RWR-HTS / STATUS / ADVANCED)
+-- UPDATED v1.64: Removed confirmed redundant code paths and unused legacy fields
+-- UPDATED (User request): Defensive ECM now ties into BAND + POWER (range + cooldown + pJam bandFactor)
+-- UPDATED (User request): OFFENSIVE: channel-driven capacity only (1 pod = 1 group), NO dilution/maxTargets in OFF probability
+-- UPDATED (User request): DEFENSIVE: remove dilution/strength term from probability (channels affect cooldown/envelope only)
+-- UPDATED (User request): Offensive plateau model:
+--   NGJ / ALQ-249 ~= 90% between 25-40 NM
+--   ALQ-99      ~= 70% between 25-40 NM
+--   smooth ramp from burn-through to 25 NM, smooth taper after 40 NM
+-- UPDATED v2.0: Jamming rework - group-level ROE hold, per-group JAMMED/REACQ cycle, enemy-only targeting,
+--   LOS check, missile break-lock, single-roll defensive spoof with per-pod channel slots, protected timers
+--todo:
+--tune the offesinve bit
+--menu opruimen--
+--banden
+--grouptype ipv namen laten zien
+--Threat lib?
+
+-- CONFIG
+local NAME_PREFIX="[EA-18G]"
+local HEARTBEAT_SEC=10
+local NORM_STATUS_REFRESH_SEC=6
+local EA_TICK_SEC=2.0
+local RANGE_MULTIPLIER=0.7
+local SCAN_EVERY_N_TICKS=1
+local MAX_EMITTERS_CONSIDERED=180
+
+-- MANUAL TARGETING
+local MANUAL_MENU_REFRESH_SEC=2
+local MANUAL_MENU_MAX_ITEMS=20
+
+-- Missile warning only. Does NOT control spoof/delete range.
+local MISSILE_WARNING_RANGE_NM=10
+
+-- Visual explosion effect for spoofed/deleted missiles.
+-- Set to 0 to disable. Small values recommended: 10.
+local MISSILE_SPOOF_EXPLOSION_POWER=10
+
+local AIR_EFFECT_RANGE_NM=30
+local AIR_EVENT_COOLDOWN=20
+local AIR_MAX_EVENTS_PER_TICK=2
+
+-- UI / status behaviour
+local COMPACT_HEADER_EVERY_SEC=15
+local COMPACT_SAM_LINES_MAX=8
+local FULL_SAM_LINES_MAX=20
+
+-- =========================================================
+-- v2.0 JAMMING REWORK - GAMEPLAY CONFIG
+-- =========================================================
+-- Offensive jam = enemy SAM/ship GROUP is set to WEAPON_HOLD via the GROUP controller.
+-- Cycle per group: JAMMED (hold fire) -> REACQ window (site may fire, ECCM) -> re-roll.
+local JAM_BREAK_LOCK=true          -- missiles already in flight from a freshly jammed site can lose guidance
+local JAM_BREAK_LOCK_FACTOR=0.60   -- per-missile chance = pJam * this
+local JAM_DARKEN_RADAR=false       -- also force ALARM_STATE GREEN (radar dark) on jammed ground SAM groups
+local REQUIRE_LOS=true             -- jammer needs terrain line-of-sight to the emitter
+local LOS_EMITTER_OFFSET_M=12      -- antenna height assumed above emitter point
+local STICKY_BONUS=0.25            -- AUTO targeting: keep already-jammed groups unless something is clearly better
+local EMITTER_CACHE_SEC=1.5        -- emitter scan cache (performance)
+
+-- Defensive (missile spoof)
+local DEF_TICK_SEC=0.5             -- missile logic runs faster than the 2 s EA tick
+local DEF_PROTECT_FLIGHT=true      -- also defend other aircraft in the jammer's own group
+
+-- AI aircraft effect
+local AIR_JAM_ENABLED=true
+
+local _rand=nil
+do
+  if type(math)=="table" and type(math.random)=="function" then
+    _rand=function() return math.random() end
+  else
+    local seed=tonumber(timer.getTime() or 1) or 1
+    _rand=function() seed=(1103515245*seed+12345)%2147483648 return seed/2147483648 end
+  end
+end
+
+local function randf(a,b) return a+_rand()*(b-a) end
+local function clamp(x,a,b) if x<a then return a end if x>b then return b end return x end
+local function clamp01(x) return clamp(x or 0,0.0,1.0) end
+
+-- =========================================================
+-- Simplified Jammer Model
+-- =========================================================
+local SIMP_JAM={
+  -- Defensive weights are still kept for legacy/normalised combiner.
+  -- OFFENSIVE pJam does not use dilution/channel strength.
+  -- DEFENSIVE pJam (missile disruption) also no longer uses dilution/strength.
+  W_R=0.35, W_G=0.18, W_D=0.18, W_B=0.20, W_E=0.09,
+
+  -- Extra weight: NGJ directional/aspect factor.
+  W_A=0.15,
+
+  -- Defensive missile spoof/delete envelope.
+  -- HARD-GATED in runMissileDefense().
+  -- Change DEF_MAX_NM to edit defensive delete range.
+  DEF_BURN_NM=2.0,
+  DEF_MAX_NM=8.0,
+
+  -- Defensive throughput limiter.
+  -- 1 DEF channel = max 1 successful missile defeat per 10 seconds.
+  DEF_KILL_BASE_SEC=10.0,
+  DEF_KILL_EXTRA_GAIN=0.75,
+}
+
+local function hasNGJ(st) return st and st.loadout and string.find(tostring(st.loadout),"ALQ249")~=nil end
+
+local function rangeFactor(rangeNm,burnNm,maxNm)
+  if not rangeNm or not burnNm or not maxNm then return 0 end
+  if maxNm<=burnNm then return 0 end
+  if rangeNm<=burnNm then return 0 end
+  if rangeNm>=maxNm then return 0 end
+  local mid=burnNm+0.55*(maxNm-burnNm)
+  if rangeNm<=mid then return clamp01((rangeNm-burnNm)/math.max(0.01,(mid-burnNm))) end
+  return clamp01((maxNm-rangeNm)/math.max(0.01,(maxNm-mid)))
+end
+
+local function geometryFactor(relDeg)
+  if relDeg==nil then return 0.75 end
+  relDeg=relDeg%360
+  if (relDeg<=30 or relDeg>=330) or (relDeg>=150 and relDeg<=210) then return 1.0 end
+  if (relDeg>=60 and relDeg<=120) or (relDeg>=240 and relDeg<=300) then return 0.5 end
+  return 0.75
+end
+
+local function dirAlignFactor(st,relDeg)
+  if not st or relDeg==nil then return 0.75 end
+  local d=st.dir
+  if d=="AUTO" and st._autoDir and st._autoDir~="AUTO" then d=st._autoDir end
+  if d=="AUTO" then return 0.85 end
+  relDeg=relDeg%360
+  if d=="FORWARD" then return ((relDeg<=60 or relDeg>=300) and 1.0) or 0.5 end
+  if d=="AFT" then return ((relDeg>=120 and relDeg<=240) and 1.0) or 0.5 end
+  if d=="RIGHT" then return ((relDeg>=30 and relDeg<=150) and 1.0) or 0.5 end
+  if d=="LEFT" then return ((relDeg>=210 and relDeg<=330) and 1.0) or 0.5 end
+  return 0.75
+end
+
+-- Stronger band contrast
+local function bandFactor(st,emitterBand)
+  if not st then return 0.8 end
+  if st.band=="BOTH" then return 0.8 end
+  if st.band=="S-BAND" then return (emitterBand=="S") and 1.2 or 0.4 end
+  if st.band=="X-BAND" then return (emitterBand=="X") and 1.2 or 0.4 end
+  return 0.8
+end
+
+
+-- Offensive pJam.
+-- Channels do NOT affect probability.
+-- Channels only decide how many emitter groups can be engaged.
+
+-- NEW: Defensive pJam WITHOUT dilution/strength term (matches offensive philosophy).
+-- Channels affect ONLY: cooldown + envelope; probability is driven by R/G/B/E/A.
+local function simplifiedPjamDefNoD(R,G,B,E,A)
+  local WR=SIMP_JAM.W_R or 0.35
+  local WG=SIMP_JAM.W_G or 0.20
+  local WB=SIMP_JAM.W_B or 0.15
+  local WE=SIMP_JAM.W_E or 0.10
+  local WA=SIMP_JAM.W_A or 0.10
+  local sum=WR+WG+WB+WE+WA
+  if sum<=0.0001 then sum=1.0 end
+  return clamp01(
+    (WR*clamp01(R)+
+     WG*clamp01(G)+
+     WB*clamp01(B)+
+     WE*clamp01(E)+
+     WA*clamp01(A))/sum
+  )
+end
+
+local function missileJamabilityFactor(weapon)
+  if not weapon then return 0.8 end
+  local tn=""
+  pcall(function() tn=string.upper(weapon:getTypeName() or "") end)
+  if string.find(tn,"AIM%-120D") then return 0.45 end
+  if string.find(tn,"AIM%-120C") then return 0.55 end
+  if string.find(tn,"AIM%-120") then return 0.60 end
+  if string.find(tn,"R%-77") or string.find(tn,"RVV") then return 0.60 end
+  if string.find(tn,"SA%-") or string.find(tn,"5V") or string.find(tn,"9M") then return 0.70 end
+  return 0.8
+end
+
+-- Defensive: simplified seeker band model for missiles (gameplay abstraction).
+-- Returns "X" or "S" to feed into existing bandFactor(st, emitterBand).
+local function missileBand(weapon)
+  if not weapon then return "X" end
+  local tn=""
+  pcall(function() tn=string.upper(weapon:getTypeName() or "") end)
+  -- Most modern ARH missiles: treat as X-band for simplified gameplay.
+  if string.find(tn,"AIM%-120") then return "X" end
+  if string.find(tn,"R%-77") or string.find(tn,"RVV") then return "X" end
+  -- Default to X for stability; extend mappings later if you want.
+  return "X"
+end
+
+-- NGJ directional/aspect factor.
+local function ngjAspectFactor(st, relDeg)
+  if relDeg==nil then
+    return hasNGJ(st) and 0.85 or 0.80
+  end
+  relDeg = relDeg % 360
+  if not hasNGJ(st) then
+    if (relDeg<=45 or relDeg>=315) or (relDeg>=135 and relDeg<=225) then return 0.90 end
+    if (relDeg>=60 and relDeg<=120) or (relDeg>=240 and relDeg<=300) then return 0.75 end
+    return 0.82
+  end
+  if (relDeg<=45 or relDeg>=315) then
+    return 1.15
+  elseif (relDeg>=135 and relDeg<=225) then
+    return 1.10
+  elseif (relDeg>=60 and relDeg<=120) or (relDeg>=240 and relDeg<=300) then
+    return 0.65
+  else
+    return 0.85
+  end
+end
+
+-- =========================================================
+-- Offensive Plateau Model Helpers (NEW)
+-- =========================================================
+local function smoothstep(x)
+  x = clamp01(x)
+  return x * x * (3 - 2 * x)
+end
+
+local function offensivePlateauP(st)
+  if hasNGJ(st) then
+    return 0.90 -- NGJ / ALQ-249
+  end
+  return 0.70   -- ALQ-99 family
+end
+
+local function offensiveRangePlateau(rangeNm, burnNm, maxNm, plateauStartNm, plateauEndNm, plateauP)
+  if not rangeNm or not burnNm or not maxNm then return 0 end
+  if rangeNm <= burnNm then return 0 end
+  if rangeNm >= maxNm then return 0 end
+  local p0 = plateauStartNm or 25.0
+  local p1 = plateauEndNm or 40.0
+  local P  = plateauP or 0.70
+  -- If available max range is shorter than plateau end, compress far-side gracefully.
+  if maxNm <= p1 then
+    p1 = math.max(p0 + 1.0, maxNm - 1.0)
+  end
+  if rangeNm < p0 then
+    local x = (rangeNm - burnNm) / math.max(0.01, (p0 - burnNm))
+    return P * smoothstep(x)
+  end
+  if rangeNm <= p1 then
+    return P
+  end
+  local x = (maxNm - rangeNm) / math.max(0.01, (maxNm - p1))
+  return P * smoothstep(x)
+end
+
+local function offensiveShapeModifier(st, G, B, A)
+  local bandMul = clamp01((B or 0.8) / 1.2)     -- 1.0 when perfectly matched
+  local geomMul = clamp01(G or 0.75)            -- 0..1
+  local ngjMul  = clamp01((A or 0.85) / 1.15)   -- normalised to NGJ forward max
+  -- Small modifier around requested plateau; won't crush the plateau.
+  local m = 0.85 + 0.10 * bandMul + 0.05 * geomMul + 0.05 * ngjMul
+  return clamp(m, 0.70, 1.05)
+end
+
+local function mToNm(m) return m/1852 end
+local function dist2D(a,b) local dx=a.x-b.x local dz=a.z-b.z return math.sqrt(dx*dx+dz*dz) end
+-- True/world bearing from ownship to target (BRAA bearing component).
+-- DCS horizontal world coordinates use +x as north and +z as east:
+-- north=000, east=090, south=180, west=270.
+-- Do NOT subtract ownship heading: BRAA bearing is a true/world bearing.
+local function bearingDeg(fromPt,toPt)
+  local dx=(toPt.x or 0)-(fromPt.x or 0) -- north/south component
+  local dz=(toPt.z or 0)-(fromPt.z or 0) -- east/west component
+  local brg=math.deg(math.atan2(dz,dx))
+  return (brg+360)%360
+end
+
+local function getHeadingDeg(unit)
+  local ok,pos=pcall(function() return unit:getPosition() end)
+  if (not ok) or (not pos) or (not pos.x) then return 0 end
+  local fwd=pos.x
+  local hdg=math.deg(math.atan2(fwd.z,fwd.x))
+  return (hdg+360)%360
+end
+
+-- Defensive helpers
+local function get3DDist(a,b)
+  local dx=(a.x or 0)-(b.x or 0)
+  local dy=(a.y or 0)-(b.y or 0)
+  local dz=(a.z or 0)-(b.z or 0)
+  return math.sqrt(dx*dx+dy*dy+dz*dz)
+end
+
+local function getClockBearing(ownUnit,tgtPt)
+  if not ownUnit or not tgtPt then return "12 o'clock" end
+  local okP,ownPt=pcall(function() return ownUnit:getPoint() end)
+  if not okP or not ownPt then return "12 o'clock" end
+  local brg=bearingDeg(ownPt,tgtPt)
+  local hdg=getHeadingDeg(ownUnit)
+  local rel=(brg-hdg)%360
+  local clock=math.floor((rel+15)/30)
+  if clock==0 then clock=12 end
+  return tostring(clock).." o'clock"
+end
+
+local function spoofMissileExplosion(point)
+  if not point then return end
+  local pwr=MISSILE_SPOOF_EXPLOSION_POWER or 0
+  if pwr<=0 then return end
+  if pwr>250 then pwr=250 end -- safety cap: the blast also hits anything near the missile
+  pcall(function() trigger.action.explosion(point,pwr) end)
+end
+
+local function inSector(ownUnit,tgtPt,dir)
+  if not ownUnit or not tgtPt or not dir then return false end
+  local okP,ownPt=pcall(function() return ownUnit:getPoint() end)
+  if not okP or not ownPt then return false end
+  local brg=bearingDeg(ownPt,tgtPt)
+  local hdg=getHeadingDeg(ownUnit)
+  local rel=(brg-hdg)%360
+  dir=tostring(dir)
+  if dir=="FORWARD" then return (rel<=60 or rel>=300) end
+  if dir=="AFT" then return (rel>=120 and rel<=240) end
+  if dir=="RIGHT" then return (rel>=30 and rel<=150) end
+  if dir=="LEFT" then return (rel>=210 and rel<=330) end
+  return false
+end
+
+-- Loadout-driven channel model
+local function loadoutPods(loadout)
+  if loadout=="1xALQ99" then return 1 end
+  if loadout=="2xALQ99" then return 2 end
+  if loadout=="3xALQ99" then return 3 end
+  if loadout=="2xALQ249" then return 2 end
+  if loadout=="2xALQ249_1xALQ99" then return 3 end
+  return 2
+end
+
+local function computeAllocation(st)
+  local pods=loadoutPods(st.loadout)
+  local preset=st.jamPreset or "BALANCED"
+  local defPods=0
+  if preset=="OFFENSIVE" then defPods=0
+  elseif preset=="BALANCED" then defPods=(pods>=2) and 1 or 0
+  elseif preset=="DEFENSIVE" then defPods=pods
+  else preset="BALANCED"; defPods=(pods>=2) and 1 or 0; st.jamPreset=preset end
+  st._pods=pods
+  st._defPods=clamp(defPods,0,pods)
+  st._offPods=pods-st._defPods
+end
+
+local function allocTextShort(st) computeAllocation(st) return string.format("OFF %d DEF %d",st._offPods or 0,st._defPods or 0) end
+local function allocTextLong(st) computeAllocation(st) return string.format("%s \n OFF %d DEF %d of %d",tostring(st.jamPreset or "BALANCED"),st._offPods or 0,st._defPods or 0,st._pods or 0) end
+
+local AEA={jammers={},trackedMissiles={},targets={},airHold={},airCooldown={},rwrMarkers={}}
+
+local DEFAULTS={
+  xmit=false,rwr=false,power="NORM",band="BOTH",
+  maxTargets=6,dir="AUTO",messages="NORM",loadout="2xALQ99",targetingMode="AUTO",
+  jamPreset="BALANCED",defDir=nil,displayMode="COMPACT",rwrMode="NORMAL",
+}
+
+local function msgToUnit(unit,text,seconds)
+  if not unit then return end
+  pcall(function() if unit:isExist() then trigger.action.outTextForUnit(unit:getID(),text,seconds or 5) end end)
+end
+
+local function unitKey(u)
+  if not u then return "nil" end
+  local ok,id=pcall(function() return u:getID() end)
+  if ok and id then return tostring(id) end
+  local ok2,name=pcall(function() return u:getName() end)
+  if ok2 and name then return tostring(name) end
+  return tostring(u)
+end
+
+-- Status / UI
+-- Offensive capacity is channel-driven only.
+-- 1 OFF pod/channel = 1 jammed emitter group.
+local function effMaxTargets(st)
+  computeAllocation(st)
+  return math.max(0,st._offPods or 0)
+end
+
+local function dirShort(st)
+  local d=st.dir
+  if d=="AUTO" then
+    local a=st._autoDir or "FORWARD"
+    if a=="FORWARD" then return "AUTO FWD" end
+    if a=="LEFT" then return "AUTO L" end
+    if a=="RIGHT" then return "AUTO R" end
+    if a=="AFT" then return "AUTO AFT" end
+    return "AUTO"
+  end
+  if d=="FORWARD" then return "FWD" end
+  if d=="LEFT" then return "L" end
+  if d=="RIGHT" then return "R" end
+  if d=="AFT" then return "AFT" end
+  return tostring(d or "AUTO")
+end
+
+local function compactHeader(st)
+  local used=st.usedTargets or 0
+  local cap=effMaxTargets(st)
+  return string.format("[AEA] XMIT \n TGT %d/%d \n %s \n %s",used,cap,allocTextShort(st),tostring(st.loadout or "?"))
+end
+
+local function fullHeader(st)
+  local used=st.usedTargets or 0
+  local cap=effMaxTargets(st)
+  return string.format("[AEA] XMIT PWR %s BAND %s DIR %s MODE %s \n TGT %d/%d \n PRESET %s \n LOAD %s \n %s",
+    tostring(st.power),tostring(st.band),dirShort(st),tostring(st.targetingMode or "AUTO"),
+    used,cap,tostring(st.jamPreset or "BALANCED"),tostring(st.loadout or "?"),allocTextShort(st))
+end
+
+local function buildSamBlock(st,maxLines)
+  if not st.jammedSams or #st.jammedSams==0 then return "" end
+  local n=math.min(maxLines or 8,#st.jammedSams)
+  local out={}
+  for i=1,n do out[#out+1]=st.jammedSams[i] end
+  return table.concat(out,"\n")
+end
+
+local function statusText(st,mode)
+  mode=mode or (st.displayMode or "COMPACT")
+  if not st.xmit then return "[AEA] OFF" end
+  local header=(mode=="FULL") and fullHeader(st) or compactHeader(st)
+  local samMax=(mode=="FULL") and FULL_SAM_LINES_MAX or COMPACT_SAM_LINES_MAX
+  local samBlock=buildSamBlock(st,samMax)
+  if samBlock~="" then return header.."\n"..samBlock end
+  return header
+end
+
+local function pushStatus(st,unit,forceHeader)
+  if not st.xmit then return end
+  if not unit or not unit:isExist() then return end
+  msgToUnit(unit,statusText(st,st.displayMode or "COMPACT",forceHeader==true),5)
+end
+
+local function heartbeat(st,unit)
+  if st.messages~="LOW" then return end
+  if st.xmit then msgToUnit(unit,"[AEA] STATUS - "..compactHeader(st),4)
+  else msgToUnit(unit,"[AEA] STATUS - OFF",3) end
+end
+
+local LOADOUTS={
+  ["1xALQ99"]={eff=0.85,heat=1.10},["2xALQ99"]={eff=1.00,heat=1.00},["3xALQ99"]={eff=1.10,heat=1.15},
+  ["2xALQ249"]={eff=1.15,heat=0.90},["2xALQ249_1xALQ99"]={eff=1.20,heat=1.00},
+}
+
+local function powerMods(power)
+  if power=="LOW" then return {holdMul=0.75,intervalMul=1.25,resistAdd=0.10,rangeMul=0.90} end
+  if power=="HIGH" then return {holdMul=1.25,intervalMul=0.80,resistAdd=-0.10,rangeMul=1.10} end
+  return {holdMul=1.00,intervalMul=1.00,resistAdd=0.00,rangeMul=1.00}
+end
+
+local function altitudeMul(altM)
+  if altM<1500 then return 0.75 elseif altM<6000 then return 1.00 else return 1.20 end
+end
+
+local TIER={
+  [0]={holdMin=6,holdMax=10,interval=5,resist=0.10},
+  [1]={holdMin=4,holdMax=7,interval=4,resist=0.20},
+  [2]={holdMin=2,holdMax=5,interval=3,resist=0.35},
+  [3]={holdMin=1,holdMax=3,interval=2,resist=0.50},
+}
+
+local function getEccmTierForUnit(u)
+  local tn=""
+  pcall(function() tn=u:getTypeName() or "" end)
+  tn=string.lower(tn)
+  if string.find(tn,"s-300") or string.find(tn,"sa-10") or string.find(tn,"sa10") or string.find(tn,"sa-20") or string.find(tn,"sa20") or string.find(tn,"sa-21") or string.find(tn,"sa21") or string.find(tn,"patriot") or string.find(tn,"s-400") then return 3 end
+  if string.find(tn,"buk") or string.find(tn,"sa-11") or string.find(tn,"sa11") or string.find(tn,"sa-17") or string.find(tn,"sa17") or string.find(tn,"sa-15") or string.find(tn,"tor") then return 2 end
+  if string.find(tn,"kub") or string.find(tn,"sa-6") or string.find(tn,"sa6") or string.find(tn,"osa") or string.find(tn,"sa-8") or string.find(tn,"sa8") or string.find(tn,"hawk") then return 1 end
+  return 1
+end
+
+local function burnThroughNmForTier(tier)
+  if tier==3 then return 18 end
+  if tier==2 then return 15 end
+  if tier==1 then return 12 end
+  return 30*RANGE_MULTIPLIER
+end
+
+local function maxJamRangeNm(jammerAltM,loadEff,power)
+  local pm=powerMods(power)
+  local base=70
+  return (base*altitudeMul(jammerAltM)*loadEff*pm.rangeMul)*RANGE_MULTIPLIER
+end
+
+local function safeHasAttribute(u,attr)
+  local ok,res=pcall(function() return u:hasAttribute(attr) end)
+  return ok and res
+end
+
+local function unitIsEmitter(u)
+  if not u or (not pcall(function() return u:isExist() end)) then return false end
+  local okG,grp=pcall(function() return u:getGroup() end)
+  if okG and grp then
+    local okC,cat=pcall(function() return grp:getCategory() end)
+    if okC and cat==Group.Category.SHIP then return true end
+  end
+  if safeHasAttribute(u,"SAM SR") or safeHasAttribute(u,"SAM TR") or safeHasAttribute(u,"SAM STR") then return true end
+  return false
+end
+
+local function classifyBand(u)
+  if safeHasAttribute(u,"SAM SR") then return "S" end
+  if safeHasAttribute(u,"SAM TR") or safeHasAttribute(u,"SAM STR") then return "X" end
+  return "X"
+end
+
+-- Emitters are scanned for ONE coalition only (the jammer's enemy).
+local function enemySideOf(unit)
+  local ok,c=pcall(function() return unit:getCoalition() end)
+  if not ok then return nil end
+  if c==coalition.side.BLUE then return coalition.side.RED end
+  if c==coalition.side.RED then return coalition.side.BLUE end
+  return nil
+end
+
+local _emitCache={}
+local function scanEmitters(side)
+  if not side then return {} end
+  local now=timer.getTime()
+  local c=_emitCache[side]
+  if c and (now-c.t)<EMITTER_CACHE_SEC then return c.list end
+  local emitters={}
+  local function scanCat(cat)
+    local ok,groups=pcall(function() return coalition.getGroups(side,cat) end)
+    if not ok or not groups then return end
+    for _,g in ipairs(groups) do
+      local okU,units=pcall(function() return g:getUnits() end)
+      if okU and units then
+        for _,u in ipairs(units) do
+          if u and unitIsEmitter(u) then
+            emitters[#emitters+1]=u
+            if #emitters>=MAX_EMITTERS_CONSIDERED then return end
+          end
+        end
+      end
+      if #emitters>=MAX_EMITTERS_CONSIDERED then return end
+    end
+  end
+  scanCat(Group.Category.GROUND)
+  if #emitters<MAX_EMITTERS_CONSIDERED then scanCat(Group.Category.SHIP) end
+  _emitCache[side]={t=now,list=emitters}
+  return emitters
+end
+
+-- RWR
+local RWR_TICK_SEC=6.0
+local RWR_MAX_CONTACTS=10
+local RWR_MARKER_REFRESH_SEC=5.0
+local RWR_MARKER_TTL_SEC=120.0
+local RWR_MARKER_PREFIX="[RWR] "
+local RWR_STALE_MARKER_PREFIX="[RWR-STALE] "
+
+local function rwrMarkerIdForKey(key)
+  local h=0
+  key=tostring(key or "")
+  for i=1,#key do h=(h*31 + string.byte(key,i)) % 1900000000 end
+  return 900000000 + h
+end
+local function clearRwrMarker(groupName)
+  if not groupName then return end
+  local key=tostring(groupName)
+  local mk=AEA.rwrMarkers[key]
+  if not mk then return end
+  pcall(function() trigger.action.removeMark(mk.id) end)
+  AEA.rwrMarkers[key]=nil
+end
+local function markerLabel(groupName, stale)
+  if stale then return (RWR_STALE_MARKER_PREFIX or "[RWR-STALE] ")..tostring(groupName or "UNKNOWN") end
+  return (RWR_MARKER_PREFIX or "[RWR] ")..tostring(groupName or "UNKNOWN")
+end
+local function updateRwrMarker(groupName, point, now, sticky, coal)
+  if not groupName or not point then return end
+  local key=tostring(groupName)
+  local id=rwrMarkerIdForKey(key)
+  local mk=AEA.rwrMarkers[key]
+  if mk and now < (mk.nextRefresh or 0) then
+    mk.lastSeen=now
+    mk.point=point
+    mk.sticky=(sticky==true)
+    if mk.stale then mk.stale=false end
+    return
+  end
+  pcall(function() trigger.action.markToCoalition(id, markerLabel(groupName,false), point, coal, true) end)
+  if mk then
+    mk.lastSeen=now
+    mk.nextRefresh=now+(RWR_MARKER_REFRESH_SEC or 5.0)
+    mk.point=point
+    mk.sticky=(sticky==true)
+    mk.stale=false
+    mk.groupName=groupName
+    mk.coal=coal
+  else
+    AEA.rwrMarkers[key]={coal=coal,id=id,lastSeen=now,nextRefresh=now+(RWR_MARKER_REFRESH_SEC or 5.0),point=point,sticky=(sticky==true),stale=false,groupName=groupName}
+  end
+end
+local function cleanupRwrMarkers(now)
+  for key,mk in pairs(AEA.rwrMarkers) do
+    if not mk then
+      AEA.rwrMarkers[key]=nil
+    else
+      local expired = now >= ((mk.lastSeen or 0) + (RWR_MARKER_TTL_SEC or 120.0))
+      if expired then
+        if mk.sticky then
+          if not mk.stale then
+            pcall(function() trigger.action.markToCoalition(mk.id, markerLabel(mk.groupName or key, true), mk.point, mk.coal, true) end)
+            mk.stale=true
+          end
+        else
+          pcall(function() if mk and mk.id then trigger.action.removeMark(mk.id) end end)
+          AEA.rwrMarkers[key]=nil
+        end
+      end
+    end
+  end
+end
+local function rwrClassify(unit)
+  if not unit then return "UKN",70,40 end
+  local typeName="" local cat=nil
+  pcall(function() local d=unit:getDesc() typeName=d and d.typeName or "" cat=d and d.category or nil end)
+  local tn=string.upper(typeName or "")
+  if cat=="SHIP" or cat==3 then return "SHIP",140,90 end
+  if string.find(tn,"S%-400") or string.find(tn,"SA%-21") then return "SA-21",160,105 end
+  if string.find(tn,"S%-300") or string.find(tn,"SA%-10") then return "SA-10",140,85 end
+  if string.find(tn,"BUK") or string.find(tn,"SA%-11") or string.find(tn,"SA%-17") then return "BUK",120,75 end
+  if string.find(tn,"KUB") or string.find(tn,"SA%-6") then return "SA-6",90,55 end
+  if string.find(tn,"OSA") or string.find(tn,"SA%-8") then return "SA-8",55,30 end
+  if string.find(tn,"TOR") or string.find(tn,"SA%-15") then return "SA-15",60,35 end
+  if string.find(tn,"HAWK") then return "HAWK",80,50 end
+  if string.find(tn,"PATRIOT") then return "PATRIOT",140,90 end
+  local ok,d=pcall(function() return unit:getDesc() end)
+  if ok and d and d.attributes then
+    local a=d.attributes
+    if a["EWR"] then return "EWR",160,110 end
+    if a["SAM SR"] then return "SAM",110,65 end
+    if a["SAM TR"] or a["SAM STR"] then return "SAM",90,55 end
+  end
+  return "UKN",70,40
+end
+
+local function rwrLineForUnit(st,ownPt,u)
+  local okP,tgtPt=pcall(function() return u:getPoint() end)
+  if not okP or not tgtPt then return nil,nil end
+  local rngNm=mToNm(dist2D(ownPt,tgtPt))
+  local name,det,id=rwrClassify(u)
+  local altFt=(ownPt.y or 0)*3.28084
+  local altMult=1.0+math.min(0.25,math.max(0.0,(altFt-5000)/60000))
+  det=det*altMult
+  if rngNm>det then return nil,nil end
+  local brg=bearingDeg(ownPt,tgtPt)
+  local show="UKN"
+  if rngNm<=id*altMult then show=name end
+  return string.format("[AEA] RWR: %s %03d° %.0fnm",show,math.floor(brg+0.5),rngNm),rngNm
+end
+
+local function runRWR(now,unit,st)
+  if not st.rwr then return end
+  if not unit or not unit:isExist() then return end
+  local interval=RWR_TICK_SEC
+  if st.messages=="LOW" then interval=HEARTBEAT_SEC end
+  if now<(st.nextRwrTick or 0) then return end
+  st.nextRwrTick=now+interval
+  local ownPt=unit:getPoint()
+  local emitters=scanEmitters(enemySideOf(unit))
+  local byGroup={}
+  for _,e in ipairs(emitters) do
+    if e and e:isExist() then
+      local activeOk,isAct=pcall(function() return e:isActive() end)
+      if not (activeOk and (not isAct)) then
+        local gName="UNK_GROUP"
+        pcall(function() local g=e:getGroup() if g and g:isExist() then gName=g:getName() end end)
+        local line,rng=rwrLineForUnit(st,ownPt,e)
+        if line and rng then
+          local okPt,tgtPt=pcall(function() return e:getPoint() end)
+          if okPt and tgtPt then updateRwrMarker(gName,tgtPt,now,(st.rwrMode=="STICKY"),unit:getCoalition()) end
+          local cur=byGroup[gName]
+          if (not cur) or (rng<cur.rng) then byGroup[gName]={line=line,rng=rng} end
+        end
+      end
+    end
+  end
+  local contacts={}
+  for _,v in pairs(byGroup) do contacts[#contacts+1]=v end
+  if #contacts==0 then st.rwrLastMsg="" cleanupRwrMarkers(now) return end
+  table.sort(contacts,function(a,b) return a.rng<b.rng end)
+  local n=math.min(RWR_MAX_CONTACTS or 10,#contacts)
+  for i=1,n do
+    local msg=contacts[i].line
+    msg=string.gsub(msg,"%[AEA%] RWR:",string.format("[AEA] RWR C%d:",i))
+    msgToUnit(unit,msg,5)
+  end
+  st.rwrLastMsg=contacts[1].line
+  cleanupRwrMarkers(now)
+end
+
+-- =========================================================
+-- JAM EFFECT LAYER (v2.0)
+-- All AI options are applied through the GROUP controller (that is where DCS
+-- honours ROE / alarm state for ground and ship groups). State is kept per
+-- target GROUP in AEA.targets, and ONE service loop releases holds - no
+-- per-unit timers that can reopen fire early when pulses overlap.
+-- =========================================================
+local function safeExists(o)
+  if not o then return false end
+  local ok,r=pcall(function() return o:isExist() end)
+  return ok and r==true
+end
+
+local function groupByName(gname)
+  if not gname then return nil end
+  local ok,g=pcall(function() return Group.getByName(gname) end)
+  if ok and g and safeExists(g) then return g end
+  return nil
+end
+
+local function groupIsShip(g)
+  local ok,r=pcall(function() return g:getCategory()==Group.Category.SHIP end)
+  return ok and r==true
+end
+
+-- Ground/ship ROE. (Ground+Naval ROE values: OPEN_FIRE=free, RETURN_FIRE, WEAPON_HOLD.)
+local function setGroupFireHold(gname,hold)
+  local g=groupByName(gname)
+  if not g then return false end
+  local ok=pcall(function()
+    local ctrl=g:getController()
+    if not ctrl then error("no controller") end
+    local opt=AI.Option.Ground
+    if groupIsShip(g) and AI.Option.Naval then opt=AI.Option.Naval end
+    ctrl:setOption(opt.id.ROE,hold and opt.val.ROE.WEAPON_HOLD or opt.val.ROE.OPEN_FIRE)
+  end)
+  return ok
+end
+
+-- Optional: radar dark while jammed (ground SAM only). Restores to AUTO.
+local function setGroupRadarDark(gname,dark)
+  if not JAM_DARKEN_RADAR then return end
+  local g=groupByName(gname)
+  if not g or groupIsShip(g) then return end
+  pcall(function()
+    local ctrl=g:getController()
+    local O=AI.Option.Ground
+    ctrl:setOption(O.id.ALARM_STATE,dark and O.val.ALARM_STATE.GREEN or O.val.ALARM_STATE.AUTO)
+  end)
+end
+
+-- AI aircraft ROE (group level). Restore to WEAPON_FREE (air default), NOT OPEN_FIRE.
+local function setAirGroupHold(gname,hold)
+  local g=groupByName(gname)
+  if not g then return false end
+  local ok=pcall(function()
+    local O=AI.Option.Air
+    g:getController():setOption(O.id.ROE,hold and O.val.ROE.WEAPON_HOLD or O.val.ROE.WEAPON_FREE)
+  end)
+  return ok
+end
+
+-- Per-tier jam cycle: how long a site is held, and how long it gets to shoot (ECCM window) afterwards.
+local JAM_CYCLE={
+  [0]={holdMin=14,holdMax=22,windowMin=2, windowMax=3},
+  [1]={holdMin=12,holdMax=18,windowMin=3, windowMax=5},
+  [2]={holdMin=9, holdMax=14,windowMin=5, windowMax=8},
+  [3]={holdMin=7, holdMax=11,windowMin=8, windowMax=12},
+}
+-- Window after a FAILED jam roll (site free to fire until it expires).
+local JAM_RETRY={[0]={4,6},[1]={4,6},[2]={6,9},[3]={7,10}}
+
+local function targetState(gname)
+  local ts=AEA.targets[gname]
+  if not ts then
+    ts={gname=gname,state="OPEN",jamUntil=0,windowUntil=0,tier=1}
+    AEA.targets[gname]=ts
+  end
+  return ts
+end
+
+local function applyJam(ts,now,holdSec,jammerName)
+  ts.state="JAMMED"
+  ts.jamUntil=now+holdSec
+  ts.jammer=jammerName
+  setGroupFireHold(ts.gname,true)
+  setGroupRadarDark(ts.gname,true)
+end
+
+local function releaseJam(ts,now,windowSec)
+  setGroupFireHold(ts.gname,false)
+  setGroupRadarDark(ts.gname,false)
+  ts.jammer=nil
+  if windowSec and windowSec>0 then
+    ts.state="WINDOW"
+    ts.windowUntil=now+windowSec
+  else
+    ts.state="OPEN"
+  end
+end
+
+-- Release every hold this jammer owns except the groups in 'keep'.
+local function releaseOwnedExcept(uname,keep,now)
+  for _,ts in pairs(AEA.targets) do
+    if ts.state=="JAMMED" and ts.jammer==uname and not (keep and keep[ts.gname]) then
+      releaseJam(ts,now,0)
+    end
+  end
+end
+
+-- Runs every second from updateAll(). The ONLY place holds are released.
+local function serviceTargets(now)
+  for gname,ts in pairs(AEA.targets) do
+    if not groupByName(gname) then
+      AEA.targets[gname]=nil
+    elseif ts.state=="JAMMED" then
+      local jst=ts.jammer and AEA.jammers[ts.jammer] or nil
+      local ju=nil
+      if ts.jammer then pcall(function() ju=Unit.getByName(ts.jammer) end) end
+      if not (jst and jst.xmit and safeExists(ju)) then
+        releaseJam(ts,now,0)                       -- XMIT off / overheat / jammer gone
+      elseif now>=ts.jamUntil then
+        local c=JAM_CYCLE[ts.tier or 1] or JAM_CYCLE[1]
+        local pm=powerMods(jst.power)
+        releaseJam(ts,now,randf(c.windowMin,c.windowMax)/math.max(0.5,pm.holdMul))
+      end
+    elseif ts.state=="WINDOW" and now>=ts.windowUntil then
+      ts.state="OPEN"
+    end
+  end
+  for gname,rec in pairs(AEA.airHold) do
+    if now>=rec.untilT then
+      setAirGroupHold(gname,false)
+      AEA.airHold[gname]=nil
+    end
+  end
+end
+
+local function jammedSamName(u,fallback)
+  local name=fallback or "SAM"
+  pcall(function() local g=u:getGroup() if g and g:getName() then name=g:getName() end end)
+  if name=="?" or name=="" then pcall(function() local un=u:getName() if un and un~="" then name=un end end) end
+  return name
+end
+
+local function jammedSamLine(now,jammerUnit,t,ts)
+  local u=t.unit
+  if not safeExists(u) then return nil end
+  local okJp,jp=pcall(function() return jammerUnit:getPoint() end)
+  local okTp,tp=pcall(function() return u:getPoint() end)
+  if not okJp or not okTp or not jp or not tp then return nil end
+  local brg=bearingDeg(jp,tp)
+  local rngNm=t.rangeNm or mToNm(dist2D(jp,tp))
+  local name=t.groupName or jammedSamName(u)
+  local state=""
+  if ts and ts.state=="JAMMED" then state=string.format("JAMMED %.0fs",math.max(0,ts.jamUntil-now))
+  elseif ts and ts.state=="WINDOW" then state=string.format("REACQ %.0fs",math.max(0,ts.windowUntil-now)) end
+  if state=="" and rngNm<=burnThroughNmForTier(t.tier or 1) then state="BURNTHROUGH" end
+  if state~="" then return string.format("%s %03d° %.0fnm %s",name,math.floor(brg+0.5),rngNm,state) end
+  return string.format("%s %03d° %.0fnm",name,math.floor(brg+0.5),rngNm)
+end
+
+-- Terrain line-of-sight between jammer and emitter antenna.
+local function hasLOS(jp,ep)
+  if not REQUIRE_LOS then return true end
+  local ok,vis=pcall(function()
+    return land.isVisible({x=jp.x,y=jp.y,z=jp.z},{x=ep.x,y=(ep.y or 0)+LOS_EMITTER_OFFSET_M,z=ep.z})
+  end)
+  if not ok then return true end
+  return vis==true
+end
+
+-- OFFENSIVE pJam for one emitter at one range (plateau model + shape + power).
+local function offensivePjam(jammerUnit,st,emitter,rangeNm,tier,jp,ep)
+  local burn=burnThroughNmForTier(tier)
+  local loadEff=(LOADOUTS[st.loadout] or {eff=1.0}).eff
+  local maxR=maxJamRangeNm(jp.y or 0,loadEff,st.power)
+  local rel=(bearingDeg(jp,ep)-getHeadingDeg(jammerUnit))%360
+  local G=geometryFactor(rel)*dirAlignFactor(st,rel)
+  local B=bandFactor(st,classifyBand(emitter))
+  local A=ngjAspectFactor(st,rel)
+  local pRange=offensiveRangePlateau(rangeNm,burn,maxR,25.0,40.0,offensivePlateauP(st))
+  local p=clamp01(pRange*offensiveShapeModifier(st,G,B,A))
+  if st.power=="LOW" then p=p*0.90 elseif st.power=="HIGH" then p=p*1.10 end
+  return clamp01(p)
+end
+
+-- Used by AUTO ranking, manual menu and runJamming. score == pJam (0 inside burn-through).
+local function scoreEmitter(jammerUnit,st,emitter)
+  local jp=jammerUnit:getPoint()
+  local ep=emitter:getPoint()
+  local rangeNm=mToNm(dist2D(jp,ep))
+  local tier=getEccmTierForUnit(emitter)
+  local burn=burnThroughNmForTier(tier)
+  local loadEff=(LOADOUTS[st.loadout] or {eff=1.0}).eff
+  local maxR=maxJamRangeNm(jp.y or 0,loadEff,st.power)
+  if rangeNm>maxR then return nil end
+  if not hasLOS(jp,ep) then return nil end
+  if rangeNm<=burn then return {unit=emitter,score=0,rangeNm=rangeNm,tier=tier} end
+  return {unit=emitter,score=offensivePjam(jammerUnit,st,emitter,rangeNm,tier,jp,ep),rangeNm=rangeNm,tier=tier}
+end
+
+-- Manual targeting
+local function ensureManualTargetState(st) if not st.manualTargets then st.manualTargets={} end if not st.manualOrder then st.manualOrder={} end end
+
+local function manualSelectedCount(st)
+  ensureManualTargetState(st)
+  local n=0
+  for _,gname in ipairs(st.manualOrder) do if st.manualTargets[gname] then n=n+1 end end
+  return n
+end
+
+local function manualRemoveTarget(st,groupName)
+  ensureManualTargetState(st)
+  st.manualTargets[groupName]=nil
+  local newOrder={}
+  for _,gname in ipairs(st.manualOrder) do if gname~=groupName and st.manualTargets[gname] then newOrder[#newOrder+1]=gname end end
+  st.manualOrder=newOrder
+end
+
+local function manualClearTargets(st) st.manualTargets={} st.manualOrder={} end
+
+local function manualAddTarget(st,groupName)
+  ensureManualTargetState(st)
+  if st.manualTargets[groupName] then return true end
+
+  -- Capacity follows OFF channels only
+  local maxT=effMaxTargets(st)
+  if manualSelectedCount(st)>=maxT then return false end
+  st.manualTargets[groupName]=true
+  st.manualOrder[#st.manualOrder+1]=groupName
+  return true
+end
+
+local function manualToggleTarget(unit,st,groupName)
+  ensureManualTargetState(st)
+  if st.manualTargets[groupName] then
+    manualRemoveTarget(st,groupName)
+    msgToUnit(unit,"[AEA] MANUAL TARGET REMOVED: "..groupName,4)
+  else
+    local ok=manualAddTarget(st,groupName)
+    if ok then msgToUnit(unit,"[AEA] MANUAL TARGET ADDED: "..groupName,4)
+    else msgToUnit(unit,string.format("[AEA] MANUAL TARGET LIST FULL (%d)",effMaxTargets(st)),4) end
+  end
+  st.nextManualMenuRefresh=0
+end
+
+local function emitterGroupMapForJammer(jammerUnit,st)
+  local emitters=scanEmitters(enemySideOf(jammerUnit))
+  local groupMap={}
+  for _,e in ipairs(emitters) do
+    if e and e:isExist() then
+      local s=scoreEmitter(jammerUnit,st,e)
+      if s then
+        local gname="?"
+        pcall(function() local g=e:getGroup() if g and g:getName() then gname=g:getName() end end)
+        local gm=groupMap[gname]
+        if not gm then gm={groupName=gname,units={},bestScore=s.score,bestUnit=s.unit,minRangeNm=s.rangeNm,tier=s.tier or 0} groupMap[gname]=gm end
+        if (s.tier or 0)>(gm.tier or 0) then gm.tier=s.tier end
+        gm.units[#gm.units+1]=s.unit
+        if s.score>(gm.bestScore or -1e9) then gm.bestScore=s.score gm.bestUnit=s.unit end
+        if s.rangeNm<(gm.minRangeNm or 1e9) then gm.minRangeNm=s.rangeNm end
+      end
+    end
+  end
+  return groupMap
+end
+
+local function sortedGroupsForMenu(groupMap,st)
+  ensureManualTargetState(st)
+  local out={}
+  for _,gm in pairs(groupMap) do out[#out+1]={groupName=gm.groupName,rangeNm=gm.minRangeNm or 9999,selected=st.manualTargets[gm.groupName]==true} end
+  table.sort(out,function(a,b) if a.selected~=b.selected then return a.selected end if a.rangeNm~=b.rangeNm then return a.rangeNm<b.rangeNm end return tostring(a.groupName)<tostring(b.groupName) end)
+  return out
+end
+
+local function rebuildManualTargetMenu(unit,st)
+  if not unit or not unit:isExist() then return end
+  if not st.targetingRootMenu then return end
+  ensureManualTargetState(st)
+  local gid=unit:getGroup():getID()
+  if st.manualTargetsMenu then pcall(function() missionCommands.removeItemForGroup(gid,st.manualTargetsMenu) end) st.manualTargetsMenu=nil end
+  local selected=manualSelectedCount(st)
+  st.manualTargetsMenu=missionCommands.addSubMenuForGroup(gid,string.format("MANUAL TARGETS (%d/%d)",selected,effMaxTargets(st)),st.targetingRootMenu)
+  missionCommands.addCommandForGroup(gid,"CLEAR SELECTED TARGETS",st.manualTargetsMenu,function()
+    manualClearTargets(st) msgToUnit(unit,"[AEA] MANUAL TARGETS CLEARED",4) st.nextManualMenuRefresh=0 pushStatus(st,unit,true)
+  end)
+  local groupMap=emitterGroupMapForJammer(unit,st)
+  local list=sortedGroupsForMenu(groupMap,st)
+  local shown=0
+  for _,item in ipairs(list) do
+    if shown>=MANUAL_MENU_MAX_ITEMS then break end
+    local gnameForCmd=item.groupName
+    local mark=item.selected and "[X]" or "[ ]"
+    local label=string.format("%s %03.0fnm %s",mark,item.rangeNm or 0,gnameForCmd)
+    missionCommands.addCommandForGroup(gid,label,st.manualTargetsMenu,function()
+      manualToggleTarget(unit,st,gnameForCmd) pushStatus(st,unit,true)
+    end)
+    shown=shown+1
+  end
+end
+
+local function updateManualTargetMenu(now,unit,st)
+  if not st.targetingRootMenu then return end
+  if now<(st.nextManualMenuRefresh or 0) then return end
+  st.nextManualMenuRefresh=now+MANUAL_MENU_REFRESH_SEC
+  rebuildManualTargetMenu(unit,st)
+end
+
+-- =========================================================
+-- OFFENSIVE JAMMING (v2.0)
+-- 1 OFF channel = 1 emitter GROUP. Each group runs its own state machine:
+--   OPEN    -> roll pJam. Success: JAMMED (WEAPON_HOLD for the tier hold time).
+--              Fail: WINDOW (site may fire; ECCM retry delay).
+--   JAMMED  -> held until jamUntil (service loop), released early on burn-through.
+--   WINDOW  -> site free to engage until windowUntil, then OPEN again.
+-- A successful jam may also break guidance of that site's missiles already in flight.
+-- =========================================================
+local function breakLockForGroup(gname,pJam,jammerUnit)
+  if not JAM_BREAK_LOCK then return end
+  local pBreak=clamp01(pJam*JAM_BREAK_LOCK_FACTOR)
+  for id,entry in pairs(AEA.trackedMissiles) do
+    if type(entry)=="table" and entry.launcherGroup==gname and safeExists(entry.missile) then
+      if _rand()<pBreak then
+        local okP,mp=pcall(function() return entry.missile:getPoint() end)
+        if okP and mp then spoofMissileExplosion(mp) end
+        pcall(function() entry.missile:destroy() end)
+        AEA.trackedMissiles[id]=nil
+        msgToUnit(jammerUnit,"[AEA] "..tostring(gname).." MSL GUIDANCE BROKEN",4)
+      end
+    end
+  end
+end
+
+local function engageGroup(now,jammerUnit,st,t)
+  local gname=t.groupName
+  local ts=targetState(gname)
+  ts.tier=t.tier or ts.tier or 1
+  local burn=burnThroughNmForTier(ts.tier)
+  local rng=t.rangeNm or 9999
+
+  if ts.state=="JAMMED" then
+    -- our own hold: burn-through frees the site immediately
+    if ts.jammer==st.unitName and rng<=burn then releaseJam(ts,now,4) end
+    return ts
+  end
+  if ts.state~="OPEN" then return ts end      -- WINDOW: site is free to fire
+  if rng<=burn then return ts end             -- hard burn-through: no jam attempt
+
+  local pJam=clamp01(t.score or 0)
+  if _rand()<pJam then
+    local c=JAM_CYCLE[ts.tier] or JAM_CYCLE[1]
+    local pm=powerMods(st.power)
+    applyJam(ts,now,randf(c.holdMin,c.holdMax)*pm.holdMul,st.unitName)
+    breakLockForGroup(gname,pJam,jammerUnit)
+  else
+    local r=JAM_RETRY[ts.tier] or JAM_RETRY[1]
+    local a,b=r[1],r[2]
+    local g=groupByName(gname)
+    if g and groupIsShip(g) then a,b=a+1,b+2 end
+    ts.state="WINDOW"
+    ts.windowUntil=now+randf(a,b)
+  end
+  return ts
+end
+
+local function runJamming(now,jammerUnit,st)
+  if not st.xmit then st.jammedSams={} st.usedTargets=0 return end
+  if not jammerUnit or not jammerUnit:isExist() then return end
+  computeAllocation(st)
+  local cap=effMaxTargets(st)
+  st._tickCount=(st._tickCount or 0)+1
+  if (st._tickCount%SCAN_EVERY_N_TICKS)~=0 then return end
+
+  local groupMap=emitterGroupMapForJammer(jammerUnit,st)
+  local scored={}
+
+  if st.targetingMode=="MANUAL" then
+    ensureManualTargetState(st)
+    for _,gname in ipairs(st.manualOrder) do
+      if #scored>=cap then break end
+      if st.manualTargets[gname] then
+        local gm=groupMap[gname]
+        if gm then
+          scored[#scored+1]={groupName=gm.groupName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier}
+        end
+      end
+    end
+  else
+    local assigned=st.assigned or {}
+    for _,gm in pairs(groupMap) do
+      -- AUTO priority: jam chance + threat tier + stickiness (no channel thrash).
+      local prio=(gm.bestScore or 0)+0.04*(gm.tier or 0)+(assigned[gm.groupName] and STICKY_BONUS or 0)
+      scored[#scored+1]={groupName=gm.groupName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier,prio=prio}
+    end
+    table.sort(scored,function(a,b)
+      if a.prio~=b.prio then return a.prio>b.prio end
+      return tostring(a.groupName)<tostring(b.groupName)
+    end)
+  end
+
+  if st.dir=="AUTO" and scored[1] and scored[1].unit and scored[1].unit:isExist() then
+    local jp=jammerUnit:getPoint()
+    local ep=scored[1].unit:getPoint()
+    local rel=(bearingDeg(jp,ep)-getHeadingDeg(jammerUnit))%360
+    if rel<=45 or rel>=315 then st._autoDir="FORWARD"
+    elseif rel>45 and rel<=135 then st._autoDir="RIGHT"
+    elseif rel>135 and rel<=225 then st._autoDir="AFT"
+    else st._autoDir="LEFT" end
+  end
+
+  local n=math.min(cap,#scored)
+  st.usedTargets=n
+  st.jammedSams={}
+
+  if st.targetingMode=="MANUAL" and n==0 then
+    releaseOwnedExcept(st.unitName,nil,now)
+    st.assigned={}
+    if manualSelectedCount(st)==0 then st.jammedSams[#st.jammedSams+1]="MANUAL: NO TARGETS SELECTED"
+    else st.jammedSams[#st.jammedSams+1]="MANUAL: SELECTED TARGETS NOT ACTIVE/IN RANGE" end
+    return
+  end
+
+  if cap<=0 then
+    releaseOwnedExcept(st.unitName,nil,now)
+    st.assigned={}
+    st.jammedSams[#st.jammedSams+1]="OFFENSIVE CHANNELS = 0 (PRESET/LOADOUT)"
+    return
+  end
+
+  local newAssigned={}
+  for i=1,n do
+    local t=scored[i]
+    newAssigned[t.groupName]=true
+    local ts=engageGroup(now,jammerUnit,st,t)
+    local line=jammedSamLine(now,jammerUnit,t,ts)
+    if line then st.jammedSams[#st.jammedSams+1]=line end
+  end
+  -- groups that lost their channel (out of range, no LOS, re-prioritised) are released immediately
+  releaseOwnedExcept(st.unitName,newAssigned,now)
+  st.assigned=newAssigned
+end
+
+-- =========================================================
+-- MISSILE TRACKING + DEFENSIVE SPOOF (v2.0)
+-- * Only ENEMY-coalition, radar-guided MISSILES are tracked (not bombs/shells/IR).
+-- * Only missiles aimed at the jammer (or its flight) are engaged.
+-- * Each DEF pod is a channel slot: 1 missile per slot per cooldown, extra missiles saturate.
+-- * ONE decision per missile per jammer: when it enters the envelope the outcome and the
+--   defeat range are rolled once. No per-tick re-rolling (that made kills ~guaranteed).
+-- =========================================================
+local function isRadarGuided(weapon)
+  local tn=""
+  pcall(function() tn=weapon:getTypeName() or "" end)
+  tn=string.upper(tn)
+  if string.find(tn,"AIM%-9") or string.find(tn,"R%-73") or string.find(tn,"IR") then return false end
+  return true
+end
+
+local function isJammableMissile(w)
+  local desc=nil
+  pcall(function() desc=w:getDesc() end)
+  if desc and Weapon and Weapon.Category and desc.category~=nil and desc.category~=Weapon.Category.MISSILE then
+    return false
+  end
+  local gt=Weapon and Weapon.GuidanceType
+  if desc and gt and desc.guidance then
+    if desc.guidance==gt.IR or desc.guidance==gt.LASER or desc.guidance==gt.TV or desc.guidance==gt.RADAR_PASSIVE then return false end
+    if desc.guidance==gt.RADAR_ACTIVE or desc.guidance==gt.RADAR_SEMI_ACTIVE then return true end
+  end
+  return isRadarGuided(w)
+end
+
+local function missileLaunchWarningRelevant(weapon,weaponCoal)
+  if not safeExists(weapon) then return end
+  local okW,wp=pcall(function() return weapon:getPoint() end)
+  if not okW or not wp then return end
+  for uname,st in pairs(AEA.jammers) do
+    if st and st.rwr then
+      local u=Unit.getByName(uname)
+      if safeExists(u) then
+        local okC,uc=pcall(function() return u:getCoalition() end)
+        if okC and uc~=weaponCoal then          -- ignore friendly launches
+          local jp=u:getPoint()
+          local rng=mToNm(dist2D(jp,wp))
+          if rng<=MISSILE_WARNING_RANGE_NM then
+            msgToUnit(u,string.format("[AEA] MSL LAUNCH - %03d° - %.0f NM",bearingDeg(jp,wp),rng),4)
+          end
+        end
+      end
+    end
+  end
+end
+
+local AEA_EventHandler={}
+function AEA_EventHandler:onEvent(e)
+  if not e or e.id~=world.event.S_EVENT_SHOT then return end
+  local w=e.weapon
+  if not safeExists(w) then return end
+  if not isJammableMissile(w) then return end
+  local lg=nil
+  pcall(function() local g=e.initiator:getGroup() lg=g and g:getName() end)
+  local wc=nil
+  pcall(function() wc=w:getCoalition() end)
+  AEA._seq=(AEA._seq or 0)+1
+  AEA.trackedMissiles[AEA._seq]={missile=w,created=timer.getTime(),launcherGroup=lg,coal=wc,def={}}
+  missileLaunchWarningRelevant(w,wc)
+end
+world.addEventHandler(AEA_EventHandler)
+
+-- Is this missile going for the jammer (or its flight)? Returns true / false / nil(unknown)
+local function missileAimedAt(m,jammerUnit)
+  local okT,tgt=pcall(function() return m:getTarget() end)
+  if not okT or not tgt then return nil end
+  local res=false
+  pcall(function()
+    if tgt:getName()==jammerUnit:getName() then res=true return end
+    if DEF_PROTECT_FLIGHT then
+      local tg=tgt:getGroup() local jg=jammerUnit:getGroup()
+      if tg and jg and tg:getName()==jg:getName() then res=true end
+    end
+  end)
+  return res
+end
+
+-- Is the missile flying towards the jammer? minCos 0 = merely approaching (target known),
+-- 0.7 = must be pointed at us (target unknown). Stops spending a channel on a missile that already passed.
+local function missileClosing(m,jp,mp,minCos)
+  local ok,v=pcall(function() return m:getVelocity() end)
+  if not ok or not v then return true end
+  local dx,dy,dz=jp.x-mp.x,jp.y-mp.y,jp.z-mp.z
+  local d=math.sqrt(dx*dx+dy*dy+dz*dz)
+  local s=math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)
+  if d<1 or s<1 then return true end
+  return ((v.x*dx+v.y*dy+v.z*dz)/(d*s))>(minCos or 0.7)
+end
+
+local function defEnvelope(st)
+  local burnNm=SIMP_JAM.DEF_BURN_NM or 2.0
+  local maxNm=SIMP_JAM.DEF_MAX_NM or 8.0
+  local cool=SIMP_JAM.DEF_KILL_BASE_SEC or 10.0
+  if st.power=="LOW" then maxNm=maxNm*0.85 cool=cool*1.20
+  elseif st.power=="HIGH" then maxNm=maxNm*1.15 burnNm=burnNm*1.05 cool=cool*0.85 end
+  maxNm=maxNm*(1.0+0.15*math.max(0,(st._defPods or 1)-1))
+  return burnNm,maxNm,cool
+end
+
+local function takeDefSlot(st,now,cool)
+  st._defBusy=st._defBusy or {}
+  for i=1,(st._defPods or 0) do
+    if now>=(st._defBusy[i] or 0) then st._defBusy[i]=now+cool return i end
+  end
+  return nil
+end
+
+local function runMissileDefense(now,jammerUnit,st)
+  if not st.xmit or not safeExists(jammerUnit) then return end
+  computeAllocation(st)
+  if (st._defPods or 0)<=0 then return end
+  local enemy=enemySideOf(jammerUnit)
+  if not enemy then return end
+  local pos=jammerUnit:getPoint()
+  local uname=st.unitName
+  local burnNm,maxNm,cool=defEnvelope(st)
+
+  for id,entry in pairs(AEA.trackedMissiles) do
+    local m=entry.missile
+    if (not safeExists(m)) or (now-(entry.created or now))>600 then
+      AEA.trackedMissiles[id]=nil
+    elseif entry.coal==enemy then
+      local okP,mp=pcall(function() return m:getPoint() end)
+      if okP and mp then
+        local distNm=get3DDist(pos,mp)/1852
+        local d=entry.def[uname]
+        local relevant=(d~=nil) or (distNm<maxNm)
+        if relevant and st.defDir and not inSector(jammerUnit,mp,st.defDir) then relevant=false end
+        if relevant and d==nil then
+          local aimed=missileAimedAt(m,jammerUnit)
+          if aimed==false then relevant=false
+          elseif aimed==true and not missileClosing(m,pos,mp,0.0) then relevant=false
+          elseif aimed==nil and not missileClosing(m,pos,mp,0.7) then relevant=false end
+        end
+
+        if relevant then
+          local rel=(bearingDeg(pos,mp)-getHeadingDeg(jammerUnit))%360
+          local clock=getClockBearing(jammerUnit,mp)
+
+          -- First sight inside the envelope: allocate a channel and roll ONCE.
+          if d==nil and distNm<maxNm then
+            if distNm<=burnNm+0.4 then
+              entry.def[uname]={resolved=true}
+              msgToUnit(jammerUnit,"[AEA] DEF: MSL INSIDE BURN-THROUGH ("..clock..")",4)
+            else
+              local slot=takeDefSlot(st,now,cool)
+              if not slot then
+                entry.def[uname]={resolved=true}
+                msgToUnit(jammerUnit,"[AEA] DEF: CHANNELS SATURATED - MSL UNJAMMED ("..clock..")",4)
+              else
+                local hi=math.max(burnNm+0.5,math.min(distNm,maxNm*0.9))
+                local defeatNm=randf(burnNm+0.4,hi)
+                local seekerBand=missileBand(m)
+                local R=rangeFactor(defeatNm,burnNm,maxNm)
+                local G=geometryFactor(rel)
+                local B=bandFactor(st,seekerBand)
+                local E=missileJamabilityFactor(m)
+                local A=ngjAspectFactor(st,rel)
+                local p=simplifiedPjamDefNoD(R,G,B,E,A)
+                if st.power=="LOW" then p=p*0.90 elseif st.power=="HIGH" then p=p*1.10 end
+                p=clamp01(p)
+                entry.def[uname]={success=(_rand()<p),defeatNm=defeatNm,p=p}
+
+                if st.band~="BOTH" and now>=(st._bandHintAt or 0) then
+                  local mismatch=(st.band=="S-BAND" and seekerBand~="S") or (st.band=="X-BAND" and seekerBand~="X")
+                  if mismatch then
+                    local want=(seekerBand=="S") and "S-BAND" or "X-BAND"
+                    msgToUnit(jammerUnit,string.format("[AEA] DEF: BAND MISMATCH (set %s or BOTH)",want),3)
+                    st._bandHintAt=now+12
+                  end
+                end
+              end
+            end
+            d=entry.def[uname]
+          end
+
+          -- Resolve when the missile reaches its pre-rolled defeat range.
+          if d and not d.resolved then
+            if distNm<=burnNm then
+              d.resolved=true
+              msgToUnit(jammerUnit,"[AEA] DEF: JAM FAILED - MSL BURN-THROUGH ("..clock..")",4)
+            elseif distNm<=d.defeatNm then
+              d.resolved=true
+              if d.success then
+                msgToUnit(jammerUnit,"[AEA] Spoofed incoming missile, ~"..math.floor(distNm+0.5).." nm ("..clock..")",4)
+                spoofMissileExplosion(mp)
+                pcall(function() m:destroy() end)
+                AEA.trackedMissiles[id]=nil
+              else
+                msgToUnit(jammerUnit,"[AEA] DEF: JAM FAILED - MSL INBOUND ("..clock..")",4)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- =========================================================
+-- AI AIRCRAFT EFFECT (v2.0): ENEMY AI flights only, group-level hold fire, restored to WEAPON_FREE.
+-- Needs at least one OFF channel. Chance scales with range, power and NGJ.
+-- =========================================================
+local function runAircraftEffects(now,jammerUnit,st)
+  if not AIR_JAM_ENABLED or not st.xmit then return end
+  computeAllocation(st)
+  if (st._offPods or 0)<=0 then return end
+  local enemy=enemySideOf(jammerUnit)
+  if not enemy then return end
+  local okJ,jp=pcall(function() return jammerUnit:getPoint() end)
+  if not okJ or not jp then return end
+  local ok,groups=pcall(function() return coalition.getGroups(enemy,Group.Category.AIRPLANE) end)
+  if not ok or not groups then return end
+
+  local base=0.10
+  if st.power=="LOW" then base=0.07 elseif st.power=="HIGH" then base=0.14 end
+  if hasNGJ(st) then base=base*1.20 end
+  local pm=powerMods(st.power)
+  local events=0
+
+  for _,g in ipairs(groups) do
+    local gname=nil
+    pcall(function() gname=g:getName() end)
+    if gname and not AEA.airHold[gname] and now>=(AEA.airCooldown[gname] or 0) then
+      local lead,hasPlayer=nil,false
+      local okU,units=pcall(function() return g:getUnits() end)
+      if okU and units then
+        for _,u in ipairs(units) do
+          if safeExists(u) then
+            local okN,pn=pcall(function() return u:getPlayerName() end)
+            if okN and pn~=nil then hasPlayer=true end
+            lead=lead or u
+          end
+        end
+      end
+      if lead and not hasPlayer then
+        local okP,up=pcall(function() return lead:getPoint() end)
+        if okP and up then
+          local rngNm=mToNm(dist2D(jp,up))
+          if rngNm<=AIR_EFFECT_RANGE_NM then
+            local shape=0.5+0.5*rangeFactor(rngNm,1.0,AIR_EFFECT_RANGE_NM)
+            if _rand()<clamp01(base*shape) then
+              if setAirGroupHold(gname,true) then
+                local hold=randf(4.0,8.0)*pm.holdMul
+                AEA.airHold[gname]={untilT=now+hold}
+                AEA.airCooldown[gname]=now+hold+AIR_EVENT_COOLDOWN
+                events=events+1
+                if events>=AIR_MAX_EVENTS_PER_TICK then return end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Heat model
+local function updateHeat(now,jammerUnit,st)
+  st.heat=st.heat or 0
+  st.lockoutUntil=st.lockoutUntil or 0
+  st.eccmBlock=st.eccmBlock or {}
+  st.throttleWarned=st.throttleWarned or false
+
+  local HEAT_RATES={
+    ["1xALQ99"]={LOW=0.10,NORM=0.20,HIGH=0.30},
+    ["2xALQ99"]={LOW=0.02,NORM=0.06,HIGH=0.10},
+    ["3xALQ99"]={LOW=0.00,NORM=0.045,HIGH=0.075},
+    ["2xALQ249"]={LOW=-0.005,NORM=0.0375,HIGH=0.05},
+    ["2xALQ249_1xALQ99"]={LOW=0.005,NORM=0.05,HIGH=0.07},
+  }
+
+  local r=HEAT_RATES[st.loadout] or HEAT_RATES["2xALQ99"]
+  local p=st.power or "NORM"
+  local rate=0.0
+
+  if st.xmit then
+    rate=r[p] or r.NORM or 0.06
+    if st.maxTargets==6 then rate=rate*1.10 elseif st.maxTargets==2 then rate=rate*0.95 end
+  else
+    rate=-0.30
+  end
+
+  st.heat=clamp(st.heat+rate*EA_TICK_SEC,0,100)
+
+  if st.xmit and st.heat>=90 then
+    if st.power~="LOW" then st.power="LOW" end
+    if not st.throttleWarned then msgToUnit(jammerUnit,"[AEA] WARNING: JMRS HOT (POWER -> LOW)",4) st.throttleWarned=true end
+  elseif st.heat<85 then
+    st.throttleWarned=false
+  end
+
+  if st.xmit and st.heat>=100 then
+    st.xmit=false
+    st.lockoutUntil=now+120
+    st.jammedSams={}
+    msgToUnit(jammerUnit,"[AEA] JMRS OVERHEAT - COOLING 120s",5)
+  end
+
+  if st.lockoutUntil and now<st.lockoutUntil then st.xmit=false end
+end
+
+local function ensureJammerState(unit)
+  local name=unit:getName()
+  if AEA.jammers[name] then return AEA.jammers[name] end
+  local st={}
+  for k,v in pairs(DEFAULTS) do st[k]=v end
+  st.unitName=name
+  st.groupId=unit:getGroup():getID()
+  st.lastHeartbeat=0
+  st.lastStatusPush=0
+  st.nextEaTick=0
+  st.nextRwrTick=0
+  st.rwrLastMsg=""
+  st.jammedSams={}
+  st.lockoutUntil=0
+  st.menusBuilt=false
+  st.heat=0
+  st._tickCount=0
+  st._lastCompactHeader=0
+  st._lastCompactSignature=""
+  st.manualTargets={}
+  st.manualOrder={}
+  st.manualTargetsMenu=nil
+  st.targetingRootMenu=nil
+  st.rootMenu=nil
+  st.nextManualMenuRefresh=0
+  st.nextDefKill=0
+  computeAllocation(st)
+  AEA.jammers[name]=st
+  return st
+end
+
+-- =========================================================
+-- F10 MENUS (v1.65 layout)
+-- AEA MENU
+--   XMIT | TARGETING | JAMMER PRESET | RWR / HTS | ADVANCED
+-- =========================================================
+local function buildMenusForUnit(unit,st)
+  local gid=unit:getGroup():getID()
+  local sub=function(title,parent) return missionCommands.addSubMenuForGroup(gid,title,parent) end
+  local cmd=function(title,parent,fn) return missionCommands.addCommandForGroup(gid,title,parent,fn) end
+
+  local root=sub("AEA MENU")
+  st.rootMenu=root
+
+  -- ================= XMIT =================
+  local xmit=sub("XMIT",root)
+  cmd("ON",xmit,function()
+    local now=timer.getTime()
+    if st.lockoutUntil and now<st.lockoutUntil then
+      msgToUnit(unit,string.format("[AEA] JMRS COOLING %.0fs",st.lockoutUntil-now),4)
+      return
+    end
+    st.xmit=true
+    computeAllocation(st)
+    msgToUnit(unit,"[AEA] XMIT - "..allocTextLong(st),5)
+    pushStatus(st,unit,true)
+  end)
+  cmd("OFF",xmit,function()
+    st.xmit=false
+    st.jammedSams={}
+    msgToUnit(unit,"[AEA] OFF",4)
+  end)
+
+  -- ================= TARGETING =================
+  -- MANUAL TARGETS is (re)built dynamically by rebuildManualTargetMenu()
+  -- and is always added last, so it stays below AUTO / MANUAL.
+  local tgt=sub("TARGETING",root)
+  st.targetingRootMenu=tgt
+  cmd("AUTO",tgt,function()
+    st.targetingMode="AUTO"
+    msgToUnit(unit,"[AEA] TARGETING: AUTO",4)
+    pushStatus(st,unit,true)
+  end)
+  cmd("MANUAL",tgt,function()
+    st.targetingMode="MANUAL"
+    msgToUnit(unit,"[AEA] TARGETING: MANUAL",4)
+    st.nextManualMenuRefresh=0
+    pushStatus(st,unit,true)
+  end)
+
+  -- ================= JAMMER PRESET =================
+  local presetMenu=sub("JAMMER PRESET",root)
+  local function setPreset(p)
+    st.jamPreset=p
+    computeAllocation(st)
+    msgToUnit(unit,"[AEA] PRESET: "..allocTextLong(st),5)
+    pushStatus(st,unit,true)
+    st.nextManualMenuRefresh=0
+  end
+  cmd("ALL OFFENSIVE",presetMenu,function() setPreset("OFFENSIVE") end)
+  cmd("BALANCED",presetMenu,function() setPreset("BALANCED") end)
+  cmd("ALL DEFENSIVE",presetMenu,function() setPreset("DEFENSIVE") end)
+
+  -- ================= RWR / HTS =================
+  local rwrMenu=sub("RWR / HTS",root)
+  cmd("ON",rwrMenu,function()
+    st.rwr=true
+    msgToUnit(unit,"[AEA] RWR/HTS: ON",3)
+  end)
+  cmd("OFF",rwrMenu,function()
+    st.rwr=false
+    for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end
+    msgToUnit(unit,"[AEA] RWR/HTS: OFF",3)
+  end)
+  cmd("NORMAL",rwrMenu,function()
+    st.rwrMode="NORMAL"
+    msgToUnit(unit,"[AEA] RWR/HTS MODE: NORMAL",4)
+  end)
+  cmd("STICKY",rwrMenu,function()
+    st.rwrMode="STICKY"
+    msgToUnit(unit,"[AEA] RWR/HTS MODE: STICKY",4)
+  end)
+  cmd("CLEAR MARKERS",rwrMenu,function()
+    for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end
+    msgToUnit(unit,"[AEA] RWR/HTS: MARKERS CLEARED",4)
+  end)
+
+  -- ================= ADVANCED =================
+  local adv=sub("ADVANCED",root)
+
+  -- STATUS
+  local stat=sub("STATUS",adv)
+  cmd("COMPACT",stat,function()
+    st.displayMode="COMPACT"
+    msgToUnit(unit,"[AEA] DISPLAY: COMPACT",4)
+    pushStatus(st,unit,true)
+  end)
+  cmd("FULL",stat,function()
+    st.displayMode="FULL"
+    msgToUnit(unit,"[AEA] DISPLAY: FULL",4)
+    pushStatus(st,unit,true)
+  end)
+
+  -- LOADOUT
+  local lo=sub("LOADOUT",adv)
+  for _,opt in ipairs({
+    {"1x ALQ-99","1xALQ99"},
+    {"2x ALQ-99","2xALQ99"},
+    {"3x ALQ-99","3xALQ99"},
+    {"2x ALQ-249","2xALQ249"},
+    {"2x ALQ-249, 1x ALQ-99","2xALQ249_1xALQ99"},
+  }) do
+    cmd(opt[1],lo,function()
+      st.loadout=opt[2]
+      computeAllocation(st)
+      msgToUnit(unit,"[AEA] LOADOUT: "..opt[1],4)
+      msgToUnit(unit,"[AEA] "..allocTextLong(st),4)
+      pushStatus(st,unit,true)
+      st.nextManualMenuRefresh=0
+    end)
+  end
+
+  -- POWER
+  local pwr=sub("POWER",adv)
+  for _,p in ipairs({"LOW","NORM","HIGH"}) do
+    cmd(p,pwr,function()
+      st.power=p
+      msgToUnit(unit,"[AEA] POWER: "..p,3)
+      pushStatus(st,unit,true)
+    end)
+  end
+
+  -- BAND
+  local band=sub("BAND",adv)
+  for _,b in ipairs({"BOTH","S-BAND","X-BAND"}) do
+    cmd(b,band,function()
+      st.band=b
+      msgToUnit(unit,"[AEA] BAND: "..b,3)
+      pushStatus(st,unit,true)
+    end)
+  end
+
+  -- OFFENSIVE BIAS (st.dir)
+  local dir=sub("OFFENSIVE BIAS",adv)
+  for _,d in ipairs({"AUTO","FORWARD","LEFT","RIGHT","AFT"}) do
+    cmd(d,dir,function()
+      st.dir=d
+      msgToUnit(unit,"[AEA] OFFENSIVE BIAS: "..d,3)
+      pushStatus(st,unit,true)
+    end)
+  end
+
+  -- DEFENSIVE SECTOR (st.defDir)
+  local defDirMenu=sub("DEFENSIVE SECTOR",adv)
+  cmd("ANY (no sector)",defDirMenu,function()
+    st.defDir=nil
+    msgToUnit(unit,"[AEA] DEFENSIVE SECTOR: ANY",4)
+    pushStatus(st,unit,true)
+  end)
+  for _,d in ipairs({"FORWARD","LEFT","RIGHT","AFT"}) do
+    cmd(d,defDirMenu,function()
+      st.defDir=d
+      msgToUnit(unit,"[AEA] DEFENSIVE SECTOR: "..d,4)
+      pushStatus(st,unit,true)
+    end)
+  end
+
+  -- MESSAGE LEVEL
+  local msg=sub("MESSAGE LEVEL",adv)
+  for _,m in ipairs({"LOW","NORM","DEBUG"}) do
+    cmd(m,msg,function()
+      st.messages=m
+      msgToUnit(unit,"[AEA] MESSAGES: "..m,3)
+      pushStatus(st,unit,true)
+    end)
+  end
+
+  -- RESET DEFAULTS
+  cmd("RESET DEFAULTS",adv,function()
+    st.power=DEFAULTS.power
+    st.band=DEFAULTS.band
+    st.maxTargets=DEFAULTS.maxTargets
+    st.dir=DEFAULTS.dir
+    st.targetingMode=DEFAULTS.targetingMode
+    st.loadout=DEFAULTS.loadout
+    st.jamPreset=DEFAULTS.jamPreset
+    st.defDir=DEFAULTS.defDir
+    st.displayMode=DEFAULTS.displayMode
+    st.rwrMode=DEFAULTS.rwrMode
+    st.nextDefKill=0
+    manualClearTargets(st)
+    for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end
+    st.nextManualMenuRefresh=0
+    computeAllocation(st)
+    msgToUnit(unit,"[AEA] DEFAULTS",4)
+    pushStatus(st,unit,true)
+  end)
+end
+
+local function compactSignature(st)
+  return string.format("%s\n%s\n%s\n%d\n%d\n%s\n%s",
+    tostring(st.loadout or "?"),
+    tostring(st.jamPreset or "?"),
+    tostring(st.targetingMode or "?"),
+    effMaxTargets(st),
+    st.usedTargets or 0,
+    tostring(st.displayMode or "COMPACT"),
+    tostring(st.rwrMode or "NORMAL"))
+end
+
+local function updateAll(_,now)
+  serviceTargets(now)
+  for _,coal in ipairs({coalition.side.BLUE,coalition.side.RED}) do
+    local ok,groups=pcall(function() return coalition.getGroups(coal,Group.Category.AIRPLANE) end)
+    if ok and groups then
+      for _,g in ipairs(groups) do
+        local okU,units=pcall(function() return g:getUnits() end)
+        if okU and units then
+          for _,u in ipairs(units) do
+            if u and u:isExist() then
+              local uname=u:getName()
+              if uname and string.sub(uname,1,#NAME_PREFIX)==NAME_PREFIX and u:getPlayerName()~=nil then
+                local st=ensureJammerState(u)
+                if not st.menusBuilt then buildMenusForUnit(u,st) st.menusBuilt=true end
+                updateManualTargetMenu(now,u,st)
+                runRWR(now,u,st)
+                if st.messages=="LOW" and (now-st.lastHeartbeat)>=HEARTBEAT_SEC then heartbeat(st,u) st.lastHeartbeat=now end
+                updateHeat(now,u,st)
+                if now>=st.nextEaTick then
+                  st.nextEaTick=now+EA_TICK_SEC
+                  local okJ,errJ=pcall(runJamming,now,u,st)
+                  if not okJ then env.error("[AEA] runJamming: "..tostring(errJ)) end
+                  local okA,errA=pcall(runAircraftEffects,now,u,st)
+                  if not okA then env.error("[AEA] runAircraftEffects: "..tostring(errA)) end
+                end
+                if st.xmit then
+                  local mode=st.displayMode or "COMPACT"
+                  local force=false
+                  local sig=compactSignature(st)
+                  if sig~=(st._lastCompactSignature or "") then st._lastCompactSignature=sig force=true end
+                  if (now-(st.lastStatusPush or 0))>=NORM_STATUS_REFRESH_SEC then pushStatus(st,u,force) st.lastStatusPush=now end
+                  if mode=="COMPACT" then
+                    local last=st._lastCompactHeader or 0
+                    if (now-last)>=COMPACT_HEADER_EVERY_SEC then st._lastCompactHeader=now pushStatus(st,u,true) st.lastStatusPush=now end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return now+1
+end
+
+local function defenseTick(_,now)
+  for uname,st in pairs(AEA.jammers) do
+    if st.xmit then
+      local u=Unit.getByName(uname)
+      if safeExists(u) then
+        local ok,err=pcall(runMissileDefense,now,u,st)
+        if not ok then env.error("[AEA] runMissileDefense: "..tostring(err)) end
+      end
+    end
+  end
+  return now+DEF_TICK_SEC
+end
+
+timer.scheduleFunction(function(a,t)
+  local ok,r=pcall(updateAll,a,t)
+  if not ok then env.error("[AEA] updateAll: "..tostring(r)) return t+1 end
+  return r
+end,nil,timer.getTime()+1)
+
+timer.scheduleFunction(function(a,t)
+  local ok,r=pcall(defenseTick,a,t)
+  if not ok then env.error("[AEA] defenseTick: "..tostring(r)) return t+1 end
+  return r
+end,nil,timer.getTime()+1.5)
+
+-- =========================================================
+-- Growler EW VR control API
+-- UI adapter only: all gameplay remains in the existing AEA functions.
+-- The DCS user hook calls these functions only after pilot authentication.
+-- =========================================================
+local function vrJsonString(value)
+  local s=tostring(value or "")
+  s=s:gsub("\\","\\\\"):gsub('"','\\"')
+  s=s:gsub("\r","\\r"):gsub("\n","\\n"):gsub("\t","\\t")
+  return '"'..s..'"'
+end
+
+local function vrJson(value)
+  local kind=type(value)
+  if kind=="nil" then return "null" end
+  if kind=="boolean" then return value and "true" or "false" end
+  if kind=="number" then return tostring(value) end
+  if kind=="string" then return vrJsonString(value) end
+  if kind~="table" then return "null" end
+  local count,maxIndex=0,0
+  local isArray=true
+  for k,_ in pairs(value) do
+    count=count+1
+    if type(k)~="number" or k<1 or k%1~=0 then isArray=false else maxIndex=math.max(maxIndex,k) end
+  end
+  local out={}
+  if isArray and count==maxIndex then
+    for i=1,maxIndex do out[#out+1]=vrJson(value[i]) end
+    return "["..table.concat(out,",").."]"
+  end
+  for k,v in pairs(value) do
+    if type(k)=="string" then out[#out+1]=vrJsonString(k)..":"..vrJson(v) end
+  end
+  return "{"..table.concat(out,",").."}"
+end
+
+local function vrFindPlayer(playerName)
+  if type(playerName)~="string" or playerName=="" then return nil end
+  for unitName,st in pairs(AEA.jammers) do
+    local unit=Unit.getByName(unitName)
+    if safeExists(unit) then
+      local ok,name=pcall(function() return unit:getPlayerName() end)
+      if ok and name==playerName and string.sub(unitName,1,#NAME_PREFIX)==NAME_PREFIX then
+        return unit,st
+      end
+    end
+  end
+  return nil
+end
+
+local function vrResult(ok,message)
+  return vrJson({ok=ok==true,message=tostring(message or "")})
+end
+
+local function vrCommand(playerName,action,value)
+  local unit,st=vrFindPlayer(playerName)
+  if not unit then return vrResult(false,"No active Growler slot for this pilot") end
+  action=tostring(action or "")
+  value=tostring(value or "")
+  local now=timer.getTime()
+
+  if action=="xmit" and value=="ON" then
+    if st.lockoutUntil and now<st.lockoutUntil then return vrResult(false,"Jammer cooling down") end
+    st.xmit=true
+  elseif action=="xmit" and value=="OFF" then
+    st.xmit=false
+    st.jammedSams={}
+  elseif action=="targeting" and (value=="AUTO" or value=="MANUAL") then
+    st.targetingMode=value
+    st.nextManualMenuRefresh=0
+  elseif action=="preset" and (value=="OFFENSIVE" or value=="BALANCED" or value=="DEFENSIVE") then
+    st.jamPreset=value
+    st.nextManualMenuRefresh=0
+  elseif action=="rwr" and (value=="ON" or value=="OFF") then
+    st.rwr=(value=="ON")
+    if not st.rwr then for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end end
+  elseif action=="rwr_mode" and (value=="NORMAL" or value=="STICKY") then
+    st.rwrMode=value
+  elseif action=="clear_markers" and value=="" then
+    for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end
+  elseif action=="display" and (value=="COMPACT" or value=="FULL") then
+    st.displayMode=value
+  elseif action=="loadout" and LOADOUTS[value]~=nil then
+    st.loadout=value
+    st.nextManualMenuRefresh=0
+  elseif action=="power" and (value=="LOW" or value=="NORM" or value=="HIGH") then
+    st.power=value
+  elseif action=="band" and (value=="BOTH" or value=="S-BAND" or value=="X-BAND") then
+    st.band=value
+  elseif action=="offensive_bias" and (value=="AUTO" or value=="FORWARD" or value=="LEFT" or value=="RIGHT" or value=="AFT") then
+    st.dir=value
+  elseif action=="defensive_sector" and (value=="ANY" or value=="FORWARD" or value=="LEFT" or value=="RIGHT" or value=="AFT") then
+    if value=="ANY" then st.defDir=nil else st.defDir=value end
+  elseif action=="messages" and (value=="LOW" or value=="NORM" or value=="DEBUG") then
+    st.messages=value
+  elseif action=="clear_targets" and value=="" then
+    manualClearTargets(st)
+    st.nextManualMenuRefresh=0
+  elseif action=="target" and value~="" then
+    if st.targetingMode~="MANUAL" then return vrResult(false,"Set targeting mode to MANUAL first") end
+    if not st.manualTargets[value] then
+      local targetMap=emitterGroupMapForJammer(unit,st)
+      if not targetMap[value] then return vrResult(false,"Emitter is no longer available") end
+    end
+    manualToggleTarget(unit,st,value)
+  elseif action=="reset_defaults" and value=="" then
+    st.power=DEFAULTS.power
+    st.band=DEFAULTS.band
+    st.maxTargets=DEFAULTS.maxTargets
+    st.dir=DEFAULTS.dir
+    st.targetingMode=DEFAULTS.targetingMode
+    st.loadout=DEFAULTS.loadout
+    st.jamPreset=DEFAULTS.jamPreset
+    st.defDir=DEFAULTS.defDir
+    st.displayMode=DEFAULTS.displayMode
+    st.rwrMode=DEFAULTS.rwrMode
+    st.nextDefKill=0
+    manualClearTargets(st)
+    for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end
+    st.nextManualMenuRefresh=0
+  else
+    return vrResult(false,"Unsupported action or value")
+  end
+
+  computeAllocation(st)
+  pushStatus(st,unit,true)
+  return vrResult(true,"Applied")
+end
+
+local function vrStatus(playerName)
+  local unit,st=vrFindPlayer(playerName)
+  if not unit then return vrJson({ready=false,message="No active Growler slot"}) end
+  computeAllocation(st)
+  local status={
+    ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
+    power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
+    targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
+    messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
+    heat=st.heat or 0,lockoutSeconds=math.max(0,(st.lockoutUntil or 0)-timer.getTime()),
+    offPods=st._offPods or 0,defPods=st._defPods or 0,pods=st._pods or 0,
+    jammedSams=st.jammedSams or {},targets={},
+  }
+  if st.targetingMode=="MANUAL" then
+    local targetMap=emitterGroupMapForJammer(unit,st)
+    local targetList=sortedGroupsForMenu(targetMap,st)
+    for _,target in ipairs(targetList) do
+      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected}
+    end
+  end
+  return vrJson(status)
+end
+
+local function vrTargets(playerName)
+  local unit,st=vrFindPlayer(playerName)
+  if not unit then return vrJson({}) end
+  local targetMap=emitterGroupMapForJammer(unit,st)
+  local targetList=sortedGroupsForMenu(targetMap,st)
+  local out={}
+  for _,target in ipairs(targetList) do
+    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected}
+  end
+  return vrJson(out)
+end
+
+GROWLER_AEA_VR_API={
+  version=1,
+  command=vrCommand,
+  status=vrStatus,
+  targets=vrTargets,
+}

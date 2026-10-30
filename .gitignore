@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venv/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+config/local.*
+config/secrets.*
+config/*.local.json
+config/private/
+*.mapping.local.lua
+dcs/Growler_AEA_VR_Users.lua
+*.pem
+*.key
+*.crt
+
+# Build artifacts
+dist/
+build/
+*.log
+.test-deps/
+.vr-test-deps/
+backups/

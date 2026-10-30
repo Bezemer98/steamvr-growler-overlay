@@ -1,0 +1,2 @@
+-r requirements-server.txt
+lupa>=2.8

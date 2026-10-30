@@ -1,0 +1,51 @@
+# Pilot control protocol v1
+
+The public connection is TLS. The server's Python bridge forwards bytes to the DCS hook bound only to `127.0.0.1`; it does not expose the Lua hook directly. The hook owns authentication and DCS identity checks.
+
+Inside DCS, the hook wraps allow-listed mission API calls in
+`net.dostring_in("mission", "...a_do_script(...)...")`. The mission returns JSON
+through `trigger.action.userEvent("GrowlerAEA.VR.reply.v1", requestId, ok, payload)`.
+The hook correlates that event to the pending TCP request and returns the existing
+`RES` record. The overlay protocol is unchanged. Empty Lua wrapper return values
+are expected and do not indicate success or failure; only the matching event
+completes the request. The event timeout is 3 seconds and payload limit is 4096
+bytes, so percent-encoded responses fit the client's 16 KiB record limit. One
+mission request may be outstanding per client. A disconnected client or stopped
+mission cancels pending work; late responses are discarded.
+
+Each record is UTF-8, ends in `\n`, and contains pipe-separated fields. Variable text is percent-encoded as UTF-8 bytes before it is placed in a field. Tokens are random hex strings and never include `|`.
+
+## Authentication
+
+In-game pairing begins with `PAIR|1|<token>|<pair-code>`. Both values are
+independent random 32-hex strings generated on the pilot PC. The hook returns
+`PAIR_PENDING|1` until the DCS sender submits `/growler <pair-code>` in chat.
+The hook binds the token to that sender's UCID and consumes the code. Pending
+codes expire after 120 seconds and are limited to 32 entries. Known tokens get
+`PAIR_OK|1`, followed by normal authentication. Dynamic mappings last for the
+hook's lifetime. Pairing codes are separate from TCP authentication credentials.
+
+1. Client sends `AUTH|1|<pilot-token>`.
+2. Hook validates the token against paired sessions or optional server-local configuration and binds this connection to its DCS UCID.
+3. Hook replies `AUTH_OK|1` or `ERROR|AUTH`.
+
+The server hook then resolves the current DCS player name from that authenticated UCID. The client never supplies a DCS player name, unit name, group ID, or UCID.
+
+## Requests
+
+- `REQ|<sequence>|STATUS` requests the authenticated pilot's current panel state.
+- `REQ|<sequence>|SET|<action>|<value>` requests one allow-listed state change.
+- `REQ|<sequence>|TARGETS` requests the dynamic manual emitter list.
+
+Sequence numbers are strictly increasing for a connection. The server rejects malformed, repeated, stale, or unsupported requests. Status and target responses are scoped to the authenticated pilot's active Growler slot.
+
+## Responses
+
+- `RES|<sequence>|OK|<percent-encoded-json>`
+- `RES|<sequence>|ERROR|<percent-encoded-message>`
+
+JSON is returned as data, never evaluated as code. The hook's allowed actions map to the `GROWLER_AEA_VR_API` functions in the mission script.
+
+## Allow-listed actions
+
+The complete action inventory is in [`f10-control-inventory.md`](f10-control-inventory.md). The server accepts only those action/value pairs, and the mission API validates them again. It never accepts Lua text.
