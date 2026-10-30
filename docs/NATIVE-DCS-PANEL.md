@@ -1,0 +1,76 @@
+# Native DCS mouse panel
+
+DCS draws and hit-tests this panel with its own mouse, including its VR GUI
+cursor. The companion process is a windowless relay: no Qt panel, SteamVR
+overlay, OS input hooks, cursor warping, or DCS device disabling.
+
+This is a DCS GUI window. Drag its title bar within DCS's GUI surface. It uses
+DCS's VR GUI sizing/placement, rather than the old world-space board transform.
+
+## Update the VR PC
+
+Close DCS and the old overlay, then run from the Git checkout:
+
+```powershell
+git pull --ff-only
+.\scripts\install-native-panel.ps1
+```
+
+For another Saved Games profile:
+
+```powershell
+.\scripts\install-native-panel.ps1 -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta"
+```
+
+The installer adds `Scripts/Hooks/Growler_NativePanel.lua`, a dialog under
+`Scripts/GrowlerNativePanel`, and matching private relay keys. It moves only
+this project's old `Growler_VR_MouseGate.lua` into `Scripts/GrowlerVRBackups` so
+the mouse-disabling helper is no longer loaded. Other hooks are untouched.
+Run it from the checkout you launch. Keep `local.key` and
+`config/native-panel.local.json` private.
+
+Restart DCS and run:
+
+```powershell
+.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
+```
+
+The existing `python -m overlay.ui --config config/connection.lan.json` command
+also starts the native relay by default. `--desktop` opens the desktop test
+panel; `--legacy-steamvr` explicitly opts into the old external overlay.
+Close the old overlay before launching the relay: both use the same pilot
+connection, and the old overlay can still capture input if explicitly enabled.
+
+## Use and troubleshooting
+
+Join the server and occupy an eligible Growler slot. Existing `/growler` chat
+pairing, pinned TLS, and pilot isolation are reused. The relay console and native
+panel show the pairing command when needed.
+
+Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
+that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on MAIN,
+TARGETS, RWR and ADVANCED. `*` marks active settings; `[X]` marks selected targets.
+There is no capture toggle, head-aim activation test, or green replacement cursor.
+
+- No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
+  for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
+- Relay unavailable: launch it from the installer's checkout. Stale/disconnected
+  state disables commands.
+- Waiting for slot: complete pairing and occupy an eligible Growler unit.
+- Old `VR MOUSE` badge/green ring: close the legacy overlay and launch the native relay.
+
+The local relay listens only on loopback UDP 44324, checks a random token and
+named action values, and uses the existing TLS server connection. No server,
+mission, firewall or mission-sandbox changes are required. Commands are not retried.
+
+## VR-PC acceptance
+
+Show the panel in a mission and click MAIN/TARGETS with the DCS cursor. Confirm
+DCS stays in the foreground, no cockpit switch also operates, and a real status
+change returns. Check hiding, pausing, slot changes, relay shutdown and reconnect.
+These checks require the actual VR client; automated Lua/relay checks do not
+prove VR hit-testing or cockpit click exclusion.
+
+This uses the installed DCS `DialogLoader`/widget APIs.
+[DCS Scratchpad](https://github.com/rkusa/dcs-scratchpad) is a reference for this
+native GUI approach and its VR use. No Scratchpad installation is required.

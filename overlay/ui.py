@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
-import secrets
 import sys
 from pathlib import Path
 
@@ -25,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .worker import NetworkWorker
+from .settings import load_settings
 
 
 STYLE = """
@@ -50,29 +49,6 @@ QLabel#emitter { font-weight: 600; }
 QLabel#range { font-size: 24px; font-weight: 700; }
 QScrollArea { border: 0; }
 """
-
-
-def load_settings(path: Path) -> dict:
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    for key in ("host",):
-        if not settings.get(key):
-            raise ValueError(f"Missing '{key}' in {path}")
-    if not settings.get("token"):
-        # Store each pilot's credentials separately from the shared server profile.
-        private_path = path.with_name(path.stem + ".pilot.local.json")
-        if private_path.exists():
-            credentials = json.loads(private_path.read_text(encoding="utf-8"))
-        else:
-            credentials = {"token": secrets.token_hex(16), "pair_code": secrets.token_hex(16)}
-            with private_path.open("x", encoding="utf-8") as output:
-                json.dump(credentials, output, indent=2)
-        settings.update({key: credentials[key] for key in ("token", "pair_code")})
-    if settings.get("ca_file"):
-        ca_path = Path(settings["ca_file"]).expanduser()
-        if not ca_path.is_absolute():
-            ca_path = (path.parent / ca_path).resolve()
-        settings["ca_file"] = str(ca_path)
-    return settings
 
 
 class Panel(QWidget):
@@ -472,17 +448,23 @@ class Panel(QWidget):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Growler EW SteamVR panel")
+    parser = argparse.ArgumentParser(description="Growler EW native DCS panel and optional desktop/legacy views")
     parser.add_argument("--config", type=Path, required=True, help="private pilot JSON config")
     parser.add_argument("--desktop", action="store_true", help="show the UI without connecting to SteamVR")
+    parser.add_argument("--legacy-steamvr", action="store_true",
+                        help="experimental external overlay; does not use the native DCS cursor")
     parser.add_argument("--vr-mouse-mode", choices=("toggle", "gaze"), default="toggle",
-                        help="toggle with global Ctrl+Shift+F10 (default), or capture by head direction")
+                        help="legacy SteamVR only: global Ctrl+Shift+F10 toggle, or head-direction capture")
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
     except Exception as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
+
+    if not args.desktop and not args.legacy_steamvr:
+        from .native_panel import run
+        return run(settings, args.config)
 
     app = QApplication(sys.argv[:1])
     worker = NetworkWorker(settings)

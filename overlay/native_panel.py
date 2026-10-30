@@ -1,0 +1,187 @@
+"""Windowless relay between DCS native widgets and the existing TLS worker.
+
+This process neither creates a window nor installs input hooks. DCS owns all
+mouse hit testing and drawing; the relay carries state and named actions only.
+"""
+import argparse
+from collections import OrderedDict
+import hmac
+import json
+from pathlib import Path
+import socket
+import signal
+import sys
+import threading
+import time
+
+from .settings import load_settings
+
+
+VALUES = {
+    "xmit": {"ON", "OFF"}, "power": {"LOW", "NORM", "HIGH"},
+    "preset": {"OFFENSIVE", "BALANCED", "DEFENSIVE"}, "targeting": {"AUTO", "MANUAL"},
+    "rwr": {"ON", "OFF"}, "rwr_mode": {"NORMAL", "STICKY"},
+    "display": {"COMPACT", "FULL"},
+    "loadout": {"1xALQ99", "2xALQ99", "3xALQ99", "2xALQ249", "2xALQ249_1xALQ99"},
+    "band": {"BOTH", "S-BAND", "X-BAND"},
+    "offensive_bias": {"AUTO", "FORWARD", "LEFT", "RIGHT", "AFT"},
+    "defensive_sector": {"ANY", "FORWARD", "LEFT", "RIGHT", "AFT"},
+    "messages": {"LOW", "NORM", "DEBUG"},
+    "clear_targets": {""}, "clear_markers": {""}, "reset_defaults": {""},
+}
+
+
+class NativePanelRelay:
+    PORT = 44324
+
+    def __init__(self, worker, token, port=PORT):
+        if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+            raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
+        self.worker, self.token = worker, token
+        self.connected = False
+        self.status, self.targets = {}, []
+        self.message = "Waiting for authenticated server connection"
+        self._state_time = 0.0
+        self._lock = threading.RLock()
+        self._commands = OrderedDict()
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self._socket.bind(("127.0.0.1", port))
+            self._socket.setblocking(False)
+        except Exception:
+            self._socket.close()
+            raise
+
+    def link_changed(self, connected, detail):
+        with self._lock:
+            self.connected = connected
+            self.message = detail
+            if not connected:
+                self.status, self.targets = {}, []
+
+    def status_received(self, status):
+        with self._lock:
+            self.status = status
+            self._state_time = time.monotonic()
+
+    def targets_received(self, targets):
+        with self._lock:
+            self.targets = targets
+
+    def command_finished(self, action, value, ok, detail):
+        with self._lock:
+            self.message = detail or ("Command applied" if ok else "Command rejected")
+
+    def handle(self, raw, address):
+        if address[0] != "127.0.0.1" or len(raw) > 4096:
+            return None
+        try:
+            req = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return None
+        if not isinstance(req, dict) or not isinstance(req.get("token"), str):
+            return None
+        if not req["token"].isascii() or not hmac.compare_digest(req["token"], self.token):
+            return None
+        seq, session = req.get("id"), req.get("session")
+        if (req.get("v") != 1 or type(seq) is not int or not 1 <= seq <= 2**31 - 1
+                or not isinstance(session, str) or not 1 <= len(session) <= 64):
+            return None
+        with self._lock:
+            fresh = self.connected and time.monotonic() - self._state_time <= 4.0
+            ready = bool(fresh and self.status.get("ready"))
+            accepted = None
+            if req.get("kind") == "set":
+                # Never enqueue a repeated UDP command. Commands are sent once
+                # by DCS and cannot be replayed by a duplicate datagram.
+                key = (address, session)
+                previous = self._commands.get(key, 0)
+                if seq > previous:
+                    self._commands[key] = seq
+                    self._commands.move_to_end(key)
+                    if len(self._commands) > 32:
+                        self._commands.popitem(last=False)
+                    action, value = req.get("action"), req.get("value")
+                    valid = isinstance(action, str) and isinstance(value, str)
+                    if valid:
+                        valid = value in VALUES.get(action, set()) or (
+                            action == "target" and self.status.get("targetingMode") == "MANUAL"
+                            and any(t.get("name") == value for t in self.targets))
+                    accepted = bool(ready and valid and self.worker.submit(action, value))
+                    self.message = "Command queued" if accepted else "Command rejected: link, slot or value unavailable"
+                else:
+                    accepted = False
+            elif req.get("kind") != "poll":
+                return None
+            response = {"v": 1, "session": session, "id": seq, "connected": fresh,
+                        "ready": ready, "status": self.status if fresh else {},
+                        "targets": self.targets if fresh else [], "message": self.message,
+                        "accepted": accepted}
+            encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+            if len(encoded) > 60000:
+                response.update(ready=False, targets=[], status={}, message="Native panel state exceeds datagram limit")
+                encoded = json.dumps(response).encode("ascii")
+            return encoded
+
+    def poll(self):
+        for _ in range(32):
+            try:
+                raw, address = self._socket.recvfrom(4097)
+            except (BlockingIOError, ConnectionResetError):
+                break
+            response = self.handle(raw, address)
+            if response is not None:
+                try:
+                    self._socket.sendto(response, address)
+                except OSError:
+                    pass  # A closed DCS client must not stop the relay.
+
+    def close(self):
+        self._socket.close()
+
+
+def run(settings, config):
+    # QCoreApplication provides timers/signals, with no desktop/SteamVR window.
+    from PySide6.QtCore import QCoreApplication, QTimer
+    from .worker import NetworkWorker
+
+    key_file = config.with_name("native-panel.local.json")
+    if not key_file.exists():
+        print("Run scripts/install-native-panel.ps1 on the VR PC with DCS closed, then restart DCS.", file=sys.stderr)
+        return 2
+    app = QCoreApplication(sys.argv[:1])
+    worker = NetworkWorker(settings)
+    try:
+        relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"])
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"Native panel setup: {exc}", file=sys.stderr)
+        return 2
+    worker.link_changed.connect(relay.link_changed)
+    worker.status_received.connect(relay.status_received)
+    worker.targets_received.connect(relay.targets_received)
+    worker.command_finished.connect(relay.command_finished)
+    timer = QTimer()
+    timer.timeout.connect(relay.poll)
+    timer.start(30)
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    worker.start()
+    print("Native DCS panel relay running. In DCS press Ctrl+Shift+J; use the DCS mouse.", flush=True)
+    if settings.get("pair_code"):
+        print(f"Pair through DCS chat when needed: /growler {settings['pair_code']}", flush=True)
+    try:
+        return app.exec()
+    finally:
+        worker.stop()
+        relay.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Growler native DCS panel, without a desktop window")
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    return run(load_settings(args.config), args.config)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

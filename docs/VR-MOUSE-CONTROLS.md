@@ -1,5 +1,9 @@
 # Mouse controls for the SteamVR kneeboard
 
+**Legacy mode only.** For DCS's native mouse, use the
+[native DCS panel](NATIVE-DCS-PANEL.md). The experiments below require
+`--legacy-steamvr` and use a replacement cursor.
+
 The VR panel uses the same Qt controls as the desktop app. DCS can remain the
 foreground app while the mouse operates the board; no VR controllers are needed.
 

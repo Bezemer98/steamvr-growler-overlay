@@ -12,13 +12,15 @@ def main():
     files = [(path, path.relative_to(root).as_posix())
              for path in sorted((root / "overlay").glob("*.py"))]
     for name in ("requirements.txt", "config/connection.lan.json",
-                 "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1"):
+                 "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1",
+                 "dcs/Growler_NativePanel.lua", "dcs/Growler_NativePanel.dlg",
+                 "scripts/install-native-panel.ps1"):
         files.append((root / name, name))
     # Keep the package's existing entry-point guides, plus docs at their repo
     # paths so relative links in the guides continue to resolve.
     for path in sorted((root / "docs").glob("*.md")):
         files.append((path, "docs/" + path.name))
-    for name in ("CLIENT-INSTALL.md", "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
+    for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
         files.append((root / "docs" / name, name))
     output = root / "dist" / "Growler-VR-client-LAN.zip"
     output.parent.mkdir(exist_ok=True)

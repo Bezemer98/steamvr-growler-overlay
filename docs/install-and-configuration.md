@@ -1,5 +1,9 @@
 ﻿# Installation: server and VR PC
 
+For the current VR client, use [native DCS panel setup](NATIVE-DCS-PANEL.md).
+It replaces external-overlay capture with a DCS GUI hook and windowless relay.
+The server setup below remains applicable.
+
 This is a development build. Review on 30 October confirmed that the hook and
 diagnostic hook are installed and that the test mission registered its VR API.
 The 30 October implementation now sends commands through the mission wrapper

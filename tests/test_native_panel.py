@@ -1,0 +1,91 @@
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from overlay.native_panel import NativePanelRelay
+from overlay.settings import load_settings
+
+
+class NativeRelayTests(unittest.TestCase):
+    def setUp(self):
+        self.worker = Mock()
+        self.worker.submit.return_value = True
+        self.socket = Mock()
+        factory = patch('overlay.native_panel.socket.socket', return_value=self.socket)
+        factory.start()
+        self.addCleanup(factory.stop)
+        self.relay = NativePanelRelay(self.worker, 'a'*64)
+        self.addCleanup(self.relay.close)
+        self.relay.link_changed(True, 'Authenticated')
+        self.relay.status_received({'ready': True, 'targetingMode': 'MANUAL'})
+        self.relay.targets_received([{'name': 'SA-10 Group', 'selected': False}])
+
+    def request(self, **fields):
+        request = dict(v=1, token='a'*64, session='client', id=1, kind='poll')
+        request.update(fields)
+        return json.dumps(request).encode()
+
+    def call(self, **fields):
+        return json.loads(self.relay.handle(self.request(**fields), ('127.0.0.1', 50000)))
+
+    def test_poll_reports_real_state_and_binds_only_loopback(self):
+        self.socket.bind.assert_called_once_with(('127.0.0.1', 44324))
+        state = self.call()
+        self.assertTrue(state['ready'])
+        self.assertEqual(state['targets'][0]['name'], 'SA-10 Group')
+        self.worker.submit.assert_not_called()
+
+    def test_unauthenticated_and_malformed_requests_do_nothing(self):
+        for raw in (b'bad json', b'[]', self.request(token='wrong'), self.request(token='\u2603'),
+                    self.request(id=True), self.request(id=-1), self.request(session=[]),
+                    self.request(kind='lua'), b'x'*4097):
+            self.assertIsNone(self.relay.handle(raw, ('127.0.0.1', 50000)))
+        self.assertIsNone(self.relay.handle(self.request(), ('192.0.2.1', 50000)))
+        self.worker.submit.assert_not_called()
+
+    def test_duplicate_and_out_of_order_commands_are_not_replayed(self):
+        self.assertTrue(self.call(id=2, kind='set', action='xmit', value='ON')['accepted'])
+        self.assertFalse(self.call(id=2, kind='set', action='xmit', value='ON')['accepted'])
+        self.assertFalse(self.call(id=1, kind='set', action='xmit', value='ON')['accepted'])
+        self.worker.submit.assert_called_once_with('xmit', 'ON')
+
+    def test_invalid_actions_and_unknown_targets_are_rejected(self):
+        for i, (action, value) in enumerate((('lua', 'os.execute()'), ('xmit','BAD'),
+                                            ('target','unseen'), ('xmit', [])), 1):
+            self.assertFalse(self.call(id=i, kind='set', action=action, value=value)['accepted'])
+        self.worker.submit.assert_not_called()
+
+    def test_only_known_manual_targets_can_be_toggled(self):
+        self.assertTrue(self.call(kind='set', action='target', value='SA-10 Group')['accepted'])
+        self.relay.status_received({'ready': True, 'targetingMode': 'AUTO'})
+        self.assertFalse(self.call(id=2, kind='set', action='target', value='SA-10 Group')['accepted'])
+        self.worker.submit.assert_called_once_with('target', 'SA-10 Group')
+
+    def test_stale_slot_or_disconnected_link_disables_commands(self):
+        for i, condition in enumerate(('stale', 'slot', 'offline'), 1):
+            self.relay.status_received({'ready': True})
+            if condition == 'stale':
+                self.relay._state_time = time.monotonic()-5
+            elif condition == 'slot':
+                self.relay.status_received({'ready': False})
+            else:
+                self.relay.link_changed(False, 'Disconnected')
+            self.assertFalse(self.call(id=i, kind='set', action='xmit', value='ON')['accepted'])
+        self.worker.submit.assert_not_called()
+
+    def test_queue_full_rejects_command_without_retry(self):
+        self.worker.submit.return_value = False
+        self.assertFalse(self.call(kind='set', action='xmit', value='ON')['accepted'])
+        self.call(kind='set', action='xmit', value='ON')
+        self.worker.submit.assert_called_once()
+
+    def test_pilot_credentials_are_shared_with_existing_client(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            config = Path(directory)/'connection.json'
+            config.write_text(json.dumps({'host':'127.0.0.1'}))
+            first = load_settings(config)
+            self.assertEqual(first, load_settings(config))
+            self.assertNotIn('token', json.loads(config.read_text()))

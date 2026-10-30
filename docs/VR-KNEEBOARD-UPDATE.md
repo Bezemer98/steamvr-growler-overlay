@@ -1,5 +1,8 @@
 # Stable VR kneeboard and physical mouse update
 
+**Historical external-overlay guide.** Use [the native DCS panel](NATIVE-DCS-PANEL.md)
+for DCS mouse support. The version below requires `--legacy-steamvr`.
+
 The current Git version adds mouse title-bar dragging, a corner resize grip,
 wheel scaling over the handles, and automatically saved local layouts. See
 [VR mouse controls](VR-MOUSE-CONTROLS.md) for the current interaction and Git

@@ -6,14 +6,17 @@ For sharing updates between the server and VR PC, see the
 [Git workflow](docs/git-workflow.md). VR-PC dependencies are installed with
 `uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt`.
 
-The SteamVR panel supports physical mouse controls, title-bar dragging, a corner
-resize grip, and saved per-PC layout. See [VR mouse controls](docs/VR-MOUSE-CONTROLS.md).
-Press **Ctrl+Shift+F10** to toggle mouse capture while DCS has focus, or map a
-HOTAS button to that chord. Capture no longer requires aiming your head at the panel.
+The default client uses a **native DCS GUI panel and DCS's own mouse**. Press
+**Ctrl+Shift+J inside DCS** to show/hide it. Its connection relay has no desktop
+window and does not capture the mouse or disable DCS devices. See
+[native DCS panel setup](docs/NATIVE-DCS-PANEL.md).
+The external SteamVR overlay is retained only behind `--legacy-steamvr`.
 
 ## Goal
 
-Provide a large, readable, controller-operable EW panel visible over DCS through SteamVR. Each pilot runs the overlay on their own PC and connects to the dedicated server. Each pilot can control only their own occupied Growler. Keep the existing F10 menu as a fallback.
+Provide a readable EW panel accessible with the native DCS mouse while DCS
+retains foreground focus. Each pilot runs the local relay and native panel on
+their own PC and controls only their own occupied Growler. Keep F10 as a fallback.
 
 ## Protected gameplay source
 

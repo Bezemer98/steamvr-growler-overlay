@@ -2,7 +2,15 @@
 
 ## Pilot PC
 
-Each pilot runs a Windows companion app while SteamVR and DCS are running. The app presents an oversized EW panel through SteamVR's OpenVR overlay interface, which is independent of the headset vendor when SteamVR is the active runtime. It sends only named, validated control actions and displays state returned by the server.
+Each pilot runs a windowless relay and a native DCS GUI hook. DCS renders the
+panel and routes its mouse events to the buttons. The hook exchanges authenticated
+loopback UDP messages with the relay on 44324; the relay uses the existing paired
+TLS connection. It sends named, validated actions and displays authoritative
+server state. No OS input capture or device disabling is used in this path.
+See [native panel setup](NATIVE-DCS-PANEL.md).
+
+The previous Qt/OpenVR overlay remains an explicit `--legacy-steamvr` option.
+That external cursor-capture approach does not meet the native-DCS-mouse requirement.
 
 ## Dedicated server
 
