@@ -17,6 +17,7 @@ end
 function theme.skin(kind, role, selected)
   role = role or (kind=='Button' and 'button' or 'body')
   local isButton = kind=='Button'
+  local isMap = role:sub(1,3)=='map'
   local size = ({title=23,compactTitle=18,feed=12,feedgood=12,feedwarning=12,badgegood=12,badgewarning=12,pending=13,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
   local color = (role=='muted' or role=='section') and colors.muted or colors.text
   if role=='mapown' then color='0x59ccffff' end
@@ -46,7 +47,8 @@ function theme.skin(kind, role, selected)
     return {data}
   end
   return {version=1,skinData={type=kind,
-    params={insets={left=2,right=2,top=2,bottom=2},textWrapping=true,textLineHeight=0},
+    params={insets={left=isMap and 0 or 2,right=isMap and 0 or 2,top=isMap and 0 or 2,bottom=isMap and 0 or 2},
+      textWrapping=not isMap,textLineHeight=0},
     states={released=state(false),disabled=state(true),hover=state(false,true),
             pressed=state(false,false,true),focused={}}}}
 end

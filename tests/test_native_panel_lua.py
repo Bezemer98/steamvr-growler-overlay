@@ -388,11 +388,11 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(self.requests[-1]['action'],'target')
 
     def test_jam_feedback_is_visible_on_all_tabs_without_inventing_jammed_counts(self):
-        self.update(status={'jammedSams':self.lua.table_from(['Site 291Â° 46nm JAMMED 8s','Neighbor 290Â° 45nm REACQ 3s'])})
+        self.update(status={'jammedSams':self.lua.table_from(['Site 291\u00b0 46nm JAMMED 8s','Neighbor 290\u00b0 45nm REACQ 3s'])})
         self.lua.execute('window.hotkey()')
         for page in ['HSD','OPERATE','EMITTERS','CONFIGURE','DISPLAY']:
             self.lua.execute(f"findButton('{page}').click()")
-            feed=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['text']=='Site 291Â° 46nm JAMMED 8s']
+            feed=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['text']=='Site 291\u00b0 46nm JAMMED 8s']
             self.assertEqual(len(feed),1)
             self.assertEqual(feed[0]['skin']['skinData']['states']['released'][1]['text']['color'],'0x50dfb0ff')
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
@@ -435,3 +435,25 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(self.lua.eval("findMapTarget('Site').enabled"))
         self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'1')
         self.assertEqual(len(self.requests),count)
+
+    def test_hsd_contact_names_stay_single_line_with_zero_padding_at_all_sizes(self):
+        # Reproduce the short clustered names that wrapped/clipped in native VR.
+        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[
+            {'name':'SA10','northM':100000,'eastM':0,'selected':True},
+            {'name':'Type52','northM':100200,'eastM':350,'selected':True},
+            {'name':'Type71','northM':100000,'eastM':200,'selected':True}]}
+        self.update(tactical=snapshot,status={'targetingMode':'AUTO'})
+        self.lua.execute("window.hotkey(); findMapTarget('Type71').click(); findButton('+').click(); findButton('+').click(); findButton('EXPAND x4').click()")
+        for width in [396,528,660,792,990,1188]:
+            self.lua.execute(f'window:setSize({width},window.height)')
+            labels={w['text']:w for _,w in self.lua.globals().widgets.items()
+                    if w['visible'] and w['kind']=='Static' and w['text'] in ['1 SA10','2 Type52','3 Type71']}
+            self.assertEqual(set(labels),{'1 SA10','2 Type52','3 Type71'})
+            for text,widget in labels.items():
+                skin=widget['skin']['skinData']
+                self.assertFalse(skin['params']['textWrapping'])
+                self.assertTrue(all(n==0 for n in skin['params']['insets'].values()))
+                font=skin['states']['released'][1]['text']['fontSize']
+                self.assertGreaterEqual(widget['bounds']['w'],len(text)*font)
+                self.assertGreaterEqual(widget['bounds']['h'],font+3)
+                self.assertNotIn('\n',text)

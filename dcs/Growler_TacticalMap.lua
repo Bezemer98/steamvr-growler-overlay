@@ -66,7 +66,7 @@ function map.scene(snapshot, rangeNm, focus, expandName)
   label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-18)
   label(scene.expanded and 'EXPAND x4 / GRID N UP' or 'HSD / GRID NORTH UP',6,3,nil,250)
   label('GREEN = PICKED / WHITE = ELIGIBLE',6,map.height-18,nil,300)
-  if scene.expanded then label(tostring(expandName):sub(1,26),6,20,'selected',240) end
+  if scene.expanded then label(tostring(expandName):sub(1,26),6,20,'selected',360) end
 
   local ox,oy,ownOutside=project(own)
   scene.ownOutside=ownOutside
@@ -143,18 +143,20 @@ function map.scene(snapshot, rangeNm, focus, expandName)
     return a.name<b.name
   end)
   local function clearLabel(x,y,w)
-    if x<4 or x+w>map.width-4 or y<70 or y+17>map.height-35 then return false end
+    if x<4 or x+w>map.width-4 or y<70 or y+20>map.height-35 then return false end
     for _,m in ipairs(scene.markers) do
-      if x<m.x+16 and x+w>m.x-16 and y<m.y+16 and y+17>m.y-16 then return false end
+      if x<m.x+16 and x+w>m.x-16 and y<m.y+16 and y+20>m.y-16 then return false end
     end
     for _,b in ipairs(labels) do
-      if x<b.x+b.w+4 and x+w+4>b.x and y<b.y+21 and y+21>b.y then return false end
+      if x<b.x+b.w+4 and x+w+4>b.x and y<b.y+24 and y+24>b.y then return false end
     end
     return true
   end
   for _,marker in ipairs(priority) do
     local text=tostring(marker.index)..' '..marker.name:sub(1,20)
-    local w=math.min(165,#text*6.5+5)
+    -- Reserve a full scaled glyph cell plus margin, rather than average
+    -- character widths that can wrap short names in DCS's actual VR font.
+    local w=math.min(310,#text*13+8)
     local candidates={{marker.x+18,marker.y-8},{marker.x-w-18,marker.y-8},
       {marker.x+18,marker.y+22},{marker.x-w-18,marker.y+22},
       {marker.x-w/2,marker.y-39},{marker.x-w/2,marker.y+40},

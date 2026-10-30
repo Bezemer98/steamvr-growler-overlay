@@ -61,6 +61,11 @@ DCS owns rendering, mouse input and window placement. This update reuses the
 working Static-based renderer, its counterclockwise rotation correction, and the
 existing target/transmit commands. It introduces no desktop input capture.
 
+HSD symbol captions use single-line skins with zero padding and conservative
+font-width allowances. This prevents DCS from wrapping a short caption's number
+above its name and clipping both inside the label box. Name placement reserves
+that full width before testing collisions with neighboring symbols and labels.
+
 ## Initial tactical-map installation (server and client)
 
 Normal controls still work with the previous server version. The map needs the

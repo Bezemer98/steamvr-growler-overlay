@@ -63,8 +63,11 @@ def render(fixture, page, output):
         painter.setFont(font); painter.setPen(color(text['color']))
         is_button=widget['kind']=='Button'
         flags=Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignHCenter if is_button else Qt.AlignmentFlag.AlignLeft)
-        flags |= Qt.TextFlag.TextWordWrap
-        padding=2 if widget['_mapLayer'] else 8
+        if widget['skin']['skinData']['params']['textWrapping']:
+            flags |= Qt.TextFlag.TextWordWrap
+        else:
+            flags |= Qt.TextFlag.TextSingleLine
+        padding=0 if widget['_mapLayer'] else 8
         painter.drawText(rect.adjusted(padding,1,-padding,-1),flags,str(widget['text']))
     painter.end()
     assert image.save(str(output))
@@ -83,7 +86,7 @@ def main():
                 preset='BALANCED',heat=38,offPods=2,defPods=1,loadout='3xALQ99',
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM')
-    status['jammedSams']=fixture.lua.table_from(['SA-10 Battery 031Ã‚Â° 23nm JAMMED 8s','SA-6 Battery 111Ã‚Â° 28nm REACQ 3s'])
+    status['jammedSams']=fixture.lua.table_from(['SA-10 Battery 031\u00b0 23nm JAMMED 8s','SA-6 Battery 111\u00b0 28nm REACQ 3s'])
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
               'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
               'contacts':[{'name':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True},
@@ -105,7 +108,7 @@ def main():
                          {'name':'SA-10 SR','northM':25*1852+400,'eastM':-15*1852+450,'selected':False},
                          {'name':'SA-15 TELAR','northM':25*1852-600,'eastM':-15*1852-200,'selected':True}]}
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
-    status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329Â° 29nm JAMMED 8s','SA-15 TELAR 329Â° 29nm REACQ 3s'])
+    status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329\u00b0 29nm JAMMED 8s','SA-15 TELAR 329\u00b0 29nm REACQ 3s'])
     fixture.update(status=status,tactical=cluster,targets=[{'name':c['name'],'selected':c['selected']} for c in cluster['contacts']])
     fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
     render(fixture,'MAP',Path('docs/ui-preview-hsd-expanded.png'))

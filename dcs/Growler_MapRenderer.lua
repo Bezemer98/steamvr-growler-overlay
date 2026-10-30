@@ -36,15 +36,15 @@ function renderer.new(makeStatic, base)
     for i,label in ipairs(scene.labels) do
       local item=self.labels[i]
       if not item then break end
-      item:setSkin(theme.skin('Static','map'..label.role,false))
-      -- Fonts need explicit scaling; the panel resizes these dynamic widgets here.
-      local skin=item:getSkin()
+      -- Build the final scaled single-line skin before applying it. Avoid
+      -- briefly applying the unscaled font to a reused, narrower label widget.
+      local skin=theme.skin('Static','map'..label.role,false)
       for _,state in pairs(skin.skinData.states) do
         for _,part in ipairs(state) do if part.text then part.text.fontSize=rounded(12*scale) end end
       end
       item:setSkin(skin)
       item:setBounds(rounded((scene.x+label.x)*scale),rounded((scene.y+label.y)*scale),
-                     rounded(math.min(label.width or 165,scene.width-label.x)*scale),rounded(math.min(17,scene.height-label.y)*scale))
+                     rounded(math.min(label.width or 165,scene.width-label.x)*scale),rounded(math.min(20,scene.height-label.y)*scale))
       item:setText(label.text); item:setVisible(true)
     end
   end
