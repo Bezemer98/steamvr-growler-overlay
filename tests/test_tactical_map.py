@@ -120,6 +120,19 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(len(dots(first)),3)
         self.assertNotEqual(dots(first),dots(second))
 
+    def test_navigation_bearings_are_aircraft_relative_and_north_wraps_to_zero(self):
+        own=self.lua.table_from({'northM':1000,'eastM':2000})
+        northeast=self.lua.table_from({'northM':2000,'eastM':3000})
+        west=self.lua.table_from({'northM':1000,'eastM':1000})
+        self.assertAlmostEqual(self.map.bearing(own,northeast),45)
+        self.assertAlmostEqual(self.map.bearing(own,west),270)
+        self.assertIsNone(self.map.bearing(own,own))
+        self.assertEqual(self.map.bearingText(359.9),'000'+chr(176))
+        self.assertEqual(self.map.bearingText(None),'---'+chr(176))
+        report=self.map.jamming(self.lua.table_from(['Site 045'+chr(176)+' 14nm JAMMED 8s']),'Site')
+        self.assertEqual(report.label,'JAMMED')
+        self.assertEqual(report.seconds,8)  # Internal timing remains available; labels have no countdown.
+
 
 class MissionMapAdapterTests(unittest.TestCase):
     def setUp(self):

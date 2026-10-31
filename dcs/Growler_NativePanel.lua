@@ -53,7 +53,7 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown and (page=='MAP' or page=='EMITTERS'),map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter}
+                     map_visible=shown,map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -304,10 +304,13 @@ local function boot()
     end
     targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#visibleTargets / 8))))
     local positions={}
+    local positionOwn
     local locationData=hsd.locations or {}
     if locationData.available and locationData.page==targetPage and (locationData.filter or 'ALL')==hsd.filter then
+      positionOwn=locationData.ownship
       for _,point in ipairs(locationData.contacts or {}) do positions[point.name]=point end
     elseif not state.transmitterLocations and mapData.available then
+      positionOwn=mapData.ownship
       for _,point in ipairs(mapData.contacts or {}) do positions[point.name]=point end
     end
     hsd.f10Button:setText('SHOW ON F10: '..(state.f10Markers and 'ON' or 'OFF'))
@@ -317,7 +320,8 @@ local function boot()
     for i, button in ipairs(targetButtons) do
       local target = visibleTargets[(targetPage-1)*8+i]
       local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)
-        ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')) or ''
+        ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
+        ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
         text=text..'\n'..(positions[target.name] and mapRenderer.emitterLocation(positions[target.name]) or
           (state.transmitterLocations and 'Coordinates updating...' or 'Coordinates require updated server hook and mission adapter'))
@@ -342,7 +346,7 @@ local function boot()
       or 'Connect to the server and occupy your Growler slot.'))
     if contextLabel.setTooltipText then contextLabel:setTooltipText(hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
-    transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and string.format('COOLDOWN  %.0fs',cooling)
+    transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
     style(transmissionLabel,cooling>0 and 'warning' or (state.xmit and ready and 'good' or 'status'),false)
     transmissionLabel:setEnabled(ready and not paused and (state.xmit or cooling<=0))
@@ -350,6 +354,11 @@ local function boot()
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
     allocationLabel:setText(ready and string.format('PODS %s ATTACK / %s PROTECT',tostring(state.offPods or 0),tostring(state.defPods or 0))
       or 'PODS  --')
+    local bearings={}
+    if mapData.available then
+      for _,contact in ipairs(mapData.contacts or {}) do bearings[contact.name]=tactical.bearing(mapData.ownship,contact) end
+    end
+    for name,point in pairs(positions) do bearings[name]=tactical.bearing(positionOwn,point) end
     local reports={}
     for _,report in ipairs(state.jammedSams or {}) do
       local parsed=tactical.report(report)
@@ -363,7 +372,7 @@ local function boot()
       for _,target in ipairs(targets) do
         if #reports>=3 then break end
         if target.selected and not used[target.name] then
-          reports[#reports+1]={name=target.name,state='unknown',label=state.xmit and 'NO JAM REPORT' or 'STANDBY',rangeNm=target.rangeNm}
+          reports[#reports+1]={name=target.name,state='unknown',label=state.xmit and 'NO JAM REPORT' or 'STANDBY',rangeNm=target.rangeNm,bearingDeg=bearings[target.name]}
           used[target.name]=true
         end
       end
@@ -372,10 +381,10 @@ local function boot()
       local report=reports[i]
       local role='card_'..(report and report.state or 'unknown')
       card.title:setText(tostring(i)..' | '..(report and report.name:sub(1,25) or 'NO TARGET'))
-      card.status:setText(report and (report.label..(report.rangeNm and string.format(' | %.0f NM',report.rangeNm) or '')) or (ready and (state.xmit and 'NO JAM REPORT' or 'STANDBY') or 'OFFLINE'))
+      card.status:setText(report and (report.label..' | '..tactical.bearingText(report.bearingDeg)..(report.rangeNm and string.format(' | %.0f NM',report.rangeNm) or '')) or (ready and (state.xmit and 'NO JAM REPORT' or 'STANDBY') or 'OFFLINE'))
       style(card.title,role,false); style(card.status,role,false)
       for _,item in ipairs({card.title,card.status}) do
-        if item.setTooltipText then item:setTooltipText(report and (report.report or report.name..' / '..report.label) or tostring((state.jammedSams or {})[1] or 'No active target report')) end
+        if item.setTooltipText then item:setTooltipText(report and (report.name..' | BRG '..tactical.bearingText(report.bearingDeg)..' | '..report.label) or 'No active target report') end
       end
     end
     renderMap()

@@ -4,7 +4,7 @@
 than the previous 620 x 420 plot, using the space recovered from the footer. The compact header stays visible on every tab:
 transmit/stop, heat, offensive/defensive pod allocation, link/slot readiness and
 three fixed target cards, numbered left to right. Each occupies one third of
-the header and shows a target name, current effect and range. They do not rotate.
+the header and shows a target name, current effect, aircraft-relative grid bearing and range. They do not rotate.
 Only three targets are displayed; this does not change the script's channel
 capacity. Picked targets remain named in the cards during TX-off standby.
 Reports come directly from the script, including JAMMED, REACQ and BURNTHROUGH.
@@ -78,7 +78,7 @@ stays with that battery. Short-range SAMs/radar AA take SHORAD priority over EWR
 Standalone EWR-tagged radar groups are EWR; unknown/modded cases remain OTHER.
 Changing a filter hides rows without changing any manual target picks.
 
-Each row shows degrees-and-decimal-minutes coordinates followed by representative
+Each row shows an aircraft-relative grid bearing, degrees-and-decimal-minutes coordinates followed by representative
 emitter height in **FT MSL**. A missing height is explicitly shown as ALT --.
 Coordinate requests use the same filter and page as the visible eight rows, so
 later pages are not limited to the HSD's 12-contact export. Unavailable or stale
@@ -91,7 +91,7 @@ the old RWR message feed. Markers update as emitters move and are removed when
 contacts disappear, visibility is disabled, the aircraft is lost, or its pilot
 changes. No sticky mode, marker cleanup button or RWR controls are exposed.
 
-## Updating this release
+## Server support for filters, height and F10 visibility
 
 Update **both** the VR PC and the server hook/embedded mission adapter using the
 steps below. The F10 switch, filtered coordinate pages, category metadata, height and 60 NM
@@ -149,7 +149,7 @@ is disabled for that connection to avoid repeatedly probing an old server.
 
 ## Freshness and limits
 
-Positions are requested about once every 1.1 seconds while HSD or Emitters is visible; they
+Positions are requested about once every 1.1 seconds while the panel is visible, including for standby header bearings; they
 are not frame-rate telemetry. The HSD snapshot contains your own aircraft and up
 to 12 eligible groups, with selected groups first. The server keeps the JSON
 under 3800 bytes and reports omitted contacts. Contacts without valid current
@@ -184,3 +184,5 @@ These layout previews use sample mission data:
 ![Normal HSD](ui-preview-map.png)
 
 ![Transmitter-centered expansion](ui-preview-hsd-expanded.png)
+
+Status labels and tooltips omit countdown seconds; the internal effect timers and ECCM animation are unchanged. A missing or coincident-point bearing is shown as --- rather than invented. This bearing/label update is client only.

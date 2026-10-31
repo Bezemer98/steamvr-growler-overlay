@@ -267,6 +267,8 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.assertTrue(self.requests[-1]['map_visible'])
         self.lua.execute("findButton('OPERATE').click(); now=now+.3; hook.onSimulationFrame()")
+        self.assertTrue(self.requests[-1]['map_visible'])
+        self.lua.execute('window.close(); now=now+.3; hook.onSimulationFrame()')
         self.assertFalse(self.requests[-1]['map_visible'])
 
     def test_map_resizes_with_panel_and_removes_unavailable_positions(self):
@@ -409,13 +411,13 @@ class NativePanelLuaTests(unittest.TestCase):
     def test_header_stop_remains_available_during_cooldown(self):
         self.update(status={'xmit':True,'lockoutSeconds':12})
         self.lua.execute('window.hotkey()')
-        self.assertTrue(self.lua.eval("findButton('COOLDOWN  12s').enabled"))
-        self.lua.execute("findButton('COOLDOWN  12s').click()")
+        self.assertTrue(self.lua.eval("findButton('COOLDOWN').enabled"))
+        self.lua.execute("findButton('COOLDOWN').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('xmit','OFF'))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(status={'xmit':False,'lockoutSeconds':12})
         count=len(self.requests)
-        self.lua.execute("findButton('COOLDOWN  12s').click()")
+        self.lua.execute("findButton('COOLDOWN').click()")
         self.assertEqual(len(self.requests),count)
 
     def test_rejected_hsd_pick_releases_pending_without_retry(self):
@@ -516,3 +518,32 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(canvas['visible'])
         self.lua.execute("findButton('OPERATE').click()")
         self.assertFalse(any(w['visible'] and w['text'] in ['SELECT EMITTERS','AUTOMATIC'] for _,w in self.lua.globals().widgets.items()))
+
+    def test_emitter_rows_and_status_cards_show_bearings_without_countdowns(self):
+        own={'northM':0,'eastM':0}
+        contact={'name':'Site','northM':18520,'eastM':18520,'selected':True,'heightFt':100}
+        reports=self.lua.table_from(['Site 045'+chr(176)+' 14nm JAMMED 8s',
+             'Burn 180'+chr(176)+' 20nm BURNTHROUGH','Eccm 270'+chr(176)+' 31nm REACQ 3s'])
+        self.update(tactical={'available':True,'ownship':own,'contacts':[contact]},
+                    targets=[{'name':'Site','selected':True,'rangeNm':14.1}],
+                    status={'xmit':True,'transmitterLocations':True,'jammedSams':reports},
+                    locations={'available':True,'page':1,'filter':'ALL','ownship':own,'contacts':[contact]})
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        row=self.lua.eval("findButton('Site').text")
+        self.assertIn('BRG 045'+chr(176),row)
+        self.assertIn('100 FT MSL',row)
+        texts=[str(w['text']) for _,w in self.lua.globals().widgets.items() if w['visible']]
+        self.assertIn('JAMMED | 045'+chr(176)+' | 14 NM',texts)
+        self.assertIn('ECCM / REACQ | 270'+chr(176)+' | 31 NM',texts)
+        self.assertIn('BURNTHROUGH | 180'+chr(176)+' | 20 NM',texts)
+        for _,w in self.lua.globals().widgets.items():
+            self.assertNotIn('JAMMED 8s',str(w['text']))
+            self.assertNotIn('REACQ 3s',str(w['tooltip']))
+
+    def test_standby_cards_keep_fresh_bearings_outside_hsd(self):
+        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
+                  'contacts':[{'name':'Site','northM':18520,'eastM':18520,'selected':True}]}
+        self.update(tactical=snapshot,targets=[{'name':'Site','selected':True,'rangeNm':14}],status={'xmit':False})
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click(); now=now+.3; hook.onSimulationFrame()")
+        self.assertTrue(self.requests[-1]['map_visible'])
+        self.assertTrue(any(w['visible'] and w['text']=='STANDBY | 045'+chr(176)+' | 14 NM' for _,w in self.lua.globals().widgets.items()))

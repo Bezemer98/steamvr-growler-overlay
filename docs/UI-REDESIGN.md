@@ -16,8 +16,8 @@ preserved. All existing named actions and values remain accessible.
   lines, zoom/fit, and status tooltips. Terrain backgrounds are deferred. See [server/client map setup](TACTICAL-MAP.md).
 
 The persistent header shows slot/link readiness, emission state, heat and pod
-allocation. Three fixed target cards span its full width, showing name, effect
-and range without rotation. The top bar contains compact 1:1 reset and HIDE
+allocation. Three fixed target cards span its full width, showing name, effect,
+aircraft-relative bearing and range without rotation. The top bar contains compact 1:1 reset and HIDE
 buttons; footer buttons are removed. Target-mode selection lives in EMITTERS/HSD.
 HSD uses a taller plot with no bottom readout or coordinate toggle. Rings use 96
 segments for smoother curves. Native widget pixel density still follows DCS GUI
@@ -49,3 +49,5 @@ Update with [the native-panel installer](NATIVE-DCS-PANEL.md). It now copies
 `Growler_NativeTheme.lua` alongside the dialog. Restart DCS after installing.
 Verify text readability, selected styles and clicking after resizing on the
 actual headset; the previews do not replace that check.
+
+Emitter rows and target cards show grid bearings. Effect/cooldown labels show the state without countdown seconds.

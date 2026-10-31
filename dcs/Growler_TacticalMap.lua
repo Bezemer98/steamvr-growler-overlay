@@ -7,6 +7,17 @@ local function point(value)
   return type(value)=='table' and finite(value.northM) and finite(value.eastM)
 end
 
+function map.bearing(own,target)
+  if not point(own) or not point(target) then return nil end
+  local n,e=target.northM-own.northM,target.eastM-own.eastM
+  if math.abs(n)+math.abs(e)<.001 then return nil end
+  return (math.deg(math.atan2(e,n))+360)%360
+end
+function map.bearingText(value)
+  local degrees=finite(value) and string.format('%03d',math.floor(value+.5)%360) or '---'
+  return degrees..string.char(194,176)
+end
+
 -- Read the server's existing group report exactly; never infer a jam from a pick.
 function map.jamming(reports,name)
   for _,report in ipairs(type(reports)=='table' and reports or {}) do
@@ -15,9 +26,9 @@ function map.jamming(reports,name)
       local suffix=report:sub(#name+2):match('^%d%d%d[^%d%s]+ %d+nm%s*(.*)$')
       if suffix then
         local seconds=suffix:match('^JAMMED (%d+)s$')
-        if seconds then return {state='jammed',report=report,seconds=tonumber(seconds),label='JAMMED '..seconds..'s'} end
+        if seconds then return {state='jammed',report=report,seconds=tonumber(seconds),label='JAMMED'} end
         seconds=suffix:match('^REACQ (%d+)s$')
-        if seconds then return {state='eccm',report=report,seconds=tonumber(seconds),label='ECCM / REACQ '..seconds..'s'} end
+        if seconds then return {state='eccm',report=report,seconds=tonumber(seconds),label='ECCM / REACQ'} end
         if suffix=='BURNTHROUGH' then return {state='burnthrough',report=report,label='BURNTHROUGH'} end
         return {state='unknown',report=report,label='NO CONFIRMED JAM'}
       end
