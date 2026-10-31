@@ -1,11 +1,11 @@
 -- Native DCS widgets only. Avoid OverlayWidget's version-dependent draw API.
 local renderer = {}
-local colors={grid='0x344a57ff',muted='0x9aafbdff',own='0x59ccffff',selected='0x50dfb0ff'}
+local colors={grid='0x344a57ff',muted='0x9aafbdff',own='0x59ccffff',focus='0x59ccffff',selected='0x50dfb0ff',eccm='0xffcc75ff',eccmdim='0x665a41ff'}
 local function rounded(n) return math.floor(n+.5) end
 
 function renderer.new(makeStatic, base)
   local self={lines={},labels={}}
-  for i=1,144 do self.lines[i]=makeStatic() end
+  for i=1,192 do self.lines[i]=makeStatic() end
   for i=1,32 do self.labels[i]=makeStatic() end
 
   function self:hide()
@@ -19,7 +19,7 @@ function renderer.new(makeStatic, base)
       local item=self.lines[i]
       if not item then break end
       local dx,dy=(line.x2-line.x1)*scale,(line.y2-line.y1)*scale
-      local width,height=math.max(1,math.ceil(math.sqrt(dx*dx+dy*dy))+1),math.max(1,rounded(scale))
+      local width,height=math.max(1,math.ceil(math.sqrt(dx*dx+dy*dy))+1),math.max(1,rounded((line.width or 1)*scale))
       local picture={file=base..'Growler_MapPixel.png',color=colors[line.role] or colors.grid,
         rect={x1=0,y1=0,x2=2,y2=2},size={horz=width,vert=height},
         horzAlign={type='min'},vertAlign={type='min'}}
@@ -32,6 +32,7 @@ function renderer.new(makeStatic, base)
       item:setAngle(-math.deg(math.atan2(dy,dx)))
       item:setVisible(true)
       item._mapLine=true
+      item._mapLineRole=line.role
     end
     for i,label in ipairs(scene.labels) do
       local item=self.labels[i]
@@ -58,7 +59,14 @@ function renderer.location(marker)
   end)
   if ok and type(lat)=='number' and type(lon)=='number' and lat==lat and lon==lon and
       math.abs(lat)<=90 and math.abs(lon)<=180 then
-    return string.format('%s %.5f  %s %.5f',lat<0 and 'S' or 'N',math.abs(lat),lon<0 and 'W' or 'E',math.abs(lon))
+    local function ddm(value,digits,positive,negative)
+      local absolute=math.abs(value)
+      local degrees=math.floor(absolute)
+      local minutes=math.floor((absolute-degrees)*60000+.5)/1000
+      if minutes>=60 then degrees=degrees+1; minutes=0 end
+      return string.format('%s %0'..digits..'d%s%06.3f\'',value<0 and negative or positive,degrees,string.char(194,176),minutes)
+    end
+    return ddm(lat,2,'N','S')..'  '..ddm(lon,3,'E','W')
   end
   return string.format('DCS GRID X %.0f / Z %.0f m',marker.northM,marker.eastM)
 end

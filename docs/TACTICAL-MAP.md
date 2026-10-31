@@ -30,16 +30,23 @@ or picked target is a request, not proof that it is being jammed.
    fits all picked contacts. **+ / -** changes range. Target selection does not
    automatically change the range or recenter the view.
 
-Cyan is your aircraft, green is a confirmed manual pick, and the cyan outline
-marks the inspected contact. An aircraft outside the expanded area is explicitly
+Cyan is your aircraft and heading vector. HSD target symbols and captions use
+**green for reported JAMMED**, **red for reported BURNTHROUGH**, and **amber for
+REACQ**, the script's ECCM window. Three amber loading dashes animate while REACQ
+is reported; they are indeterminate, not a jam probability or progress estimate.
+Without a current report, the symbol stays neutral. Transmission off or missing
+pilot state clears these effect colors. A `P` next to a name and a cyan outline
+indicate a confirmed manual pick; the inspected symbol has a white outline.
+Ownship has a thicker arrow/heading line drawn above the grid and target lines,
+with a separate single-line YOU label. The vector shows heading, not velocity. An aircraft outside the expanded area is explicitly
 reported as **OWN AIRCRAFT OUTSIDE EXPAND**; it is never drawn at the expansion
 center. Distances and grid bearings below the plot always refer to your aircraft.
 A symbol with `>` is off scale relative to the current view; its real range and
 coordinates are retained. Picking an exported group still goes through the
 server's existing eligibility checks and manual-target command.
 
-**COORD: OFF / ON** shows the inspected transmitter's latitude/longitude below
-the plot. If conversion is unavailable, it explicitly shows DCS local X/Z metres.
+**COORD: OFF / ON** shows the inspected transmitter's latitude/longitude in
+degrees and decimal minutes below the plot. If conversion is unavailable, it explicitly shows DCS local X/Z metres.
 With coordinates off, the inspected emitter's current jammer report appears
 there when provided by the script. The header's reports remain visible either
 way. Terrain backgrounds remain deferred.
@@ -50,21 +57,34 @@ existing scoring scan. This can differ from the nearest unit in the group, whose
 range appears in the emitter list. Only the existing eligible-emitter set is
 exported; there is no coalition-wide contact feed.
 
-## Updating an existing tactical-map client
+## Operate and Emitters
 
-This HSD update is **client only** if your server already supplies tactical
-positions. Close DCS and the relay, pull Git, rerun the VR-PC installer below,
-and restart DCS and the relay. No server/mission reload or Python bridge change
-is needed. The original jammer gameplay source and its adapter are unchanged.
+Band selection (BOTH / S-BAND / X-BAND) is in **OPERATE**. **EMITTERS** shows a
+second coordinate line under each visible transmitter, in degrees and decimal
+minutes, for example `N 41d23.456' E 145d12.345'` (`d` is displayed as the degree
+symbol). Coordinates describe the representative emitter, not an off-scale
+symbol's clipped position. Coordinate requests are paged eight at a time so
+later emitter-list pages are not limited to the HSD's 12-contact export.
+Unavailable or stale positions are explicitly withheld.
 
-DCS owns rendering, mouse input and window placement. This update reuses the
-working Static-based renderer, its counterclockwise rotation correction, and the
-existing target/transmit commands. It introduces no desktop input capture.
+Emitters has exactly one visibility option: **SHOW ON F10: ON / OFF**. It controls
+current eligible-transmitter markers for the pilot's DCS group. It does not enable
+the old RWR message feed. Markers update as emitters move and are removed when
+contacts disappear, visibility is disabled, the aircraft is lost, or its pilot
+changes. No sticky mode, marker cleanup button or RWR controls are exposed.
 
-HSD symbol captions use single-line skins with zero padding and conservative
-font-width allowances. This prevents DCS from wrapping a short caption's number
-above its name and clipping both inside the label box. Name placement reserves
-that full width before testing collisions with neighboring symbols and labels.
+## Updating this release
+
+Update **both** the VR PC and the server hook/embedded mission adapter using the
+steps below. The F10 switch and full paged coordinate list need this release's
+server adapter and hook. Until then the F10 switch is disabled with an update
+hint; the existing HSD and jammer controls remain usable. Restart the client
+relay after updating the server. The Python TLS bridge, firewall and mission
+sandbox do not need changes. The supplied gameplay source remains an unchanged
+byte prefix; server additions are confined to the appended UI adapter.
+
+DCS owns rendering and mouse input. Native symbol labels use single-line skins,
+zero padding and conservative width allowances to avoid clipping in VR.
 
 ## Initial tactical-map installation (server and client)
 
@@ -111,8 +131,8 @@ is disabled for that connection to avoid repeatedly probing an old server.
 
 ## Freshness and limits
 
-Positions are requested about once every 1.1 seconds while HSD is visible; they
-are not frame-rate telemetry. Each snapshot contains your own aircraft and up
+Positions are requested about once every 1.1 seconds while HSD or Emitters is visible; they
+are not frame-rate telemetry. The HSD snapshot contains your own aircraft and up
 to 12 eligible groups, with selected groups first. The server keeps the JSON
 under 3800 bytes and reports omitted contacts. Contacts without valid current
 positions are omitted. Missing or stale snapshots remove the plotted positions;
@@ -132,7 +152,7 @@ one command is sent, `*` clears after confirmation and selection matches EMITTER
 Check that a double click does not immediately toggle back. Check pause, cooldown,
 slot changes, stale positions and disconnects.
 
-Pick a transmitter, expand, and compare the plot center with its position. Verify
+Pick a transmitter, expand, and compare the plot center with its position. Verify red/green/ECCM symbol states match the live script reports. Verify
 nearby targets have separate hit boxes and leader lines preserve their real
 positions. Move the aircraft and, if possible, the transmitter: the expanded view
 follows the transmitter while range/bearing still reference the aircraft. Check

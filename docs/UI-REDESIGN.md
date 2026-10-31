@@ -5,11 +5,12 @@ structure. The DCS mouse, shortcut, edge resizing, relay and jammer actions are
 preserved. All existing named actions and values remain accessible.
 
 - **OPERATE:** emission readiness, transmission/stop, power, offensive/defensive
-  pod strategy, automatic/manual targeting, and target-selection controls.
+  pod strategy, band selection and automatic/manual target selection.
 - **EMITTERS:** a guided manual-selection flow, named emitter rows with range,
-  explicit selected state, selection count, page count and clear selection.
-- **CONFIGURE:** loadout, band and coverage directions.
-- **DISPLAY:** RWR/HTS feed, marker behavior, status display and message detail.
+  explicit selected state, degrees-and-decimal-minutes coordinates, selection
+  count, page count, clear selection and a single SHOW ON F10 toggle.
+- **CONFIGURE:** loadout and coverage directions.
+- **DISPLAY:** status display, message detail and reset.
 - **HSD:** the default, larger tactical grid, direct manual target picks,
   transmitter-centered EXPAND x4 / RETURN, separate crowded hit boxes with leader
   lines, zoom/fit, and optional transmitter coordinates. Terrain backgrounds are deferred. See [server/client map setup](TACTICAL-MAP.md).
@@ -20,7 +21,9 @@ rows remain visible across tabs, cycling when more reports exist. They retain
 the script's JAMMED / REACQ / BURNTHROUGH and diagnostic text. Manual picks are
 requests, distinct from reported effects. No sample contacts appear in the
 working UI. Starting transmission is unavailable during cooldown; stopping
-remains available. Selected styles follow server state.
+remains available. Selected styles follow server state. HSD effects are separate: green JAMMED,
+red BURNTHROUGH and amber loading dashes for ECCM / REACQ. A P label and cyan
+outline mark manual picks.
 
 The palette uses a dark surface, high-contrast text, green active controls, and
 a direct stop action and red reset confirmation. Labels replace abbreviations where space permits.

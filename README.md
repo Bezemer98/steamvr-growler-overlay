@@ -13,8 +13,8 @@ window and does not capture the mouse or disable DCS devices. See
 The external SteamVR overlay is retained only behind `--legacy-steamvr`.
 The native [HSD jammer panel](docs/TACTICAL-MAP.md) supports direct manual target
 picking, transmitter-centered expansion, and persistent jamming reports. Initial
-map setup needs the server hook and mission adapter; upgrading a working tactical
-map to this HSD layout is client only.
+map setup needs the server hook and mission adapter. This release also updates
+them for the F10-only visibility switch and paged transmitter coordinates.
 
 ## Goal
 

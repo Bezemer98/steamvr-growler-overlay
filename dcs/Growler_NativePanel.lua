@@ -53,7 +53,7 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown and page=='MAP'}
+                     map_visible=shown and (page=='MAP' or page=='EMITTERS'),map_page=page=='EMITTERS' and targetPage or 0}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -209,11 +209,13 @@ local function boot()
       if type(contact)=='table' then
         local target=targetByName[contact.name]
         if state.targetingMode=='MANUAL' then contact.selected=target~=nil and target.selected==true end
+        contact.jamming=tactical.jamming(ready and state.xmit and state.jammedSams or {},contact.name or '')
         if contact.selected then selected=true end
       end
     end
     mapFitButton:setEnabled(selected and mapData.available==true)
-    local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName)
+    if not paused then hsd.animationTime=socket.gettime() end
+    local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,hsd.animationTime)
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
     mapRangeLabel:setText(string.format('%g NM',scene.rangeNm or tactical.ranges[hsd.rangeIndex]))
@@ -244,11 +246,7 @@ local function boot()
     style(hsd.locationButton,'button',hsd.location)
     if scene.focused then
       local detail=scene.detail
-      local report
-      for _,line in ipairs(state.jammedSams or {}) do
-        if line:sub(1,#scene.focused.name+1)==scene.focused.name..' ' and
-            line:sub(#scene.focused.name+2):match('^%d%d%d') then report=line; break end
-      end
+      local report=scene.focused.jamming.report
       if hsd.pending[scene.focused.name] then detail=detail..' / PENDING' end
       if hsd.location then detail=detail..'\n'..mapRenderer.location(scene.focused)
       elseif report then detail=detail..'\n'..report end
@@ -268,8 +266,8 @@ local function boot()
       button:setText(tostring(i)..(pending and '*' or marker.offscale and '>' or ''))
       button:setVisible(true)
       button:setEnabled(ready and not paused and not pending)
-      style(button,pending and 'pending' or (scene.focused==marker and 'focus' or 'button'),not pending and marker.selected)
-      if button.setTooltipText then button:setTooltipText(marker.name..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
+      style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
+      if button.setTooltipText then button:setTooltipText(marker.name..' / '..marker.jamming.label..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
     end
   end
 
@@ -301,10 +299,27 @@ local function boot()
       style(entry.item,entry.role,active)
     end
     targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#targets / 8))))
+    local positions={}
+    local locationData=hsd.locations or {}
+    if locationData.available and locationData.page==targetPage then
+      for _,point in ipairs(locationData.contacts or {}) do positions[point.name]=point end
+    elseif not state.transmitterLocations and mapData.available then
+      for _,point in ipairs(mapData.contacts or {}) do positions[point.name]=point end
+    end
+    hsd.f10Button:setText('SHOW ON F10: '..(state.f10Markers and 'ON' or 'OFF'))
+    hsd.f10Button:setEnabled(ready and not paused and state.f10Available==true)
+    style(hsd.f10Button,'button',state.f10Markers==true)
+    if hsd.f10Button.setTooltipText then hsd.f10Button:setTooltipText(state.f10Available and 'Show current transmitters on F10. No sticky markers or RWR messages.' or 'Update server mission adapter for F10 visibility.') end
     for i, button in ipairs(targetButtons) do
       local target = targets[(targetPage-1)*8+i]
-      button:setText(target and ((target.selected and 'SELECTED  |  ' or '') .. tostring(target.name)
-                     .. (target.rangeNm and string.format('  |  %.1f nm', target.rangeNm) or '')) or '')
+      local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)
+        ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')) or ''
+      if target then
+        text=text..'\n'..(positions[target.name] and mapRenderer.location(positions[target.name]) or
+          (state.transmitterLocations and 'Coordinates updating...' or 'Coordinates require updated server hook and mission adapter'))
+      end
+      button._growlerEmitterTarget=target and target.name or nil
+      button:setText(text)
       button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil and not hsd.pending[target.name])
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',target and target.selected==true)
@@ -387,15 +402,24 @@ local function boot()
     row('OPERATE',502,'TARGET SELECTION','targeting','targetingMode',{
       {'AUTOMATIC','AUTO'},{'SELECT EMITTERS','MANUAL',page='EMITTERS'}})
 
-    row('EMITTERS',206,'TARGET SELECTION','targeting','targetingMode',{
-      {'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}})
-    selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,279,620,20,'EMITTERS','body')
-    selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,301,620,18,'EMITTERS','muted')
+    row('OPERATE',594,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
+    for i,option in ipairs({{'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}}) do
+      local value=option[2]
+      local button=widget('Button',option[1],20+(i-1)*194,206,186,32,'EMITTERS')
+      button:addChangeCallback(function() command('targeting',value) end)
+      controls[#controls+1]={item=button,label=option[1],field='targetingMode',value=value,action='targeting',role='button'}
+    end
+    hsd.f10Button=widget('Button','SHOW ON F10: OFF',408,206,232,32,'EMITTERS')
+    hsd.f10Button:addChangeCallback(function()
+      if state.f10Available then command('f10_markers',state.f10Markers and 'OFF' or 'ON') end
+    end)
+    selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,246,620,20,'EMITTERS','body')
+    selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,268,620,18,'EMITTERS','muted')
     emptyLabel=widget('Static','No emitters available. Live contacts will appear here.',20,368,620,70,'EMITTERS','muted')
     byWidget[emptyLabel].empty=true
     for i=1,8 do
       local index=i
-      local button=widget('Button','',20,328+(i-1)*32,620,29,'EMITTERS')
+      local button=widget('Button','',20,292+(i-1)*46,620,42,'EMITTERS')
       button:setEnabled(false)
       byWidget[button].targetIndex=i
       button:addChangeCallback(function()
@@ -404,11 +428,11 @@ local function boot()
       end)
       targetButtons[i]=button
     end
-    previousButton=widget('Button','Previous',20,596,144,36,'EMITTERS')
-    nextButton=widget('Button','Next',496,596,144,36,'EMITTERS')
+    previousButton=widget('Button','Previous',20,664,144,34,'EMITTERS')
+    nextButton=widget('Button','Next',496,664,144,34,'EMITTERS')
     previousButton:addChangeCallback(function() targetPage=targetPage-1; render() end)
     nextButton:addChangeCallback(function() targetPage=targetPage+1; render() end)
-    local clear=widget('Button','Clear selection',172,596,316,36,'EMITTERS')
+    local clear=widget('Button','Clear selection',172,664,316,34,'EMITTERS')
     clear._growlerAction='clear_targets'; clear._growlerValue=''
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
@@ -462,19 +486,16 @@ local function boot()
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
       {'2x ALQ-249','2xALQ249'},{'MIXED PODS','2xALQ249_1xALQ99'}})
     widget('Static','Mixed pods = 2x ALQ-249 + 1x ALQ-99.',20,278,620,22,'CONFIGURE','muted')
-    row('CONFIGURE',310,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
-    row('CONFIGURE',384,'ATTACK DIRECTION','offensive_bias','offensiveBias',{
-      {'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
-    row('CONFIGURE',458,'PROTECTION SECTOR','defensive_sector','defensiveSector',{
-      {'ANY','ANY'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
-    widget('Static','Set up pod availability and coverage here. Return to OPERATE for transmission and power.',20,548,620,60,'CONFIGURE','muted')
 
-    row('DISPLAY',206,'RWR / HTS FEED','rwr','rwr',{{'ON','ON'},{'OFF','OFF'}})
-    row('DISPLAY',280,'RWR MARKERS','rwr_mode','rwrMode',{{'NORMAL','NORMAL'},{'STICKY','STICKY'}})
-    row('DISPLAY',354,'MARKER CLEANUP','clear_markers','',{{'CLEAR MARKERS',''}})
-    row('DISPLAY',428,'IN-GAME STATUS DISPLAY','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
-    row('DISPLAY',502,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
-    row('DISPLAY',576,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
+    row('CONFIGURE',310,'ATTACK DIRECTION','offensive_bias','offensiveBias',{
+      {'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
+    row('CONFIGURE',384,'PROTECTION SECTOR','defensive_sector','defensiveSector',{
+      {'ANY','ANY'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
+    widget('Static','Set up pod availability and coverage here. Return to OPERATE for transmission and power.',20,474,620,60,'CONFIGURE','muted')
+
+    row('DISPLAY',206,'IN-GAME STATUS DISPLAY','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
+    row('DISPLAY',280,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
+    row('DISPLAY',354,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
 
     local resetSize=widget('Button','Reset size',20,666,150,24,nil,'tab')
     resetSize:addChangeCallback(function() resize(1) end)
@@ -537,6 +558,7 @@ local function boot()
           ready=data.ready==true; linkUp=data.connected==true or ready
           if state.unit~=data.status.unit then hsd.focus=nil; hsd.expandName=nil; hsd.pending={} end
           state=data.status or {}; targets=data.targets or {}
+          hsd.locations=type(data.locations)=='table' and data.locations or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
           if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
           if mapData.available~=true then hsd.expandName=nil; hsd.focus=nil end

@@ -88,6 +88,38 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertLessEqual(len(scene.labels),32)
 
 
+    def test_report_matching_is_exact_and_selection_never_implies_jammed(self):
+        reports=self.lua.table_from(['Site 123 272'+chr(176)+' 31nm JAMMED 5s',
+            'Site 272'+chr(176)+' 31nm BURNTHROUGH','Other 123'+chr(176)+' 5nm REACQ 3s'])
+        self.assertEqual(self.map.jamming(reports,'Site').state,'burnthrough')
+        self.assertEqual(self.map.jamming(reports,'Site 123').state,'jammed')
+        self.assertEqual(self.map.jamming(reports,'Other').state,'eccm')
+        self.assertEqual(self.map.jamming(reports,'Missing').state,'unknown')
+        self.assertEqual(self.map.jamming(self.lua.table_from(['Site 272'+chr(176)+' 31nm']),'Site').state,'unknown')
+
+    def test_ownship_vector_is_thicker_on_top_and_text_is_not_overlapped(self):
+        for heading in [0,45,90,135,180,225,270,315]:
+            snapshot=self.snapshot([dict(name='Near',northM=0,eastM=0,selected=True)])
+            snapshot.ownship.headingDeg=heading
+            scene=self.map.scene(snapshot,50,'Near')
+            own=list(scene.lines.values())[-4:]
+            self.assertTrue(all(l.role=='own' and l.width==2 for l in own))
+            caption=scene.ownship.label
+            for m in scene.markers.values():
+                self.assertFalse(m.x+13>caption.x and m.x-13<caption.x+caption.w and
+                                 m.y+13>caption.y and m.y-13<caption.y+caption.h)
+
+    def test_eccm_indicator_animates_without_moving_target_or_implying_progress(self):
+        contact=dict(name='Site',northM=100000,eastM=20000,selected=True,
+                     jamming=self.lua.table_from(dict(state='eccm',label='ECCM / REACQ 5s')))
+        snapshot=self.snapshot([contact])
+        first=self.map.scene(snapshot,50,'Site',None,0)
+        second=self.map.scene(snapshot,50,'Site',None,.25)
+        self.assertEqual((first.markers[1].x,first.markers[1].y),(second.markers[1].x,second.markers[1].y))
+        dots=lambda scene:[(l.x1,l.role) for l in scene.lines.values() if l.role in ('eccm','eccmdim')]
+        self.assertEqual(len(dots(first)),3)
+        self.assertNotEqual(dots(first),dots(second))
+
 
 class MissionMapAdapterTests(unittest.TestCase):
     def setUp(self):
@@ -151,3 +183,10 @@ class MissionMapAdapterTests(unittest.TestCase):
     def test_original_gameplay_source_is_still_an_unchanged_prefix(self):
         self.assertTrue(Path('dcs/Growler_AEA_Script.lua').read_bytes().startswith(
             Path('Growler_AEA_Script_v2_0_jam_rework.lua').read_bytes()))
+
+    def test_coordinate_pages_return_all_eight_visible_rows_with_bounded_payload(self):
+        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1000,2000)} end")
+        page=json.loads(self.lua.globals().getMap('Alpha',3))
+        self.assertEqual(page['page'],3)
+        self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(17,25)])
+        self.assertLess(len(json.dumps(page)),3800)

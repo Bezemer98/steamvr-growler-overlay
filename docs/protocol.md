@@ -56,3 +56,17 @@ JSON is returned as data, never evaluated as code. The hook's allowed actions ma
 ## Allow-listed actions
 
 The complete action inventory is in [`f10-control-inventory.md`](f10-control-inventory.md). The server accepts only those action/value pairs, and the mission API validates them again. It never accepts Lua text.
+
+## Paged transmitter positions and F10 visibility
+
+`REQ|sequence|MAP|PAGE|n` requests emitter-list page n (1..1000, eight groups per
+page). It uses the same authenticated pilot binding and MAP rate limit as the
+normal `REQ|sequence|MAP`. The JSON includes `page`; normal HSD snapshots use
+page 0. STATUS advertises `transmitterLocations: true` and `f10Available: true`.
+The native relay keeps HSD and paged-position caches separate and expires both
+on disconnect/slot changes or stale data. An older hook rejecting paged MAP
+disables only coordinate paging for that connection, preserving normal HSD.
+
+`SET f10_markers ON/OFF` controls current eligible-emitter marks for the player's
+group. STATUS returns `f10Markers`. This does not enable RWR messages or sticky
+markers. Marks owned by another player's unit are not removed by this command.

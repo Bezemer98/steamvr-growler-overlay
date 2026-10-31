@@ -25,9 +25,13 @@ class NetworkWorker(QThread):
         self._connected = False
         self._active_client: BridgeClient | None = None
         self._map_enabled = False
+        self._map_page = 0
 
     def set_map_enabled(self, enabled: bool) -> None:
         self._map_enabled = enabled
+
+    def set_map_page(self, page: int) -> None:
+        self._map_page = page if type(page) is int and 0 <= page <= 1000 else 0
 
     def submit(self, action: str, value: str = "") -> bool:
         if not self._connected:
@@ -70,6 +74,8 @@ class NetworkWorker(QThread):
                 next_targets = 0.0
                 next_map = 0.0
                 map_unsupported = False
+                locations_unsupported = False
+                locations_supported = False
                 while not self._stopping:
                     try:
                         action, value = self._commands.get_nowait()
@@ -93,6 +99,7 @@ class NetworkWorker(QThread):
                     if now >= next_status:
                         state = client.request("STATUS")
                         if isinstance(state, dict):
+                            locations_supported = state.get("transmitterLocations") is True
                             self.status_received.emit(state)
                         next_status = now + 0.8
                     if now >= next_targets:
@@ -101,16 +108,24 @@ class NetworkWorker(QThread):
                             self.targets_received.emit(targets)
                         next_targets = now + 2.1
                     if self._map_enabled and not map_unsupported and now >= next_map:
+                        page = self._map_page
                         try:
-                            snapshot = client.request("MAP")
+                            if page and (not locations_supported or locations_unsupported):
+                                snapshot = {"available": False, "page": page,
+                                    "message": "Update server hook and mission adapter for transmitter coordinates"}
+                            else:
+                                snapshot = client.request("MAP", "PAGE", str(page)) if page else client.request("MAP")
                             if isinstance(snapshot, dict):
                                 map_unsupported = snapshot.get("unsupported") is True
                                 self.map_received.emit(snapshot)
                         except BridgeError as exc:
                             # An old hook/mission must not break the working
                             # controls when only the optional map is unavailable.
-                            map_unsupported = "Unsupported request" in str(exc)
-                            self.map_received.emit({"available": False,
+                            if page:
+                                locations_unsupported = "Unsupported request" in str(exc)
+                            else:
+                                map_unsupported = "Unsupported request" in str(exc)
+                            self.map_received.emit({"available": False, "page": page,
                                 "message": ("Update server hook and mission adapter for tactical MAP. " if map_unsupported else
                                             "Tactical positions temporarily unavailable. ") + str(exc)})
                         next_map = time.monotonic() + 1.1

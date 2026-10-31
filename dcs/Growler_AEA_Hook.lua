@@ -250,8 +250,15 @@ local function handleRequest(client, state, line, now)
     expression = "GROWLER_AEA_VR_API.status(" .. escapedPlayer .. ")"
   elseif kind == "TARGETS" and #fields == 3 then
     expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. ")"
-  elseif kind == "MAP" and #fields == 3 then
-    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. ") or "
+  elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
+    local page=0
+    if #fields==5 then
+      page=tonumber(percentDecode(fields[5]))
+      if percentDecode(fields[4])~="PAGE" or not page or page%1~=0 or page<1 or page>1000 then
+        return response(client,sequence,false,"Invalid coordinate page")
+      end
+    end
+    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)) or "") .. ") or "
       .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
   elseif kind == "SET" and #fields == 5 then
     local action = percentDecode(fields[4])

@@ -126,3 +126,17 @@ class NativeRelayTests(unittest.TestCase):
         self.relay.map_received({'available':False,'unsupported':True,'message':'Update server mission adapter'})
         self.relay._map_time=time.monotonic()-10
         self.assertEqual(self.call()['map']['message'],'Update server mission adapter')
+
+    def test_transmitter_pages_do_not_replace_hsd_and_expire_on_slot_change(self):
+        self.relay.status_received({'ready':True,'unit':'Alpha'})
+        self.relay.map_received({'available':True,'unit':'Alpha','page':0,'contacts':[]})
+        self.relay.map_received({'available':True,'unit':'Alpha','page':2,'contacts':[{'name':'Site'}]})
+        result=self.call(map_visible=True,map_page=2)
+        self.worker.set_map_page.assert_called_with(2)
+        self.assertTrue(result['map']['available'])
+        self.assertEqual(result['locations']['contacts'][0]['name'],'Site')
+        self.assertFalse(self.call(map_page=1)['locations']['available'])
+        self.relay._locations_time=time.monotonic()-5
+        self.assertFalse(self.call(map_page=2)['locations']['available'])
+        self.relay.status_received({'ready':True,'unit':'Bravo'})
+        self.assertFalse(self.call(map_page=2)['locations']['available'])

@@ -23,6 +23,15 @@ class ConnectionTests(unittest.TestCase):
         thread.join(6)
         self.assertEqual(self.received[1],b'REQ|1|MAP\n')
 
+    def test_coordinate_page_uses_bounded_authenticated_map_request(self):
+        port,thread=self.start_server()
+        client=BridgeClient('127.0.0.1',port,self.settings['token'],cert_sha256=self.settings['cert_sha256'])
+        self.addCleanup(client.close)
+        client.connect()
+        self.assertEqual(client.request('MAP','PAGE','3'),{'ready':True})
+        thread.join(6)
+        self.assertEqual(self.received[1],b'REQ|1|MAP|PAGE|3\n')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(self.temp.cleanup)

@@ -1,0 +1,59 @@
+"""F10 visibility and coordinate paging tests against the actual mission adapter."""
+import json
+from pathlib import Path
+import unittest
+from lupa.lua51 import LuaRuntime
+
+
+class F10AdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.lua=LuaRuntime(unpack_returned_tuples=True)
+        source=Path('dcs/Growler_AEA_Script.lua').read_text(encoding='utf-8')
+        helpers=source[source.index('local function vrJsonString'):source.index('local function vrStatus')]
+        self.lua.execute('''
+          NAME_PREFIX='[EA-18G]'; now=100; live={}; removed={}; callbacks={}
+          timer={getTime=function() return now end,scheduleFunction=function(cb) callbacks[#callbacks+1]=cb end}
+          trigger={action={removeMark=function(id) removed[#removed+1]=id; live[id]=nil end,
+            markToGroup=function(id,text,point,group,readonly,message)
+              assert(readonly and message==''); live[id]={text=text,x=point.x,z=point.z,group=group}
+            end}}
+          function unit(player,group,x,z)
+            return {player=player,x=x,z=z,getPlayerName=function(self) return self.player end,
+              getGroup=function() return {getID=function() return group end} end,
+              getPoint=function(self) return {x=self.x,y=0,z=self.z} end}
+          end
+          alpha=unit('Alpha',101,0,0); bravo=unit('Bravo',202,0,0)
+          siteA=unit(nil,0,1000,2000); siteB=unit(nil,0,8000,9000)
+          units={['[EA-18G] A']=alpha,['[EA-18G] B']=bravo}
+          Unit={getByName=function(name) return units[name] end}
+          safeExists=function(u) return u~=nil end
+          AEA={jammers={['[EA-18G] A']={rwr=true,rwrMode='STICKY'},['[EA-18G] B']={}}}
+          eligibleA={Site={bestUnit=siteA}}; eligibleB={Private={bestUnit=siteB}}
+          emitterGroupMapForJammer=function(u) return u==alpha and eligibleA or eligibleB end
+        '''+helpers+'\ncommand=vrCommand')
+
+    def command(self,pilot,value):
+        return json.loads(self.lua.globals().command(pilot,'f10_markers',value))
+
+    def test_show_hide_only_affects_own_group_and_has_no_rwr_feed(self):
+        self.assertTrue(self.command('Alpha','ON')['ok'])
+        self.assertTrue(self.command('Bravo','ON')['ok'])
+        marks=list(self.lua.globals().live.values())
+        self.assertEqual({m['group'] for m in marks},{101,202})
+        self.assertFalse(self.lua.eval("AEA.jammers['[EA-18G] A'].rwr"))
+        self.assertEqual(self.lua.eval("AEA.jammers['[EA-18G] A'].rwrMode"),'NORMAL')
+        self.assertTrue(self.command('Alpha','OFF')['ok'])
+        self.assertEqual([m['group'] for m in self.lua.globals().live.values()],[202])
+        self.assertFalse(self.command('Unknown','ON')['ok'])
+
+    def test_marker_moves_and_is_removed_when_emitter_or_pilot_leaves(self):
+        self.command('Alpha','ON')
+        self.lua.execute('siteA.x=4000; callbacks[1](nil,102)')
+        self.assertEqual(next(self.lua.globals().live.values())['x'],4000)
+        self.lua.execute('eligibleA={}; callbacks[1](nil,104)')
+        self.assertEqual(len(self.lua.globals().live),0)
+        self.lua.execute('eligibleA={Site={bestUnit=siteA}}; alpha.player="Alpha"')
+        self.command('Alpha','ON')
+        self.lua.execute('alpha.player="Replacement"; callbacks[1](nil,106)')
+        self.assertEqual(len(self.lua.globals().live),0)
+        self.assertFalse(self.lua.eval("AEA.jammers['[EA-18G] A'].vrF10Enabled"))

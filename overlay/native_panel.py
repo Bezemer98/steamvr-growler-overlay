@@ -20,14 +20,14 @@ from .settings import load_settings
 VALUES = {
     "xmit": {"ON", "OFF"}, "power": {"LOW", "NORM", "HIGH"},
     "preset": {"OFFENSIVE", "BALANCED", "DEFENSIVE"}, "targeting": {"AUTO", "MANUAL"},
-    "rwr": {"ON", "OFF"}, "rwr_mode": {"NORMAL", "STICKY"},
+    "f10_markers": {"ON", "OFF"},
     "display": {"COMPACT", "FULL"},
     "loadout": {"1xALQ99", "2xALQ99", "3xALQ99", "2xALQ249", "2xALQ249_1xALQ99"},
     "band": {"BOTH", "S-BAND", "X-BAND"},
     "offensive_bias": {"AUTO", "FORWARD", "LEFT", "RIGHT", "AFT"},
     "defensive_sector": {"ANY", "FORWARD", "LEFT", "RIGHT", "AFT"},
     "messages": {"LOW", "NORM", "DEBUG"},
-    "clear_targets": {""}, "clear_markers": {""}, "reset_defaults": {""},
+    "clear_targets": {""}, "reset_defaults": {""},
 }
 
 
@@ -47,6 +47,8 @@ class NativePanelRelay:
         self._ui_report = None
         self._map = {"available": False, "message": "Open MAP to request tactical positions"}
         self._map_time = 0.0
+        self._locations = {}
+        self._locations_time = 0.0
         self._map_wanted_at = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -64,12 +66,16 @@ class NativePanelRelay:
                 self.status, self.targets = {}, []
                 self._map = {"available": False, "message": "Server disconnected"}
                 self._map_time = 0.0
+                self._locations = {}
+                self._locations_time = 0.0
 
     def status_received(self, status):
         with self._lock:
             if status.get("unit") != self.status.get("unit") or not status.get("ready"):
                 self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
                 self._map_time = 0.0
+                self._locations = {}
+                self._locations_time = 0.0
             self.status = status
             self._state_time = time.monotonic()
 
@@ -83,6 +89,11 @@ class NativePanelRelay:
 
     def map_received(self, snapshot):
         with self._lock:
+            if type(snapshot.get("page")) is int and snapshot["page"] > 0:
+                if snapshot.get("unit") == self.status.get("unit") or not snapshot.get("available"):
+                    self._locations = snapshot
+                    self._locations_time = time.monotonic()
+                return
             self._map = snapshot if not snapshot.get("available") or snapshot.get("unit") == self.status.get("unit") else {
                 "available": False, "message": "Aircraft changed; waiting for tactical positions"}
             self._map_time = time.monotonic()
@@ -105,6 +116,9 @@ class NativePanelRelay:
         with self._lock:
             if req.get("map_visible") is True:
                 self._map_wanted_at = time.monotonic()
+                page = req.get("map_page", 0)
+                page = page if type(page) is int and 0 <= page <= 1000 else 0
+                self.worker.set_map_page(page)
                 self.worker.set_map_enabled(True)
             if type(req.get("ui_ready")) is bool:
                 report = (req["ui_ready"], str(req.get("ui_error", ""))[:500])
@@ -142,6 +156,10 @@ class NativePanelRelay:
                         "ready": ready, "status": self.status if fresh else {},
                         "targets": self.targets if fresh else [], "message": self.message,
                         "accepted": accepted,
+                        "locations": self._locations if fresh and self._locations.get("page") == req.get("map_page") and
+                            (not self._locations.get("available") or self._locations.get("unit") == self.status.get("unit")) and
+                            time.monotonic()-self._locations_time <= 4.0 else
+                            {"available": False, "message": "Waiting for transmitter coordinates"},
                         "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
                             {"available": False, "message": "Waiting for fresh tactical positions"}}
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")

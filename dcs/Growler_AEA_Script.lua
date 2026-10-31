@@ -1826,6 +1826,57 @@ local function vrResult(ok,message)
   return vrJson({ok=ok==true,message=tostring(message or "")})
 end
 
+-- F10 visibility is independent of the legacy RWR message/feed system.
+local vrF10NextId=70000000
+local function vrClearF10(st)
+  for _,marker in pairs(st.vrF10Markers or {}) do pcall(trigger.action.removeMark,marker.id) end
+  st.vrF10Markers={}
+end
+local function vrRefreshF10(unit,st)
+  local ok,player=pcall(function() return unit:getPlayerName() end)
+  if not st.vrF10Enabled or not safeExists(unit) or not ok or player~=st.vrF10Owner then
+    st.vrF10Enabled=false; vrClearF10(st); return
+  end
+  local okGroup,groupId=pcall(function() return unit:getGroup():getID() end)
+  if not okGroup or type(groupId)~="number" then vrClearF10(st); return end
+  local visible={}
+  st.vrF10Markers=st.vrF10Markers or {}
+  for name,group in pairs(emitterGroupMapForJammer(unit,st)) do
+    local valid,point=pcall(function() return group.bestUnit:getPoint() end)
+    if valid and type(point)=="table" and type(point.x)=="number" and type(point.z)=="number" and
+        point.x==point.x and point.z==point.z and math.abs(point.x)<1e9 and math.abs(point.z)<1e9 then
+      visible[name]=true
+      local marker=st.vrF10Markers[name]
+      if not marker then
+        vrF10NextId=vrF10NextId+1
+        marker={id=vrF10NextId}; st.vrF10Markers[name]=marker
+      end
+      if marker.groupId~=groupId or not marker.point or
+          math.abs(marker.point.x-point.x)+math.abs(marker.point.z-point.z)>1 then
+        pcall(trigger.action.removeMark,marker.id)
+        local marked=pcall(trigger.action.markToGroup,marker.id,"[AEA] "..name,point,groupId,true,"")
+        if marked then marker.point=point; marker.groupId=groupId end
+      end
+    end
+  end
+  for name,marker in pairs(st.vrF10Markers) do
+    if not visible[name] then pcall(trigger.action.removeMark,marker.id); st.vrF10Markers[name]=nil end
+  end
+end
+local function vrServiceF10(_,now)
+  for unitName,st in pairs(AEA.jammers) do
+    if st.vrF10Enabled or next(st.vrF10Markers or {}) then
+      local unit=Unit.getByName(unitName)
+      if safeExists(unit) then
+        local ok=pcall(vrRefreshF10,unit,st)
+        if not ok then vrClearF10(st) end
+      else st.vrF10Enabled=false; vrClearF10(st) end
+    end
+  end
+  return now+2
+end
+if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServiceF10,nil,timer.getTime()+2) end
+
 local function vrCommand(playerName,action,value)
   local unit,st=vrFindPlayer(playerName)
   if not unit then return vrResult(false,"No active Growler slot for this pilot") end
@@ -1845,6 +1896,11 @@ local function vrCommand(playerName,action,value)
   elseif action=="preset" and (value=="OFFENSIVE" or value=="BALANCED" or value=="DEFENSIVE") then
     st.jamPreset=value
     st.nextManualMenuRefresh=0
+  elseif action=="f10_markers" and (value=="ON" or value=="OFF") then
+    st.rwr=false; st.rwrMode="NORMAL"; st.rwrLastMsg=""
+    st.vrF10Enabled=(value=="ON"); st.vrF10Owner=playerName
+    vrRefreshF10(unit,st)
+    return vrResult(true,st.vrF10Enabled and "F10 markers shown" or "F10 markers hidden")
   elseif action=="rwr" and (value=="ON" or value=="OFF") then
     st.rwr=(value=="ON")
     if not st.rwr then for key,_ in pairs(AEA.rwrMarkers) do clearRwrMarker(key) end end
@@ -1907,6 +1963,7 @@ local function vrStatus(playerName)
   computeAllocation(st)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
+    f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
     messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
@@ -1945,7 +2002,7 @@ local function vrMapPoint(object)
   return {northM=math.floor(x+0.5),eastM=math.floor(z+0.5)}
 end
 
-local function vrMap(playerName)
+local function vrMap(playerName,page)
   local unit,st=vrFindPlayer(playerName)
   if not unit then return vrJson({available=false,message="No active Growler slot"}) end
   local own=vrMapPoint(unit)
@@ -1961,9 +2018,13 @@ local function vrMap(playerName)
   -- position feed or gameplay calculations are added to the UI adapter.
   local eligible=emitterGroupMapForJammer(unit,st)
   local list=sortedGroupsForMenu(eligible,st)
+  page=type(page)=="number" and page%1==0 and page>=1 and page<=1000 and page or 0
   local result={version=1,available=true,unit=st.unitName,time=timer.getTime(),
-                ownship=own,contacts={},total=#list,omitted=#list}
-  for _,entry in ipairs(list) do
+                ownship=own,contacts={},total=#list,omitted=#list,page=page}
+  local first=page>0 and (page-1)*8+1 or 1
+  local last=page>0 and math.min(#list,first+7) or #list
+  for index=first,last do
+    local entry=list[index]
     local group=eligible[entry.groupName]
     local point=vrMapPoint(group and group.bestUnit)
     if point and #result.contacts<12 then

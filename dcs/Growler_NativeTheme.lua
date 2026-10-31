@@ -17,11 +17,15 @@ end
 function theme.skin(kind, role, selected)
   role = role or (kind=='Button' and 'button' or 'body')
   local isButton = kind=='Button'
+  local isTrack = role:sub(1,6)=='track_'
   local isMap = role:sub(1,3)=='map'
   local size = ({title=23,compactTitle=18,feed=12,feedgood=12,feedwarning=12,badgegood=12,badgewarning=12,pending=13,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
   local color = (role=='muted' or role=='section') and colors.muted or colors.text
   if role=='mapown' then color='0x59ccffff' end
   if role=='mapselected' then color=colors.accent end
+  if role=='mapjammed' then color=colors.accent end
+  if role=='mapburnthrough' then color=colors.danger end
+  if role=='mapeccm' then color=colors.warning end
   if role=='mapmuted' then color=colors.muted end
   if role=='good' or role=='feedgood' or role=='badgegood' then color=colors.accent end
   if role=='warning' or role=='feedwarning' or role=='badgewarning' or role=='pending' then color=colors.warning end
@@ -30,15 +34,24 @@ function theme.skin(kind, role, selected)
   if role=='danger' then fill=colors.dangerFill; color=colors.danger end
   if selected then fill=colors.selected; border=colors.accent; color=colors.accent end
   if role=='focus' then border='0x59ccffff' end
+  if isTrack then
+    size=12
+    if role:find('jammed',1,true) then fill=colors.selected; color=colors.accent
+    elseif role:find('burnthrough',1,true) then fill=colors.dangerFill; color=colors.danger
+    elseif role:find('eccm',1,true) then fill='0x3b3324ff'; color=colors.warning
+    else fill=colors.surface; color=colors.text end
+    border=selected and '0x59ccffff' or color
+    if role:find('_focus',1,true) then border=colors.text end
+  end
   local function state(disabled, hover, pressed)
-    local textColor = disabled and colors.disabled or color
+    local textColor = disabled and not isTrack and colors.disabled or color
     local data = {text={font='DejaVuLGCSansCondensed-Bold.ttf',fontSize=size,
       color=textColor,blur=0,shadowOffset={horz=0,vert=0},
       horzAlign={type=isButton and 'middle' or 'min',offset=(isButton or role:sub(1,3)=='map') and 0 or 8},
       vertAlign={type='middle'},lineHeight=0}}
     if isButton then
-      data.bkg=background(disabled and '0x17212aff' or (hover and colors.hover or fill),
-                          disabled and '0x293944ff' or (pressed and colors.accent or border))
+      data.bkg=background(disabled and not isTrack and '0x17212aff' or (hover and colors.hover or fill),
+                          disabled and not isTrack and '0x293944ff' or (pressed and colors.accent or border))
     elseif role=='plot' then
       data.bkg=background('0x0b1219ff',colors.border)
     elseif role=='status' or role=='good' or role=='warning' then
@@ -47,8 +60,8 @@ function theme.skin(kind, role, selected)
     return {data}
   end
   return {version=1,skinData={type=kind,
-    params={insets={left=isMap and 0 or 2,right=isMap and 0 or 2,top=isMap and 0 or 2,bottom=isMap and 0 or 2},
-      textWrapping=not isMap,textLineHeight=0},
+    params={insets={left=(isMap or isTrack) and 0 or 2,right=(isMap or isTrack) and 0 or 2,top=(isMap or isTrack) and 0 or 2,bottom=(isMap or isTrack) and 0 or 2},
+      textWrapping=not (isMap or isTrack),textLineHeight=0},
     states={released=state(false),disabled=state(true),hover=state(false,true),
             pressed=state(false,false,true),focused={}}}}
 end

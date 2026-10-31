@@ -55,3 +55,11 @@ This is the feature checklist for UI parity with `buildMenusForUnit()` in the su
 - Do not display example/illustrative emitter contacts in the functioning panel.
 - Keep the provided script's emitter scan, statuses, and state authoritative.
 - If a feature is not available because the pilot is not in a Growler slot or the server link is down, show that state and disable the relevant controls.
+
+## Native-panel visibility update
+
+The native panel replaces RWR/HTS, NORMAL/STICKY and marker cleanup controls with
+one `f10_markers` ON/OFF action in EMITTERS. It controls current group-visible
+transmitter marks independently from the RWR message feed. The legacy radio-menu
+inventory above remains the unchanged original script fallback. Band selection
+is in OPERATE; EMITTERS rows include degrees-and-decimal-minutes coordinates.

@@ -66,14 +66,15 @@ compact header and live jam reports remain visible on every tab.
 Use OPERATE for power and pod strategy. **SELECT EMITTERS**
 requests manual targeting and opens EMITTERS; rows become clickable after the
 server confirms manual mode. Empty lists, selection counts and page navigation
-explain the targeting state. CONFIGURE contains pod loadout, band and coverage.
-DISPLAY contains RWR/HTS, markers, messages and in-game status presentation.
+explain the targeting state. CONFIGURE contains pod loadout and coverage; band selection is in OPERATE.
+DISPLAY contains messages, in-game status presentation and reset. EMITTERS has
+the single SHOW ON F10 visibility toggle, without RWR or sticky controls.
 Resetting jammer settings requires a second click within five seconds.
 See [UI layout previews](UI-REDESIGN.md).
 The [HSD guide](TACTICAL-MAP.md) covers direct target picking and transmitter-
 centered expansion. Initial tactical-map setup needs the server hook and mission
-adapter. This HSD layout update needs only a VR-PC reinstall if positions already
-arrive.
+adapter. The F10-only switch and full paged coordinate list need the current server hook
+and embedded mission adapter as well as the VR-PC update.
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
@@ -114,6 +115,7 @@ requires rerunning the client installer and restarting DCS. The optional
 `GROWLER_DCS_ROOT` to your installation path to run it on another machine.
 
 HSD uses the clean tactical grid and offers **COORD: OFF / ON**.
-Terrain backgrounds are deferred. This renderer update needs only a VR-PC
-reinstall when the map server adapter is already active.
+Terrain backgrounds are deferred. Update the server hook and mission adapter for the F10 switch and paged
+transmitter coordinates. Band selection is in OPERATE; EMITTERS contains
+degrees-and-decimal-minutes positions and the single SHOW ON F10 toggle.
 See [tactical map details](TACTICAL-MAP.md).

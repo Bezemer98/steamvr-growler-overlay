@@ -15,6 +15,7 @@ from overlay.worker import NetworkWorker
 from overlay.protocol import BridgeError
 
 old_server='--old-server' in sys.argv
+coordinates='--coordinates' in sys.argv
 
 
 class Remote:
@@ -31,12 +32,12 @@ class Remote:
             Remote.xmit = value == 'ON'
             return {'ok': True, 'message': 'Applied'}
         if kind == 'STATUS':
-            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke'}
+            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke','transmitterLocations':coordinates}
         if kind=='MAP':
             Remote.map_attempts+=1
             if old_server: raise BridgeError('Unsupported request')
             if Remote.map_attempts==1: raise BridgeError('Map temporarily unavailable')
-            return {'available':True,'unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
+            return {'available':True,'page':int(value) if action=='PAGE' else 0,'unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
         return []
 
 
@@ -65,7 +66,7 @@ def tick():
     if relay.status.get('ready') and not sent:
         kind, sent = 'set', True
     client.sendto(json.dumps({'v':1,'token':'a'*64,'session':'smoke','id':sequence,
-                             'kind':kind,'action':'xmit','value':'ON','map_visible':True}).encode(), endpoint)
+                             'kind':kind,'action':'xmit','value':'ON','map_visible':True,'map_page':2 if coordinates else 0}).encode(), endpoint)
     for _ in range(16):
         try:
             raw, address = client.recvfrom(60000)
@@ -73,7 +74,7 @@ def tick():
             break
         response = json.loads(raw)
         map_ok=(old_server and time.monotonic()-start>=1.5 and Remote.map_attempts==1 and response.get('map',{}).get('available') is False) or (
-            not old_server and response.get('map',{}).get('available') is True)
+            not old_server and response.get('locations' if coordinates else 'map',{}).get('available') is True)
         if response.get('status', {}).get('xmit') is True and map_ok:
             success = True
             app.quit()
@@ -95,7 +96,7 @@ try:
     assert 'overlay.vr_mouse' not in sys.modules, 'Windowless relay loaded Windows mouse capture'
     assert Remote.map_attempts==1 if old_server else Remote.map_attempts>=2
     print('PASS: real Qt/UDP controls with ' + ('unsupported MAP disabled after one probe' if old_server else
-          'tactical map round trip and temporary failure recovery') + '; no mouse capture')
+          'paged coordinates round trip' if coordinates else 'tactical map round trip and temporary failure recovery') + '; no mouse capture')
 finally:
     worker.stop()
     relay.close()

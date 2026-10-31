@@ -7,6 +7,25 @@ local function point(value)
   return type(value)=='table' and finite(value.northM) and finite(value.eastM)
 end
 
+-- Read the server's existing group report exactly; never infer a jam from a pick.
+function map.jamming(reports,name)
+  for _,report in ipairs(type(reports)=='table' and reports or {}) do
+    if type(report)=='string' and report:sub(1,#name+1)==name..' ' then
+      -- Require the complete bearing/range prefix so "Site 123" cannot match "Site".
+      local suffix=report:sub(#name+2):match('^%d%d%d[^%d%s]+ %d+nm%s*(.*)$')
+      if suffix then
+        local seconds=suffix:match('^JAMMED (%d+)s$')
+        if seconds then return {state='jammed',report=report,seconds=tonumber(seconds),label='JAMMED '..seconds..'s'} end
+        seconds=suffix:match('^REACQ (%d+)s$')
+        if seconds then return {state='eccm',report=report,seconds=tonumber(seconds),label='ECCM / REACQ '..seconds..'s'} end
+        if suffix=='BURNTHROUGH' then return {state='burnthrough',report=report,label='BURNTHROUGH'} end
+        return {state='unknown',report=report,label='NO CONFIRMED JAM'}
+      end
+    end
+  end
+  return {state='unknown',label='NO JAM REPORT'}
+end
+
 function map.fit(snapshot)
   if type(snapshot)~='table' or not point(snapshot.ownship) then return 4 end
   local distance=0
@@ -20,7 +39,7 @@ function map.fit(snapshot)
   return #map.ranges
 end
 
-function map.scene(snapshot, rangeNm, focus, expandName)
+function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
   local scene={available=false,lines={},labels={},markers={},message='Waiting for HSD positions',
                x=map.x,y=map.y,width=map.width,height=map.height}
   if type(snapshot)~='table' or snapshot.available~=true or not point(snapshot.ownship) then
@@ -40,8 +59,10 @@ function map.scene(snapshot, rangeNm, focus, expandName)
   scene.center={northM=center.northM,eastM=center.eastM}
   local cx,cy,r=map.width/2,map.height/2,math.min(map.width,map.height)/2-18
   local metresPerPixel=scene.rangeNm*1852/r
+  local ownLines={}
   local function line(x1,y1,x2,y2,role)
-    scene.lines[#scene.lines+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid'}
+    local target=role=='own' and ownLines or scene.lines
+    target[#target+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid',width=(role=='own' or role=='eccm' or role=='eccmdim') and 2 or 1}
   end
   local function label(text,x,y,role,width)
     scene.labels[#scene.labels+1]={text=text,x=x,y=y,role=role or 'muted',width=width}
@@ -65,25 +86,47 @@ function map.scene(snapshot, rangeNm, focus, expandName)
   label('W',cx-r-18,cy-7); label('E',cx+r+7,cy-7)
   label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-18)
   label(scene.expanded and 'EXPAND x4 / GRID N UP' or 'HSD / GRID NORTH UP',6,3,nil,250)
-  label('GREEN = PICKED / WHITE = ELIGIBLE',6,map.height-18,nil,300)
-  if scene.expanded then label(tostring(expandName):sub(1,26),6,20,'selected',360) end
+  label('GREEN JAMMED',6,map.height-18,'jammed',110)
+  label('RED BURNTHROUGH',122,map.height-18,'burnthrough',140)
+  label('AMBER ECCM',268,map.height-18,'eccm',100)
+  label('P = PICKED',374,map.height-18,nil,110)
+  if scene.expanded then label(tostring(expandName):sub(1,26),6,20,'own',360) end
 
   local ox,oy,ownOutside=project(own)
   scene.ownOutside=ownOutside
+  local ownLabel,ownProtect
   if ownOutside then
     label('OWN AIRCRAFT OUTSIDE EXPAND',6,37,'own',300)
   else
+    local dx,dy=0,-1
     if finite(own.headingDeg) then
       local a=math.rad(own.headingDeg)
-      local dx,dy=math.sin(a),-math.cos(a)
-      local tipx,tipy=ox+dx*12,oy+dy*12
-      line(tipx,tipy,ox-dx*5-dy*5,oy-dy*5+dx*5,'own')
-      line(ox-dx*5-dy*5,oy-dy*5+dx*5,ox-dx*5+dy*5,oy-dy*5-dx*5,'own')
-      line(ox-dx*5+dy*5,oy-dy*5-dx*5,tipx,tipy,'own')
+      dx,dy=math.sin(a),-math.cos(a)
+      local tipx,tipy=ox+dx*14,oy+dy*14
+      line(tipx,tipy,ox-dx*7-dy*7,oy-dy*7+dx*7,'own')
+      line(ox-dx*7-dy*7,oy-dy*7+dx*7,ox-dx*7+dy*7,oy-dy*7-dx*7,'own')
+      line(ox-dx*7+dy*7,oy-dy*7-dx*7,tipx,tipy,'own')
+      local length=42
+      if dx>0 then length=math.min(length,(map.width-6-ox)/dx)
+      elseif dx<0 then length=math.min(length,(6-ox)/dx) end
+      if dy>0 then length=math.min(length,(map.height-6-oy)/dy)
+      elseif dy<0 then length=math.min(length,(6-oy)/dy) end
+      local vx,vy=ox+dx*length,oy+dy*length
+      if length>14 then line(tipx,tipy,vx,vy,'own') end
+      ownProtect={x1=math.min(ox,vx)-18,y1=math.min(oy,vy)-18,
+                  x2=math.max(ox,vx)+18,y2=math.max(oy,vy)+18}
     else
-      line(ox-5,oy,ox+5,oy,'own'); line(ox,oy-5,ox,oy+5,'own')
+      line(ox-7,oy,ox+7,oy,'own'); line(ox,oy-7,ox,oy+7,'own')
     end
-    label('YOU',math.min(map.width-50,ox+14),math.min(map.height-35,oy+5),'own')
+    -- Place text behind the nose, with its own single-line, padding-free box.
+    local lx=dx>.25 and ox-64 or ox+18
+    local ly=dy>.25 and oy-27 or oy+12
+    lx=math.max(4,math.min(map.width-60,lx))
+    ly=math.max(4,math.min(map.height-40,ly))
+    if lx<370 and ly<65 then ly=70 end
+    ownLabel={x=lx,y=ly,w=60,h=20}
+    label('YOU',lx,ly,'own',60)
+    scene.ownship={x=ox,y=oy,headingDeg=own.headingDeg,label=ownLabel}
   end
 
   local occupied={}
@@ -96,6 +139,9 @@ function map.scene(snapshot, rangeNm, focus, expandName)
   local focused
   local function free(x,y,name)
     if x<16 or x>map.width-16 or y<70 or y>map.height-36 then return false end
+    if ownProtect and x>ownProtect.x1 and x<ownProtect.x2 and y>ownProtect.y1 and y<ownProtect.y2 then return false end
+    if ownLabel and x+15>ownLabel.x and x-15<ownLabel.x+ownLabel.w and
+        y+15>ownLabel.y and y-15<ownLabel.y+ownLabel.h then return false end
     for _,p in ipairs(occupied) do
       if p.reserved~=name and math.abs(x-p.x)<30 and math.abs(y-p.y)<30 then return false end
     end
@@ -121,7 +167,12 @@ function map.scene(snapshot, rangeNm, focus, expandName)
     end
     occupied[#occupied+1]={x=x,y=y}
     local marker={name=contact.name,x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
-      selected=contact.selected==true,rangeNm=distance,bearingDeg=(math.deg(math.atan2(e,n))+360)%360,offscale=offscale}
+      selected=contact.selected==true,jamming=contact.jamming or {state='unknown',label='NO JAM REPORT'},rangeNm=distance,bearingDeg=(math.deg(math.atan2(e,n))+360)%360,offscale=offscale}
+    if marker.jamming.state=='eccm' then
+      -- Indeterminate loading dots, not an invented probability/progress value.
+      local phase=math.floor((finite(animationTime) and animationTime or 0)*4)%3
+      for dot=0,2 do line(x-10+dot*8,y+14.5,x-6+dot*8,y+14.5,dot==phase and 'eccm' or 'eccmdim') end
+    end
     scene.markers[#scene.markers+1]=marker
     if contact.name==focus or (not focused and marker.selected) then focused=marker end
     local displaced=math.abs(x-px)>.1 or math.abs(y-py)>.1
@@ -147,13 +198,16 @@ function map.scene(snapshot, rangeNm, focus, expandName)
     for _,m in ipairs(scene.markers) do
       if x<m.x+16 and x+w>m.x-16 and y<m.y+16 and y+20>m.y-16 then return false end
     end
+    if ownProtect and x<ownProtect.x2 and x+w>ownProtect.x1 and y<ownProtect.y2 and y+20>ownProtect.y1 then return false end
+    if ownLabel and x<ownLabel.x+ownLabel.w+4 and x+w+4>ownLabel.x and
+        y<ownLabel.y+ownLabel.h+4 and y+24>ownLabel.y then return false end
     for _,b in ipairs(labels) do
       if x<b.x+b.w+4 and x+w+4>b.x and y<b.y+24 and y+24>b.y then return false end
     end
     return true
   end
   for _,marker in ipairs(priority) do
-    local text=tostring(marker.index)..' '..marker.name:sub(1,20)
+    local text=tostring(marker.index)..(marker.selected and ' P ' or ' ')..marker.name:sub(1,18)
     -- Reserve a full scaled glyph cell plus margin, rather than average
     -- character widths that can wrap short names in DCS's actual VR font.
     local w=math.min(310,#text*13+8)
@@ -164,21 +218,23 @@ function map.scene(snapshot, rangeNm, focus, expandName)
     for _,p in ipairs(candidates) do
       if clearLabel(p[1],p[2],w) then
         labels[#labels+1]={x=p[1],y=p[2],w=w}
-        label(text,p[1],p[2],marker.selected and 'selected' or 'eligible',w)
+        label(text,p[1],p[2],marker.jamming.state=='unknown' and 'eligible' or marker.jamming.state,w)
         break
       end
     end
   end
 
   if focused then
-    if not ownOutside then line(ox,oy,focused.plotX,focused.plotY,'selected') end
+    if not ownOutside then line(ox,oy,focused.plotX,focused.plotY,'focus') end
     scene.detail=string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.name,
-      focused.rangeNm,focused.bearingDeg,focused.selected and 'PICKED' or 'ELIGIBLE',focused.offscale and ' / OFF SCALE' or '')
+      focused.rangeNm,focused.bearingDeg,focused.selected and 'PICKED' or 'ELIGIBLE',focused.offscale and ' / OFF SCALE' or '')..'  |  '..focused.jamming.label
   else
     scene.detail='No eligible emitter positions.'
   end
   scene.message=string.format('%d / %d plotted%s',#scene.markers,tonumber(snapshot.total) or #scene.markers,
     (tonumber(snapshot.omitted) or 0)>0 and ' / CONTACT LIMIT' or '')
+  -- Paint ownship last, above grid lines and target bearing lines.
+  for _,item in ipairs(ownLines) do scene.lines[#scene.lines+1]=item end
   return scene
 end
 
