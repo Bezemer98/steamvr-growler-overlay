@@ -100,12 +100,13 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
 
-    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None):
+    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state"):
         session = self.requests[-1]['session']
         self.lua.globals().session = session
         self.lua.globals().reply_id = self.requests[-1]['id']
         self.lua.globals().is_ready = ready
         self.lua.globals().is_accepted = accepted
+        self.lua.globals().testMessage = message
         self.lua.globals().extraState = self.lua.table_from(status or {})
         def table(value):
             if isinstance(value,dict): return self.lua.table_from({k:table(v) for k,v in value.items()})
@@ -118,7 +119,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('''
           response={v=1,session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
-                    targets=testTargets,map=testMap,locations=testLocations,message='Live state',accepted=is_accepted}
+                    targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted}
           for key,value in pairs(extraState) do response.status[key]=value end
           incoming={'reply'}; hook.onSimulationFrame()
         ''')
@@ -178,7 +179,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('window:setSize(990,864)')
         self.assertEqual(self.lua.eval('window.width'), 792)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').skin.skinData.states.released[1].text.fontSize"), 19)
-        self.lua.execute("findButton('Reset size').click()")
+        self.lua.execute("findButton('1:1').click()")
         self.assertEqual(self.lua.eval('window.width'), 660)
         self.assertEqual(self.lua.eval('window.height'), 720)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').bounds.w"), 306)
@@ -221,7 +222,7 @@ class NativePanelLuaTests(unittest.TestCase):
 
     def test_manual_workflow_navigates_but_waits_for_server_state(self):
         self.update(status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findButton('SELECT EMITTERS').click()")
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('PICK MANUALLY').click()")
         self.assertEqual(self.requests[-1]['action'], 'targeting')
         self.assertEqual(self.requests[-1]['value'], 'MANUAL')
         self.assertTrue(self.lua.eval("findButton('PICK MANUALLY').visible"))
@@ -262,7 +263,7 @@ class NativePanelLuaTests(unittest.TestCase):
         count=len(self.requests)
         self.lua.execute("findButton('1').click()")
         self.assertEqual(len(self.requests),count)
-        self.assertTrue(any('GRID BRG 045' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any('BRG 045' in str(w['tooltip']) for _,w in self.lua.globals().widgets.items()))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.assertTrue(self.requests[-1]['map_visible'])
         self.lua.execute("findButton('OPERATE').click(); now=now+.3; hook.onSimulationFrame()")
@@ -303,18 +304,11 @@ class NativePanelLuaTests(unittest.TestCase):
             self.assertLess(math.dist(selected_endpoint,(marker['x']+marker['w']/2,marker['y']+marker['h']/2)),3)
         self.assertFalse(any(w['kind']=='Button' and str(w['text']).startswith('BG:') for _,w in self.lua.globals().widgets.items()))
 
-    def test_location_toggle_shows_inspected_transmitter_and_handles_no_terrain_conversion(self):
-        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},
-            'contacts':[{'name':'Site','northM':111000,'eastM':222000,'selected':True},
-                        {'name':'Site 2','northM':-111000,'eastM':-222000,'selected':False}]})
-        self.lua.execute("window.hotkey(); findButton('HSD').click(); findButton('COORD: OFF').click()")
-        self.assertTrue(any("N 41\u00b000.000'  E 032\u00b000.000'" in str(w['text']) for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("findMapTarget('Site 2').click()")
-        self.assertTrue(any("N 39\u00b000.000'  E 028\u00b000.000'" in str(w['text']) for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("package.loaded.terrain.convertMetersToLatLon=nil; findMapTarget('Site').click()")
-        self.assertTrue(any('DCS GRID X 111000 / Z 222000 m' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("findButton('COORD: ON').click()")
-        self.assertFalse(any('DCS GRID X' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+    def test_hsd_coordinate_control_and_bottom_readouts_are_removed(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]})
+        self.lua.execute('window.hotkey()')
+        self.assertFalse(any(w['visible'] and str(w['text']).startswith('COORD:') for _,w in self.lua.globals().widgets.items()))
+        self.assertFalse(any(w['visible'] and w['bounds']['y']>=694 for _,w in self.lua.globals().widgets.items()))
 
     def test_hsd_target_pick_waits_for_server_confirmation_and_ignores_double_click(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
@@ -352,7 +346,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findButton('EXPAND x4').click()")
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,376))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
         self.assertTrue(any(w['visible'] and '12.5 NM'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertTrue(any(w['visible'] and 'OWN AIRCRAFT OUTSIDE EXPAND'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertEqual(len(self.requests),count)
@@ -360,13 +354,13 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot['contacts'][0]['northM']+=1852
         self.update(tactical=snapshot,targets=targets,status={'unit':'Growler'})
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,376))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
         count=len(self.requests)
         self.lua.execute("findMapTarget('Neighbor').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,376))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
         count=len(self.requests)
         self.lua.execute("findButton('RETURN').click()")
         self.assertTrue(any(w['visible'] and '50 NM'==w['text'] for _,w in self.lua.globals().widgets.items()))
@@ -389,18 +383,16 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("hook.onSimulationResume(); findMapTarget('Site').click()")
         self.assertEqual(self.requests[-1]['action'],'target')
 
-    def test_jam_feedback_is_visible_on_all_tabs_without_inventing_jammed_counts(self):
-        self.update(status={'jammedSams':self.lua.table_from(['Site 291\u00b0 46nm JAMMED 8s','Neighbor 290\u00b0 45nm REACQ 3s'])})
+    def test_three_target_cards_are_visible_on_all_tabs(self):
+        reports=self.lua.table_from(['Site 291'+chr(176)+' 46nm JAMMED 8s','Neighbor 290'+chr(176)+' 45nm REACQ 3s','Third 289'+chr(176)+' 44nm BURNTHROUGH','Fourth 288'+chr(176)+' 43nm JAMMED 5s'])
+        self.update(status={'xmit':True,'jammedSams':reports})
         self.lua.execute('window.hotkey()')
         for page in ['HSD','OPERATE','EMITTERS','CONFIGURE','DISPLAY']:
             self.lua.execute(f"findButton('{page}').click()")
-            feed=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['text']=='Site 291\u00b0 46nm JAMMED 8s']
-            self.assertEqual(len(feed),1)
-            self.assertEqual(feed[0]['skin']['skinData']['states']['released'][1]['text']['color'],'0x50dfb0ff')
-        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
-        self.update(status={'jammedSams':self.lua.table_from(['MANUAL: NO TARGETS SELECTED'])})
-        self.assertTrue(any(w['visible'] and w['text']=='MANUAL: NO TARGETS SELECTED' for _,w in self.lua.globals().widgets.items()))
-        self.assertFalse(any('JAMMING 1' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+            cards=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['text'] in ['1 | Site','2 | Neighbor','3 | Third']]
+            self.assertEqual(len(cards),3)
+            self.assertEqual([w['bounds']['x'] for w in cards],[20,230,440])
+            self.assertFalse(any(w['visible'] and 'Fourth' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
 
     def test_hsd_stale_positions_and_aircraft_change_clear_expansion(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
@@ -498,3 +490,29 @@ class NativePanelLuaTests(unittest.TestCase):
     def test_coordinate_minutes_round_carry_and_southern_western_hemispheres(self):
         self.lua.execute("package.loaded.terrain.convertMetersToLatLon=function() return -12.9999999,-145.5 end; location=assert(loadfile(rendererPath))().location({northM=0,eastM=0})")
         self.assertEqual(self.lua.globals().location,"S 13"+chr(176)+"00.000'  W 145"+chr(176)+"30.000'")
+
+    def test_filters_preserve_picks_and_do_not_send_gameplay_commands(self):
+        self.update(status={'transmitterFilters':True,'targetingMode':'MANUAL'},targets=[
+            {'name':'Radar','selected':True,'rangeNm':20,'category':'EWR'},
+            {'name':'Boat','selected':False,'rangeNm':30,'category':'SEA'},
+            {'name':'Distant','selected':False,'rangeNm':61,'category':'SEA'}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        count=len(self.requests)
+        self.lua.execute("findButton('SEA').click()")
+        names=[w['_growlerEmitterTarget'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_growlerEmitterTarget']]
+        self.assertEqual(names,['Boat'])
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute("findButton('ALL').click()")
+        self.assertTrue(any(w['visible'] and 'SELECTED' in str(w['text']) and 'Radar' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('SEA').click(); now=now+.3; hook.onSimulationFrame()")
+        self.assertEqual(self.requests[-1]['map_filter'],'SEA')
+        self.assertEqual(self.requests[-1]['map_page'],1)
+
+    def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
+        self.lua.execute('window.hotkey()')
+        self.assertLess(self.lua.eval("findButton('1:1').bounds.y"),30)
+        self.assertLess(self.lua.eval("findButton('HIDE').bounds.y"),30)
+        canvas=next(w for _,w in self.lua.globals().widgets.items() if w['_mapLayer'] and w['bounds']['w']==620 and w['bounds']['h']==528)
+        self.assertTrue(canvas['visible'])
+        self.lua.execute("findButton('OPERATE').click()")
+        self.assertFalse(any(w['visible'] and w['text'] in ['SELECT EMITTERS','AUTOMATIC'] for _,w in self.lua.globals().widgets.items()))

@@ -5,25 +5,23 @@ structure. The DCS mouse, shortcut, edge resizing, relay and jammer actions are
 preserved. All existing named actions and values remain accessible.
 
 - **OPERATE:** emission readiness, transmission/stop, power, offensive/defensive
-  pod strategy, band selection and automatic/manual target selection.
+  pod strategy and band selection.
 - **EMITTERS:** a guided manual-selection flow, named emitter rows with range,
-  explicit selected state, degrees-and-decimal-minutes coordinates, selection
+  six system filters, explicit selected state, coordinates and height in FT MSL, selection
   count, page count, clear selection and a single SHOW ON F10 toggle.
 - **CONFIGURE:** loadout and coverage directions.
 - **DISPLAY:** status display, message detail and reset.
 - **HSD:** the default, larger tactical grid, direct manual target picks,
   transmitter-centered EXPAND x4 / RETURN, separate crowded hit boxes with leader
-  lines, zoom/fit, and optional transmitter coordinates. Terrain backgrounds are deferred. See [server/client map setup](TACTICAL-MAP.md).
+  lines, zoom/fit, and status tooltips. Terrain backgrounds are deferred. See [server/client map setup](TACTICAL-MAP.md).
 
 The persistent header shows slot/link readiness, emission state, heat and pod
-allocation. **TX ON / STOP** also stops transmission directly. Two live report
-rows remain visible across tabs, cycling when more reports exist. They retain
-the script's JAMMED / REACQ / BURNTHROUGH and diagnostic text. Manual picks are
-requests, distinct from reported effects. No sample contacts appear in the
-working UI. Starting transmission is unavailable during cooldown; stopping
-remains available. Selected styles follow server state. HSD effects are separate: green JAMMED,
-red BURNTHROUGH and amber loading dashes for ECCM / REACQ. A P label and cyan
-outline mark manual picks.
+allocation. Three fixed target cards span its full width, showing name, effect
+and range without rotation. The top bar contains compact 1:1 reset and HIDE
+buttons; footer buttons are removed. Target-mode selection lives in EMITTERS/HSD.
+HSD uses a taller plot with no bottom readout or coordinate toggle. Rings use 96
+segments for smoother curves. Native widget pixel density still follows DCS GUI
+rendering and the chosen panel size.
 
 The palette uses a dark surface, high-contrast text, green active controls, and
 a direct stop action and red reset confirmation. Labels replace abbreviations where space permits.

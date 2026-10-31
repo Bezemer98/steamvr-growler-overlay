@@ -1,12 +1,14 @@
 # HSD jammer panel
 
-**HSD** is the default native DCS page. Its 620 x 420 tactical plot is 47% larger
-than the previous 620 x 286 map. The compact header stays visible on every tab:
+**HSD** is the default native DCS page. Its 620 x 528 tactical plot is 26% taller
+than the previous 620 x 420 plot, using the space recovered from the footer. The compact header stays visible on every tab:
 transmit/stop, heat, offensive/defensive pod allocation, link/slot readiness and
-two live jammer reports. More than two reports rotate through the header every
-five seconds; hover either row for the full list. Reports come directly from the
-script, including JAMMED, REACQ, BURNTHROUGH and diagnostic messages. A selected
-or picked target is a request, not proof that it is being jammed.
+three fixed target cards, numbered left to right. Each occupies one third of
+the header and shows a target name, current effect and range. They do not rotate.
+Only three targets are displayed; this does not change the script's channel
+capacity. Picked targets remain named in the cards during TX-off standby.
+Reports come directly from the script, including JAMMED, REACQ and BURNTHROUGH.
+A picked target is a request, not proof that it is being jammed.
 
 ## Pick and expand a transmitter
 
@@ -45,11 +47,12 @@ A symbol with `>` is off scale relative to the current view; its real range and
 coordinates are retained. Picking an exported group still goes through the
 server's existing eligibility checks and manual-target command.
 
-**COORD: OFF / ON** shows the inspected transmitter's latitude/longitude in
-degrees and decimal minutes below the plot. If conversion is unavailable, it explicitly shows DCS local X/Z metres.
-With coordinates off, the inspected emitter's current jammer report appears
-there when provided by the script. The header's reports remain visible either
-way. Terrain backgrounds remain deferred.
+The HSD has no coordinate toggle or bottom target readout. Hover a symbol for
+its name, aircraft-relative range, bearing and effect. The plot fills the freed
+space; rings use 96 line segments each instead of 48. This improves geometry
+smoothness, while DCS still controls final VR GUI texture sampling. Resize the
+panel to allocate more native GUI pixels; no independent per-HSD supersampling
+control is exposed by this implementation.
 
 Grid north follows DCS local +X; east follows +Z. Grid bearings are not magnetic
 or geodetic true bearings. Each group uses one representative emitter from the
@@ -59,13 +62,28 @@ exported; there is no coalition-wide contact feed.
 
 ## Operate and Emitters
 
-Band selection (BOTH / S-BAND / X-BAND) is in **OPERATE**. **EMITTERS** shows a
-second coordinate line under each visible transmitter, in degrees and decimal
-minutes, for example `N 41d23.456' E 145d12.345'` (`d` is displayed as the degree
-symbol). Coordinates describe the representative emitter, not an off-scale
-symbol's clipped position. Coordinate requests are paged eight at a time so
-later emitter-list pages are not limited to the HSD's 12-contact export.
-Unavailable or stale positions are explicitly withheld.
+Band selection (BOTH / S-BAND / X-BAND) is in **OPERATE**; target-mode selection
+is only in EMITTERS and HSD. **1:1** and **HIDE** are small top-bar buttons.
+
+**EMITTERS populates with TX OFF.** The discovery path is independent of the
+transmit switch and retains the script's eligibility, line-of-sight and computed
+range checks. UI exports are additionally capped at 60 NM, including list,
+HSD and F10 positions. This display cap does not alter jamming calculations.
+
+The approved system filters are **ALL / EWR / SAM / SHORAD / SEA / OTHER**.
+Classification uses the whole group's DCS attributes and known unit families,
+never its mission-editor group name. Ships take SEA priority. Medium/long-range
+battery roles take SAM priority over SHORAD and EWR, so a battery's search radar
+stays with that battery. Short-range SAMs/radar AA take SHORAD priority over EWR.
+Standalone EWR-tagged radar groups are EWR; unknown/modded cases remain OTHER.
+Changing a filter hides rows without changing any manual target picks.
+
+Each row shows degrees-and-decimal-minutes coordinates followed by representative
+emitter height in **FT MSL**. A missing height is explicitly shown as ALT --.
+Coordinate requests use the same filter and page as the visible eight rows, so
+later pages are not limited to the HSD's 12-contact export. Unavailable or stale
+positions are withheld. Ground-coordinate fallback remains explicitly labeled
+if the client terrain conversion is unavailable.
 
 Emitters has exactly one visibility option: **SHOW ON F10: ON / OFF**. It controls
 current eligible-transmitter markers for the pilot's DCS group. It does not enable
@@ -76,8 +94,8 @@ changes. No sticky mode, marker cleanup button or RWR controls are exposed.
 ## Updating this release
 
 Update **both** the VR PC and the server hook/embedded mission adapter using the
-steps below. The F10 switch and full paged coordinate list need this release's
-server adapter and hook. Until then the F10 switch is disabled with an update
+steps below. The F10 switch, filtered coordinate pages, category metadata, height and 60 NM
+export cap need this release's server adapter and hook. Until then the F10 switch is disabled with an update
 hint; the existing HSD and jammer controls remain usable. Restart the client
 relay after updating the server. The Python TLS bridge, firewall and mission
 sandbox do not need changes. The supplied gameplay source remains an unchanged
@@ -156,7 +174,7 @@ Pick a transmitter, expand, and compare the plot center with its position. Verif
 nearby targets have separate hit boxes and leader lines preserve their real
 positions. Move the aircraft and, if possible, the transmitter: the expanded view
 follows the transmitter while range/bearing still reference the aircraft. Check
-RETURN, FIT, zoom, coordinate toggling and edge resizing, including minimum size.
+RETURN, FIT, zoom, filters, height and edge resizing, including minimum size.
 Confirm DCS retains focus and cockpit switches do not operate under the panel.
 Live DCS/VR rendering and hit-testing require this headset check; automated tests
 and sample-data previews do not replace it.

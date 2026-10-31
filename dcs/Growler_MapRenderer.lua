@@ -5,7 +5,7 @@ local function rounded(n) return math.floor(n+.5) end
 
 function renderer.new(makeStatic, base)
   local self={lines={},labels={}}
-  for i=1,192 do self.lines[i]=makeStatic() end
+  for i=1,320 do self.lines[i]=makeStatic() end
   for i=1,32 do self.labels[i]=makeStatic() end
 
   function self:hide()
@@ -70,4 +70,10 @@ function renderer.location(marker)
   end
   return string.format('DCS GRID X %.0f / Z %.0f m',marker.northM,marker.eastM)
 end
+function renderer.emitterLocation(point)
+  local height=point.heightFt
+  local altitude=type(height)=='number' and height==height and math.abs(height)<1e8 and string.format('%.0f FT MSL',height) or 'ALT --'
+  return renderer.location(point)..' / '..altitude
+end
+
 return renderer

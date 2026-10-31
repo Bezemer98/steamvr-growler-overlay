@@ -1,5 +1,5 @@
 -- HSD geometry. DCS local +X is grid north and +Z is grid east.
-local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=420,markerSize=26}
+local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=528,markerSize=26}
 local function finite(value)
   return type(value)=='number' and value==value and math.abs(value)<1e10
 end
@@ -24,6 +24,15 @@ function map.jamming(reports,name)
     end
   end
   return {state='unknown',label='NO JAM REPORT'}
+end
+
+function map.report(report)
+  if type(report)~='string' then return nil end
+  local name,bearing,range=report:match('^(.-) (%d%d%d)[^%d%s]+ (%d+)nm')
+  if not name then return nil end
+  local result=map.jamming({report},name)
+  result.name=name; result.bearingDeg=tonumber(bearing); result.rangeNm=tonumber(range)
+  return result
 end
 
 function map.fit(snapshot)
@@ -74,8 +83,8 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
     return cx+e/metresPerPixel*ratio,cy-n/metresPerPixel*ratio,distance>scene.rangeNm*1852
   end
   for _,fraction in ipairs({0.5,1}) do
-    for i=0,47 do
-      local a,b=i*math.pi/24,(i+1)*math.pi/24
+    for i=0,95 do
+      local a,b=i*math.pi/48,(i+1)*math.pi/48
       line(cx+math.sin(a)*r*fraction,cy-math.cos(a)*r*fraction,
            cx+math.sin(b)*r*fraction,cy-math.cos(b)*r*fraction)
     end
@@ -233,6 +242,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
   end
   scene.message=string.format('%d / %d plotted%s',#scene.markers,tonumber(snapshot.total) or #scene.markers,
     (tonumber(snapshot.omitted) or 0)>0 and ' / CONTACT LIMIT' or '')
+  label(string.format('%d / %d contacts',#scene.markers,tonumber(snapshot.total) or #scene.markers),map.width-165,3,'muted',160)
   -- Paint ownship last, above grid lines and target bearing lines.
   for _,item in ipairs(ownLines) do scene.lines[#scene.lines+1]=item end
   return scene

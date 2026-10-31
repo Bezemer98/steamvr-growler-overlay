@@ -32,6 +32,15 @@ class ConnectionTests(unittest.TestCase):
         thread.join(6)
         self.assertEqual(self.received[1],b'REQ|1|MAP|PAGE|3\n')
 
+    def test_filtered_page_is_transmitted_as_an_allowlisted_map_action(self):
+        port,thread=self.start_server()
+        client=BridgeClient('127.0.0.1',port,self.settings['token'],cert_sha256=self.settings['cert_sha256'])
+        self.addCleanup(client.close)
+        client.connect()
+        self.assertEqual(client.request('MAP','PAGE_EWR','3'),{'ready':True})
+        thread.join(6)
+        self.assertEqual(self.received[1],b'REQ|1|MAP|PAGE_EWR|3\n')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(self.temp.cleanup)

@@ -70,3 +70,13 @@ disables only coordinate paging for that connection, preserving normal HSD.
 `SET f10_markers ON/OFF` controls current eligible-emitter marks for the player's
 group. STATUS returns `f10Markers`. This does not enable RWR messages or sticky
 markers. Marks owned by another player's unit are not removed by this command.
+
+## Filtered coordinates and metadata
+
+`MAP|PAGE_EWR|n`, `PAGE_SAM`, `PAGE_SHORAD`, `PAGE_SEA`, and `PAGE_OTHER` select
+an approved category before paging. Plain `PAGE` selects ALL. The hook validates
+the enum and numeric page before constructing the authenticated mission call.
+STATUS advertises `transmitterFilters: true`; list entries include `category`.
+The native relay matches both page and category when returning cached positions.
+Position contacts include `heightFt` when the DCS world point has a valid height.
+UI exports use a 60 NM range cap without requiring transmission to be enabled.

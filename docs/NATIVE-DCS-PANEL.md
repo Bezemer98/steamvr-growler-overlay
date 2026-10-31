@@ -10,7 +10,7 @@ DCS's VR GUI sizing/placement, rather than the old world-space board transform.
 Drag any edge or corner to scale the panel proportionally, including buttons,
 labels and text. Horizontal and vertical edges both control the overall scale;
 the panel keeps its aspect ratio. Size is bounded between 60% and 180% of the
-default. **Reset size** restores the default without issuing a jammer command.
+default. **1:1** in the top bar restores the default without issuing a jammer command.
 The size applies to the current DCS session; reopening the panel keeps it, while
 restarting DCS restores the default. Hidden panels have no active resize handles.
 
@@ -114,8 +114,10 @@ requires rerunning the client installer and restarting DCS. The optional
 `test_dcs_dialog_loader.py` check uses installed DCS loader files; set
 `GROWLER_DCS_ROOT` to your installation path to run it on another machine.
 
-HSD uses the clean tactical grid and offers **COORD: OFF / ON**.
+HSD uses the larger clean tactical grid without a footer readout or coordinate toggle.
 Terrain backgrounds are deferred. Update the server hook and mission adapter for the F10 switch and paged
 transmitter coordinates. Band selection is in OPERATE; EMITTERS contains
-degrees-and-decimal-minutes positions and the single SHOW ON F10 toggle.
+six system filters, positions plus FT MSL height, and the single SHOW ON F10 toggle.
 See [tactical map details](TACTICAL-MAP.md).
+
+The UI list/export range is capped at 60 NM and still updates with TX OFF.

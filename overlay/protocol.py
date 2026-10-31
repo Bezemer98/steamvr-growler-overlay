@@ -89,10 +89,10 @@ class BridgeClient:
         sequence = self._sequence
         if kind == "SET":
             line = f"REQ|{sequence}|SET|{quote(action, safe='')}|{quote(value, safe='')}\n"
-        elif kind == "MAP" and action == "PAGE":
+        elif kind == "MAP" and action in {"PAGE", "PAGE_EWR", "PAGE_SAM", "PAGE_SHORAD", "PAGE_SEA", "PAGE_OTHER"}:
             if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 1000:
                 raise BridgeError("Invalid coordinate page")
-            line = f"REQ|{sequence}|MAP|PAGE|{int(value)}\n"
+            line = f"REQ|{sequence}|MAP|{action}|{int(value)}\n"
         elif kind in ("STATUS", "TARGETS", "MAP"):
             line = f"REQ|{sequence}|{kind}\n"
         else:

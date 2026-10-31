@@ -118,7 +118,9 @@ class NativePanelRelay:
                 self._map_wanted_at = time.monotonic()
                 page = req.get("map_page", 0)
                 page = page if type(page) is int and 0 <= page <= 1000 else 0
-                self.worker.set_map_page(page)
+                category=req.get("map_filter", "ALL")
+                category=category if isinstance(category,str) and category in {"ALL","EWR","SAM","SHORAD","SEA","OTHER"} else "ALL"
+                self.worker.set_map_page(page,category)
                 self.worker.set_map_enabled(True)
             if type(req.get("ui_ready")) is bool:
                 report = (req["ui_ready"], str(req.get("ui_error", ""))[:500])
@@ -157,6 +159,7 @@ class NativePanelRelay:
                         "targets": self.targets if fresh else [], "message": self.message,
                         "accepted": accepted,
                         "locations": self._locations if fresh and self._locations.get("page") == req.get("map_page") and
+                            self._locations.get("filter","ALL") == req.get("map_filter","ALL") and
                             (not self._locations.get("available") or self._locations.get("unit") == self.status.get("unit")) and
                             time.monotonic()-self._locations_time <= 4.0 else
                             {"available": False, "message": "Waiting for transmitter coordinates"},

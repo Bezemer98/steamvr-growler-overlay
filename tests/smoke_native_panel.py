@@ -15,7 +15,8 @@ from overlay.worker import NetworkWorker
 from overlay.protocol import BridgeError
 
 old_server='--old-server' in sys.argv
-coordinates='--coordinates' in sys.argv
+filtered='--filter' in sys.argv
+coordinates='--coordinates' in sys.argv or filtered
 
 
 class Remote:
@@ -32,12 +33,12 @@ class Remote:
             Remote.xmit = value == 'ON'
             return {'ok': True, 'message': 'Applied'}
         if kind == 'STATUS':
-            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke','transmitterLocations':coordinates}
+            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke','transmitterLocations':coordinates,'transmitterFilters':filtered}
         if kind=='MAP':
             Remote.map_attempts+=1
             if old_server: raise BridgeError('Unsupported request')
             if Remote.map_attempts==1: raise BridgeError('Map temporarily unavailable')
-            return {'available':True,'page':int(value) if action=='PAGE' else 0,'unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
+            return {'available':True,'page':int(value) if action.startswith('PAGE') else 0,'filter':action[5:] if action.startswith('PAGE_') else 'ALL','unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
         return []
 
 
@@ -66,7 +67,7 @@ def tick():
     if relay.status.get('ready') and not sent:
         kind, sent = 'set', True
     client.sendto(json.dumps({'v':1,'token':'a'*64,'session':'smoke','id':sequence,
-                             'kind':kind,'action':'xmit','value':'ON','map_visible':True,'map_page':2 if coordinates else 0}).encode(), endpoint)
+                             'kind':kind,'action':'xmit','value':'ON','map_visible':True,'map_page':2 if coordinates else 0,'map_filter':'EWR' if filtered else 'ALL'}).encode(), endpoint)
     for _ in range(16):
         try:
             raw, address = client.recvfrom(60000)

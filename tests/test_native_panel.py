@@ -132,10 +132,11 @@ class NativeRelayTests(unittest.TestCase):
         self.relay.map_received({'available':True,'unit':'Alpha','page':0,'contacts':[]})
         self.relay.map_received({'available':True,'unit':'Alpha','page':2,'contacts':[{'name':'Site'}]})
         result=self.call(map_visible=True,map_page=2)
-        self.worker.set_map_page.assert_called_with(2)
+        self.worker.set_map_page.assert_called_with(2,"ALL")
         self.assertTrue(result['map']['available'])
         self.assertEqual(result['locations']['contacts'][0]['name'],'Site')
         self.assertFalse(self.call(map_page=1)['locations']['available'])
+        self.assertFalse(self.call(map_page=2,map_filter='SEA')['locations']['available'])
         self.relay._locations_time=time.monotonic()-5
         self.assertFalse(self.call(map_page=2)['locations']['available'])
         self.relay.status_received({'ready':True,'unit':'Bravo'})

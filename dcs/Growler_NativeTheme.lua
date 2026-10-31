@@ -17,6 +17,7 @@ end
 function theme.skin(kind, role, selected)
   role = role or (kind=='Button' and 'button' or 'body')
   local isButton = kind=='Button'
+  local isCard = role:sub(1,5)=='card_'
   local isTrack = role:sub(1,6)=='track_'
   local isMap = role:sub(1,3)=='map'
   local size = ({title=23,compactTitle=18,feed=12,feedgood=12,feedwarning=12,badgegood=12,badgewarning=12,pending=13,section=14,muted=12,status=16,good=16,warning=16,body=14,button=14,tab=14,primary=16,danger=15})[role] or 14
@@ -29,6 +30,13 @@ function theme.skin(kind, role, selected)
   if role=='mapmuted' then color=colors.muted end
   if role=='good' or role=='feedgood' or role=='badgegood' then color=colors.accent end
   if role=='warning' or role=='feedwarning' or role=='badgewarning' or role=='pending' then color=colors.warning end
+  if isCard then
+    size=12
+    if role=='card_jammed' then color=colors.accent
+    elseif role=='card_eccm' then color=colors.warning
+    elseif role=='card_burnthrough' then color=colors.danger end
+  end
+  if role=='mini' then size=12 end
   local fill, border = colors.surface, colors.border
   if role=='primary' then fill=colors.selected; color=colors.accent end
   if role=='danger' then fill=colors.dangerFill; color=colors.danger end
@@ -52,6 +60,8 @@ function theme.skin(kind, role, selected)
     if isButton then
       data.bkg=background(disabled and not isTrack and '0x17212aff' or (hover and colors.hover or fill),
                           disabled and not isTrack and '0x293944ff' or (pressed and colors.accent or border))
+    elseif isCard then
+      data.bkg=background(colors.surface,colors.surface)
     elseif role=='plot' then
       data.bkg=background('0x0b1219ff',colors.border)
     elseif role=='status' or role=='good' or role=='warning' then
@@ -60,8 +70,8 @@ function theme.skin(kind, role, selected)
     return {data}
   end
   return {version=1,skinData={type=kind,
-    params={insets={left=(isMap or isTrack) and 0 or 2,right=(isMap or isTrack) and 0 or 2,top=(isMap or isTrack) and 0 or 2,bottom=(isMap or isTrack) and 0 or 2},
-      textWrapping=not (isMap or isTrack),textLineHeight=0},
+    params={insets={left=(isMap or isTrack or isCard) and 0 or 2,right=(isMap or isTrack or isCard) and 0 or 2,top=(isMap or isTrack or isCard) and 0 or 2,bottom=(isMap or isTrack or isCard) and 0 or 2},
+      textWrapping=not (isMap or isTrack or isCard),textLineHeight=0},
     states={released=state(false),disabled=state(true),hover=state(false,true),
             pressed=state(false,false,true),focused={}}}}
 end

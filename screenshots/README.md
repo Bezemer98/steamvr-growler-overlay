@@ -14,3 +14,7 @@ The original PNGs are 660 x 720 pixels; overview.png shows all six views.
 - [DISPLAY](06-display.png)
 
 Regenerate the source views with `python docs/render_native_ui.py` (requires PySide6 and lupa).
+
+## Revised UI
+
+[Open the revised previews](revised/README.md). The annotated originals above are preserved.

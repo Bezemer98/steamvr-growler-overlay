@@ -1822,6 +1822,57 @@ local function vrFindPlayer(playerName)
   return nil
 end
 
+-- UI discovery stays independent of TX state; range limits affect exports only.
+local function vrSystemCategory(gm)
+  local units=gm.units or {gm.bestUnit}
+  local ok,all=pcall(function() return gm.bestUnit:getGroup():getUnits() end)
+  if ok and type(all)=="table" and #all>0 then units=all end
+  local sam,short,ewr=false,false,false
+  local function attr(u,name)
+    local valid,value=pcall(function() return u:hasAttribute(name) end)
+    return valid and value==true
+  end
+  for _,u in ipairs(units) do
+    local ship,category=pcall(function() return u:getGroup():getCategory() end)
+    if ship and Group and Group.Category and category==Group.Category.SHIP then return "SEA" end
+    local named,tn=pcall(function() return u:getTypeName() end)
+    tn=named and string.upper(tostring(tn)) or ""
+    local isShort=attr(u,"SR SAM") or attr(u,"AAA")
+    for _,family in ipairs({"TOR ","TOR9","OSA ","OSA9","PANTSIR","TUNGUSKA","SHILKA","ZSU-23","ROLAND","RAPIER","CROTALE","AVENGER","SA-15","SA-19","SA-22"}) do
+      if tn:find(family,1,true) then isShort=true end
+    end
+    if isShort then short=true end
+    if attr(u,"MR SAM") or attr(u,"LR SAM") then sam=true end
+    for _,family in ipairs({"PATRIOT","S-300","S-400","BUK","KUB","HAWK","NASAMS","SA-6","SA-10","SA-11","SA-20","SA-21"}) do
+      if tn:find(family,1,true) then sam=true end
+    end
+    if not isShort and (attr(u,"SAM TR") or attr(u,"SAM STR")) then sam=true end
+    if attr(u,"EWR") then ewr=true end
+  end
+  if sam then return "SAM" end
+  if short then return "SHORAD" end
+  if ewr then return "EWR" end
+  return "OTHER"
+end
+local function vrUiGroups(unit,st)
+  local out={}
+  for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
+    local range=tonumber(gm.minRangeNm)
+    if not range then
+      local ok,value=pcall(function()
+        local a,b=unit:getPoint(),gm.bestUnit:getPoint()
+        return math.sqrt((a.x-b.x)^2+(a.z-b.z)^2)/1852
+      end)
+      if ok then range=value end
+    end
+    if range and range==range and range>=0 and range<=60 then
+      gm.uiCategory=vrSystemCategory(gm)
+      out[name]=gm
+    end
+  end
+  return out
+end
+
 local function vrResult(ok,message)
   return vrJson({ok=ok==true,message=tostring(message or "")})
 end
@@ -1841,7 +1892,7 @@ local function vrRefreshF10(unit,st)
   if not okGroup or type(groupId)~="number" then vrClearF10(st); return end
   local visible={}
   st.vrF10Markers=st.vrF10Markers or {}
-  for name,group in pairs(emitterGroupMapForJammer(unit,st)) do
+  for name,group in pairs(vrUiGroups(unit,st)) do
     local valid,point=pcall(function() return group.bestUnit:getPoint() end)
     if valid and type(point)=="table" and type(point.x)=="number" and type(point.z)=="number" and
         point.x==point.x and point.z==point.z and math.abs(point.x)<1e9 and math.abs(point.z)<1e9 then
@@ -1963,7 +2014,7 @@ local function vrStatus(playerName)
   computeAllocation(st)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
-    f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,
+    f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
     messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
@@ -1972,10 +2023,10 @@ local function vrStatus(playerName)
     jammedSams=st.jammedSams or {},targets={},
   }
   if st.targetingMode=="MANUAL" then
-    local targetMap=emitterGroupMapForJammer(unit,st)
+    local targetMap=vrUiGroups(unit,st)
     local targetList=sortedGroupsForMenu(targetMap,st)
     for _,target in ipairs(targetList) do
-      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected}
+      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory}
     end
   end
   return vrJson(status)
@@ -1984,11 +2035,11 @@ end
 local function vrTargets(playerName)
   local unit,st=vrFindPlayer(playerName)
   if not unit then return vrJson({}) end
-  local targetMap=emitterGroupMapForJammer(unit,st)
+  local targetMap=vrUiGroups(unit,st)
   local targetList=sortedGroupsForMenu(targetMap,st)
   local out={}
   for _,target in ipairs(targetList) do
-    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected}
+    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory}
   end
   return vrJson(out)
 end
@@ -1999,10 +2050,12 @@ local function vrMapPoint(object)
   if not ok or type(point)~="table" then return nil end
   local x,z=point.x,point.z
   if type(x)~="number" or type(z)~="number" or x~=x or z~=z or math.abs(x)>1e9 or math.abs(z)>1e9 then return nil end
-  return {northM=math.floor(x+0.5),eastM=math.floor(z+0.5)}
+  local result={northM=math.floor(x+0.5),eastM=math.floor(z+0.5)}
+  if type(point.y)=="number" and point.y==point.y and math.abs(point.y)<1e7 then result.heightFt=math.floor(point.y/0.3048+0.5) end
+  return result
 end
 
-local function vrMap(playerName,page)
+local function vrMap(playerName,page,filter)
   local unit,st=vrFindPlayer(playerName)
   if not unit then return vrJson({available=false,message="No active Growler slot"}) end
   local own=vrMapPoint(unit)
@@ -2016,11 +2069,15 @@ local function vrMap(playerName,page)
   end
   -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
   -- position feed or gameplay calculations are added to the UI adapter.
-  local eligible=emitterGroupMapForJammer(unit,st)
-  local list=sortedGroupsForMenu(eligible,st)
+  local eligible=vrUiGroups(unit,st)
   page=type(page)=="number" and page%1==0 and page>=1 and page<=1000 and page or 0
+  filter=({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] and filter or "ALL"
+  if page and page>0 and filter~="ALL" then
+    for name,gm in pairs(eligible) do if gm.uiCategory~=filter then eligible[name]=nil end end
+  end
+  local list=sortedGroupsForMenu(eligible,st)
   local result={version=1,available=true,unit=st.unitName,time=timer.getTime(),
-                ownship=own,contacts={},total=#list,omitted=#list,page=page}
+                ownship=own,contacts={},total=#list,omitted=#list,page=page,filter=filter}
   local first=page>0 and (page-1)*8+1 or 1
   local last=page>0 and math.min(#list,first+7) or #list
   for index=first,last do
@@ -2028,7 +2085,7 @@ local function vrMap(playerName,page)
     local group=eligible[entry.groupName]
     local point=vrMapPoint(group and group.bestUnit)
     if point and #result.contacts<12 then
-      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true}
+      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true,category=group.uiCategory,heightFt=point.heightFt}
       result.contacts[#result.contacts+1]=contact
       result.omitted=#list-#result.contacts
       if #vrJson(result)>3800 then

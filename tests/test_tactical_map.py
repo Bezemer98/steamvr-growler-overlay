@@ -20,11 +20,11 @@ class TacticalGeometryTests(unittest.TestCase):
         markers={v.name:v for v in scene.markers.values()}
         north,east=markers['North'],markers['East']
         self.assertEqual(north.plotX,310)
-        self.assertLess(north.plotY,210)
+        self.assertLess(north.plotY,264)
         self.assertEqual(north.rangeNm,25)
         self.assertEqual(north.bearingDeg,0)
         self.assertGreater(east.plotX,310)
-        self.assertEqual(east.plotY,210)
+        self.assertEqual(east.plotY,264)
         self.assertEqual(east.bearingDeg,90)
 
     def test_moving_ownship_changes_relative_target_location(self):
@@ -62,12 +62,12 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(expanded.center.eastM,1852*20)
         self.assertEqual(expanded.rangeNm,12.5)
         self.assertEqual(expanded.focused.plotX,310)
-        self.assertEqual(expanded.focused.plotY,210)
+        self.assertEqual(expanded.focused.plotY,264)
         self.assertAlmostEqual(expanded.focused.rangeNm,normal.focused.rangeNm)
         self.assertAlmostEqual(expanded.focused.bearingDeg,normal.focused.bearingDeg)
         self.assertTrue(expanded.ownOutside)
         other=expanded.markers[2]
-        self.assertAlmostEqual(210-other.plotY,192/12.5)
+        self.assertAlmostEqual(264-other.plotY,246/12.5)
         self.assertFalse(self.map.scene(snapshot,50,'Anchor','Gone').expanded)
 
     def test_twelve_coincident_contacts_have_distinct_hit_boxes_and_real_anchors(self):
@@ -76,15 +76,15 @@ class TacticalGeometryTests(unittest.TestCase):
         markers=list(scene.markers.values())
         self.assertEqual(len(markers),12)
         for i,marker in enumerate(markers):
-            self.assertEqual((marker.plotX,marker.plotY),(310,210))
+            self.assertEqual((marker.plotX,marker.plotY),(310,264))
             self.assertEqual((marker.northM,marker.eastM),(185200,18520))
             self.assertGreaterEqual(marker.x,16)
             self.assertLessEqual(marker.x,604)
             for other in markers[:i]:
                 self.assertTrue(abs(marker.x-other.x)>=30 or abs(marker.y-other.y)>=30)
         anchor=next(m for m in markers if m.name=='Target 11')
-        self.assertEqual((anchor.x,anchor.y),(310,210))
-        self.assertLessEqual(len(scene.lines),144)
+        self.assertEqual((anchor.x,anchor.y),(310,264))
+        self.assertLessEqual(len(scene.lines),320)
         self.assertLessEqual(len(scene.labels),32)
 
 
@@ -127,6 +127,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         sorting=source[source.index('local function sortedGroupsForMenu'):source.index('\nlocal function ',source.index('local function sortedGroupsForMenu')+1)]
+        targetsApi=source[source.index('local function vrTargets'):source.index('local function vrMapPoint')]
         adapter=source[source.index('local function vrMapPoint'):source.index('GROWLER_AEA_VR_API=')]
         self.lua.execute('''
           NAME_PREFIX='[EA-18G]'; timer={getTime=function() return 100 end}
@@ -146,7 +147,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           emitterGroupMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
           eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
           eligible['[EA-18G] Bravo']={Private={groupName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
-        '''+helpers+'\n'+sorting+'\n'+adapter+'\ngetMap=vrMap')
+        '''+helpers+'\n'+sorting+'\n'+targetsApi+'\n'+adapter+'\ngetMap=vrMap; getTargets=vrTargets')
 
     def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
         alpha=json.loads(self.lua.globals().getMap('Alpha'))
@@ -170,7 +171,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           for i=1,100 do
             local name=string.rep('Long emitter name ',5)..i
             eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1852,0)}
-            if i==100 then AEA.jammers['[EA-18G] Alpha'].manualTargets[name]=true end
+            if i==59 then AEA.jammers['[EA-18G] Alpha'].manualTargets[name]=true end
           end
         ''')
         raw=self.lua.globals().getMap('Alpha')
@@ -178,7 +179,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertLessEqual(len(raw.encode()),3800)
         self.assertLessEqual(len(result['contacts']),12)
         self.assertTrue(result['contacts'][0]['selected'])
-        self.assertEqual(result['omitted'],100-len(result['contacts']))
+        self.assertEqual(result['omitted'],60-len(result['contacts']))
 
     def test_original_gameplay_source_is_still_an_unchanged_prefix(self):
         self.assertTrue(Path('dcs/Growler_AEA_Script.lua').read_bytes().startswith(
@@ -190,3 +191,40 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual(page['page'],3)
         self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(17,25)])
         self.assertLess(len(json.dumps(page)),3800)
+
+    def test_display_range_is_60_nm_and_discovery_works_with_tx_off(self):
+        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.minRangeNm=60; eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=60.01,bestUnit=makeUnit(nil,120000,2000)}")
+        targets=json.loads(self.lua.globals().getTargets('Alpha'))
+        self.assertEqual([t['name'] for t in targets],['Site'])
+        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=true")
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),targets)
+
+    def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
+        self.lua.execute("""
+          Group={Category={SHIP=3}}
+          function typed(kind,attributes,category)
+            local unit=makeUnit(nil,19520,2000)
+            unit.getTypeName=function() return kind end
+            unit.hasAttribute=function(self,name) return attributes[name]==true end
+            unit.getGroup=function() return {getCategory=function() return category or 2 end} end
+            return unit
+          end
+          eligible['[EA-18G] Alpha']={
+            MisleadingSeaName={groupName='MisleadingSeaName',minRangeNm=1,bestUnit=typed('Mod radar',{})},
+            Ship={groupName='Ship',minRangeNm=2,bestUnit=typed('Ship',{},3)},
+            Short={groupName='Short',minRangeNm=3,bestUnit=typed('Tor 9A331',{})},
+            Battery={groupName='Battery',minRangeNm=4,bestUnit=typed('Radar',{['LR SAM']=true})},
+            Early={groupName='Early',minRangeNm=5,bestUnit=typed('Radar',{EWR=true})}}
+          local battery=eligible['[EA-18G] Alpha'].Battery.bestUnit
+          battery.getGroup=function() return {getUnits=function() return {battery,typed('Early',{EWR=true})} end,getCategory=function() return 2 end} end
+        """)
+        categories={t['name']:t['category'] for t in json.loads(self.lua.globals().getTargets('Alpha'))}
+        self.assertEqual(categories,{'MisleadingSeaName':'OTHER','Ship':'SEA','Short':'SHORAD','Battery':'SAM','Early':'EWR'})
+        filtered=json.loads(self.lua.globals().getMap('Alpha',1,'EWR'))
+        self.assertEqual(filtered['filter'],'EWR')
+        self.assertEqual([c['name'] for c in filtered['contacts']],['Early'])
+
+    def test_transmitter_height_is_exported_in_feet_msl(self):
+        self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getPoint=function() return {x=19520,y=30.48,z=2000} end")
+        snapshot=json.loads(self.lua.globals().getMap('Alpha',1,'ALL'))
+        self.assertEqual(snapshot['contacts'][0]['heightFt'],100)

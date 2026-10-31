@@ -16,10 +16,10 @@ local function boot()
   local session = tostring(socket.gettime())
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
-  local window, statusLabel, messageLabel, emitterLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
+  local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
-  local tactical, mapOverlay, mapMessage, mapDetail, mapRangeLabel, mapFitButton, mapRenderer
-  local hsd={pending={},rangeIndex=4,location=false}
+  local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer
+  local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={}}
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
@@ -53,7 +53,7 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown and (page=='MAP' or page=='EMITTERS'),map_page=page=='EMITTERS' and targetPage or 0}
+                     map_visible=shown and (page=='MAP' or page=='EMITTERS'),map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -87,8 +87,9 @@ local function boot()
     if mapOverlay then mapOverlay:hide() end
     for _, entry in ipairs(groups) do
       local visible=shown and (entry.page == nil or entry.page == page)
-      if entry.targetIndex then visible=visible and targets[(targetPage-1)*8+entry.targetIndex]~=nil end
-      if entry.empty then visible=visible and #targets==0 end
+      if entry.targetIndex then visible=visible and (hsd.filtered or targets)[(targetPage-1)*8+entry.targetIndex]~=nil end
+      if entry.hideOnHsd then visible=visible and page~='MAP' end
+      if entry.empty then visible=visible and #(hsd.filtered or targets)==0 end
       if entry.mapMarker or entry.mapDynamic then visible=false end
       entry.item:setVisible(visible)
     end
@@ -158,6 +159,7 @@ local function boot()
       end
       send('set', action, value)
       messageLabel:setText('Command sent; waiting for server')
+      hsd.notice='Command sent; waiting for server'; hsd.noticeUntil=socket.gettime()+5
       return true
     end
     return false
@@ -199,7 +201,7 @@ local function boot()
   end
 
   renderMap=function()
-    if not tactical or not mapMessage then return end
+    if not tactical or not hsd.mapNote then return end
     if not shown or page~='MAP' then return end
     for _,button in ipairs(mapButtons) do button:setVisible(false) end
     local selected=false
@@ -230,29 +232,17 @@ local function boot()
     hsd.modeButton:setText(manual and 'MANUAL PICK' or 'AUTO TARGET')
     hsd.modeButton:setEnabled(ready and not paused)
     style(hsd.modeButton,'button',manual)
-    local hint=manual and 'Click target to pick / release' or 'Press AUTO TARGET to enable manual picks'
-    mapMessage:setText(scene.available and (scene.message..'  |  '..hint) or scene.message)
-    mapDetail:setText(scene.detail or 'Select a transmitter, then EXPAND x4 to inspect nearby contacts.')
     if mapOverlay then
       local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
       if not drawn then
         mapOverlay:hide()
         local message='HSD drawing failed: '..tostring(drawError):sub(1,160)
         if message~=mapError then log.write('GrowlerNativePanel',log.ERROR,message) end
-        mapError=message; mapMessage:setText(message)
+        mapError=message
       else mapError=nil end
     end
-    hsd.locationButton:setText(hsd.location and 'COORD: ON' or 'COORD: OFF')
-    style(hsd.locationButton,'button',hsd.location)
-    if scene.focused then
-      local detail=scene.detail
-      local report=scene.focused.jamming.report
-      if hsd.pending[scene.focused.name] then detail=detail..' / PENDING' end
-      if hsd.location then detail=detail..'\n'..mapRenderer.location(scene.focused)
-      elseif report then detail=detail..'\n'..report end
-      mapDetail:setText(detail)
-      if mapDetail.setTooltipText then mapDetail:setTooltipText(report or 'Picked targets are requests; live jam reports show their current effect.') end
-    end
+    hsd.mapNote:setText(mapError or scene.message)
+    hsd.mapNote:setVisible(not scene.available or mapError~=nil)
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
@@ -267,7 +257,7 @@ local function boot()
       button:setVisible(true)
       button:setEnabled(ready and not paused and not pending)
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
-      if button.setTooltipText then button:setTooltipText(marker.name..' / '..marker.jamming.label..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
+      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.name,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
     end
   end
 
@@ -298,10 +288,24 @@ local function boot()
       local active=current==entry.value and not (entry.action=='xmit' and entry.value=='OFF')
       style(entry.item,entry.role,active)
     end
-    targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#targets / 8))))
+    if not state.transmitterFilters then hsd.filter='ALL' end
+    hsd.filtered={}
+    for _,target in ipairs(targets) do
+      local category=target.category or 'OTHER'
+      if (not tonumber(target.rangeNm) or tonumber(target.rangeNm)<=60) and (hsd.filter=='ALL' or category==hsd.filter) then
+        hsd.filtered[#hsd.filtered+1]=target
+      end
+    end
+    local visibleTargets=hsd.filtered
+    for name,button in pairs(hsd.filterButtons) do
+      button:setEnabled(ready and (name=='ALL' or state.transmitterFilters==true))
+      style(button,'button',name==hsd.filter)
+      if button.setTooltipText then button:setTooltipText(state.transmitterFilters and ('Show '..name..' systems within 60 NM') or 'Update server mission adapter for system categories and the 60 NM export limit.') end
+    end
+    targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#visibleTargets / 8))))
     local positions={}
     local locationData=hsd.locations or {}
-    if locationData.available and locationData.page==targetPage then
+    if locationData.available and locationData.page==targetPage and (locationData.filter or 'ALL')==hsd.filter then
       for _,point in ipairs(locationData.contacts or {}) do positions[point.name]=point end
     elseif not state.transmitterLocations and mapData.available then
       for _,point in ipairs(mapData.contacts or {}) do positions[point.name]=point end
@@ -311,11 +315,11 @@ local function boot()
     style(hsd.f10Button,'button',state.f10Markers==true)
     if hsd.f10Button.setTooltipText then hsd.f10Button:setTooltipText(state.f10Available and 'Show current transmitters on F10. No sticky markers or RWR messages.' or 'Update server mission adapter for F10 visibility.') end
     for i, button in ipairs(targetButtons) do
-      local target = targets[(targetPage-1)*8+i]
+      local target = visibleTargets[(targetPage-1)*8+i]
       local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')) or ''
       if target then
-        text=text..'\n'..(positions[target.name] and mapRenderer.location(positions[target.name]) or
+        text=text..'\n'..(positions[target.name] and mapRenderer.emitterLocation(positions[target.name]) or
           (state.transmitterLocations and 'Coordinates updating...' or 'Coordinates require updated server hook and mission adapter'))
       end
       button._growlerEmitterTarget=target and target.name or nil
@@ -324,17 +328,19 @@ local function boot()
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',target and target.selected==true)
     end
-    emptyLabel:setVisible(shown and page=='EMITTERS' and #targets==0)
+    emptyLabel:setText(#targets>0 and ('No '..hsd.filter..' emitters match this filter. Choose ALL to see other systems.') or 'No emitters available within 60 NM. Discovery continues with TX off.')
+    emptyLabel:setVisible(shown and page=='EMITTERS' and #visibleTargets==0)
     previousButton:setEnabled(targetPage>1)
-    nextButton:setEnabled(targetPage*8<#targets)
-    selectionLabel:setText(string.format('%d emitters  |  %d selected  |  Page %d / %d',
-      #targets,selectedCount,targetPage,math.max(1,math.ceil(#targets/8))))
-    selectionHint:setText(state.targetingMode=='MANUAL' and 'Click an emitter to select or deselect it.'
+    nextButton:setEnabled(targetPage*8<#visibleTargets)
+    selectionLabel:setText(string.format('%d shown / %d within 60 NM  |  %d picked  |  %d / %d',
+      #visibleTargets,#targets,selectedCount,targetPage,math.max(1,math.ceil(#visibleTargets/8))))
+    selectionHint:setText(state.targetingMode=='MANUAL' and 'Filter changes visibility only. Picked targets remain selected.'
       or 'Automatic targeting is active. Choose PICK MANUALLY to select specific emitters.')
     statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
-    contextLabel:setText(ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
-      or 'Connect to the server and occupy your Growler slot.')
+    contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
+      or 'Connect to the server and occupy your Growler slot.'))
+    if contextLabel.setTooltipText then contextLabel:setTooltipText(hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and string.format('COOLDOWN  %.0fs',cooling)
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
@@ -344,23 +350,34 @@ local function boot()
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
     allocationLabel:setText(ready and string.format('PODS %s ATTACK / %s PROTECT',tostring(state.offPods or 0),tostring(state.defPods or 0))
       or 'PODS  --')
-    local jammed = state.jammedSams or {}
-    local function feed(item,line)
-      item:setText(line)
-      local role=line:find(' JAMMED ',1,true) and 'feedgood' or
-        ((line:find(' REACQ ',1,true) or line:find('BURNTHROUGH',1,true)) and 'feedwarning' or 'feed')
-      style(item,role,false)
-      if item.setTooltipText then item:setTooltipText(table.concat(jammed,'\n')) end
+    local reports={}
+    for _,report in ipairs(state.jammedSams or {}) do
+      local parsed=tactical.report(report)
+      if parsed then reports[#reports+1]=parsed end
+      if #reports==3 then break end
     end
-    local first=#jammed>2 and (math.floor(socket.gettime()/5)%#jammed+1) or 1
-    local second=#jammed>1 and (first%#jammed+1) or 2
-    local function report(index,fallback)
-      local line=jammed[index]
-      if not line then return fallback end
-      return (#jammed>2 and string.format('[%d/%d] ',index,#jammed) or '')..tostring(line)
+    if not (ready and state.xmit) then reports={} end
+    local used={}
+    for _,report in ipairs(reports) do used[report.name]=true end
+    if ready and state.targetingMode=='MANUAL' then
+      for _,target in ipairs(targets) do
+        if #reports>=3 then break end
+        if target.selected and not used[target.name] then
+          reports[#reports+1]={name=target.name,state='unknown',label=state.xmit and 'NO JAM REPORT' or 'STANDBY',rangeNm=target.rangeNm}
+          used[target.name]=true
+        end
+      end
     end
-    feed(emitterLabel,report(first,ready and 'JAM FEED: No active emitter report.' or 'JAM FEED: Waiting for your Growler.'))
-    feed(hsd.jamSecond,report(second,#jammed==0 and ready and 'Picked targets are requests; live JAMMED / REACQ reports show their effect.' or ''))
+    for i,card in ipairs(hsd.jamCards) do
+      local report=reports[i]
+      local role='card_'..(report and report.state or 'unknown')
+      card.title:setText(tostring(i)..' | '..(report and report.name:sub(1,25) or 'NO TARGET'))
+      card.status:setText(report and (report.label..(report.rangeNm and string.format(' | %.0f NM',report.rangeNm) or '')) or (ready and (state.xmit and 'NO JAM REPORT' or 'STANDBY') or 'OFFLINE'))
+      style(card.title,role,false); style(card.status,role,false)
+      for _,item in ipairs({card.title,card.status}) do
+        if item.setTooltipText then item:setTooltipText(report and (report.report or report.name..' / '..report.label) or tostring((state.jammedSams or {})[1] or 'No active target report')) end
+      end
+    end
     renderMap()
   end
 
@@ -375,16 +392,25 @@ local function boot()
     hiddenSkin = assert(require('Skin').getSkin('windowSkinChatMin'), 'Hidden window skin unavailable')
     window.onClose = function() setShown(false) end
     window:addCloseCallback(function() setShown(false) end)
-    widget('Static','GROWLER / EW',20,2,190,26,nil,'compactTitle')
-    statusLabel=widget('Static','LINK OFFLINE',500,6,140,22,nil,'warning')
-    contextLabel=widget('Static','Waiting for your Growler slot',218,6,274,22,nil,'muted')
+    widget('Static','GROWLER / EW',20,2,166,26,nil,'compactTitle')
+    statusLabel=widget('Static','LINK OFFLINE',416,6,118,22,nil,'warning')
+    contextLabel=widget('Static','Waiting for your Growler slot',198,6,210,22,nil,'muted')
     transmissionLabel=widget('Button','TX --',20,32,208,24,nil,'status')
     transmissionLabel:addChangeCallback(function() command('xmit',state.xmit and 'OFF' or 'ON') end)
     heatLabel=widget('Static','HEAT --',236,32,145,24,nil,'status')
     allocationLabel=widget('Static','PODS --',389,32,251,24,nil,'status')
-    emitterLabel=widget('Static','JAM FEED: Waiting for your Growler.',20,60,620,15,nil,'feed')
-    hsd.jamSecond=widget('Static','',20,75,620,15,nil,'feed')
+    for i=1,3 do
+      hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),
+                       status=widget('Static','OFFLINE',20+(i-1)*210,75,200,15,nil,'card_unknown')}
+    end
     messageLabel=widget('Static','Start the Growler relay to connect.',20,642,620,16,nil,'muted')
+    byWidget[messageLabel].hideOnHsd=true
+    local resetSize=widget('Button','1:1',542,5,44,24,nil,'mini')
+    if resetSize.setTooltipText then resetSize:setTooltipText('Reset size') end
+    resetSize:addChangeCallback(function() resize(1) end)
+    local close=widget('Button','HIDE',594,5,46,24,nil,'mini')
+    if close.setTooltipText then close:setTooltipText('Hide / Ctrl+Shift+J') end
+    close:addChangeCallback(function() setShown(false) end)
     for i,name in ipairs({'OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'}) do
       local selectedPage=name
       local tab=widget('Button',name=='MAP' and 'HSD' or name,20+(i-1)*126,94,116,28,nil,'tab')
@@ -399,13 +425,12 @@ local function boot()
     row('OPERATE',384,'POD STRATEGY','preset','preset',{
       {'ATTACK','OFFENSIVE'},{'BALANCED','BALANCED'},{'PROTECT','DEFENSIVE'}})
     widget('Static','ATTACK uses offensive pods. PROTECT uses defensive pods.',20,456,620,24,'OPERATE','muted')
-    row('OPERATE',502,'TARGET SELECTION','targeting','targetingMode',{
-      {'AUTOMATIC','AUTO'},{'SELECT EMITTERS','MANUAL',page='EMITTERS'}})
 
-    row('OPERATE',594,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
+    row('OPERATE',502,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
     for i,option in ipairs({{'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}}) do
       local value=option[2]
       local button=widget('Button',option[1],20+(i-1)*194,206,186,32,'EMITTERS')
+      button._growlerAction='targeting'; button._growlerValue=value
       button:addChangeCallback(function() command('targeting',value) end)
       controls[#controls+1]={item=button,label=option[1],field='targetingMode',value=value,action='targeting',role='button'}
     end
@@ -413,17 +438,23 @@ local function boot()
     hsd.f10Button:addChangeCallback(function()
       if state.f10Available then command('f10_markers',state.f10Markers and 'OFF' or 'ON') end
     end)
-    selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,246,620,20,'EMITTERS','body')
-    selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,268,620,18,'EMITTERS','muted')
+    for i,name in ipairs({'ALL','EWR','SAM','SHORAD','SEA','OTHER'}) do
+      local category=name
+      local button=widget('Button',name,20+(i-1)*104,246,100,28,'EMITTERS')
+      button:addChangeCallback(function() hsd.filter=category; targetPage=1; render() end)
+      hsd.filterButtons[name]=button
+    end
+    selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,278,620,20,'EMITTERS','body')
+    selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,300,620,18,'EMITTERS','muted')
     emptyLabel=widget('Static','No emitters available. Live contacts will appear here.',20,368,620,70,'EMITTERS','muted')
     byWidget[emptyLabel].empty=true
     for i=1,8 do
       local index=i
-      local button=widget('Button','',20,292+(i-1)*46,620,42,'EMITTERS')
+      local button=widget('Button','',20,324+(i-1)*42,620,40,'EMITTERS')
       button:setEnabled(false)
       byWidget[button].targetIndex=i
       button:addChangeCallback(function()
-        local target=targets[(targetPage-1)*8+index]
+        local target=(hsd.filtered or targets)[(targetPage-1)*8+index]
         if target then pickTarget(target.name); render() end
       end)
       targetButtons[i]=button
@@ -434,17 +465,16 @@ local function boot()
     nextButton:addChangeCallback(function() targetPage=targetPage+1; render() end)
     local clear=widget('Button','Clear selection',172,664,316,34,'EMITTERS')
     clear._growlerAction='clear_targets'; clear._growlerValue=''
+    if clear.setTooltipText then clear:setTooltipText('Clear all picked targets, including targets hidden by the filter.') end
     clear:addChangeCallback(function() command('clear_targets','') end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
 
-    local zoomOut=widget('Button','-',20,130,30,28,'MAP')
-    mapRangeLabel=widget('Static','50 NM',54,130,90,28,'MAP','body')
-    local zoomIn=widget('Button','+',148,130,30,28,'MAP')
-    mapFitButton=widget('Button','FIT',184,130,64,28,'MAP')
-    hsd.expandButton=widget('Button','EXPAND x4',254,130,100,28,'MAP')
-    hsd.modeButton=widget('Button','AUTO TARGET',360,130,132,28,'MAP')
-    hsd.locationButton=widget('Button','COORD: OFF',498,130,142,28,'MAP')
-    hsd.locationButton:addChangeCallback(function() hsd.location=not hsd.location; renderMap() end)
+    local zoomOut=widget('Button','-',20,130,36,28,'MAP')
+    mapRangeLabel=widget('Static','50 NM',64,130,100,28,'MAP','body')
+    local zoomIn=widget('Button','+',172,130,36,28,'MAP')
+    mapFitButton=widget('Button','FIT',216,130,88,28,'MAP')
+    hsd.expandButton=widget('Button','EXPAND x4',312,130,136,28,'MAP')
+    hsd.modeButton=widget('Button','AUTO TARGET',456,130,184,28,'MAP')
     hsd.modeButton:addChangeCallback(function() command('targeting',state.targetingMode=='MANUAL' and 'AUTO' or 'MANUAL') end)
     hsd.expandButton:addChangeCallback(function()
       if hsd.expandName then hsd.expandName=nil
@@ -479,8 +509,8 @@ local function boot()
       end)
       mapButtons[i]=button
     end
-    mapMessage=widget('Static','Waiting for HSD positions',20,590,620,18,'MAP','muted')
-    mapDetail=widget('Static','Pick a transmitter, then EXPAND x4.',20,610,620,30,'MAP','feed')
+    hsd.mapNote=widget('Static','Waiting for HSD positions',30,tactical.y+70,600,40,'MAP','muted')
+    hsd.mapNote._mapLayer=true; byWidget[hsd.mapNote].mapDynamic=true
 
     row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
@@ -497,10 +527,6 @@ local function boot()
     row('DISPLAY',280,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
     row('DISPLAY',354,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
 
-    local resetSize=widget('Button','Reset size',20,666,150,24,nil,'tab')
-    resetSize:addChangeCallback(function() resize(1) end)
-    local close=widget('Button','Hide  /  Ctrl+Shift+J',180,666,460,24,nil,'tab')
-    close:addChangeCallback(function() setShown(false) end)
     window:addHotKeyCallback('Ctrl+Shift+J', function()
       if running then setShown(not shown) end
     end)
@@ -562,6 +588,9 @@ local function boot()
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
           if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
           if mapData.available~=true then hsd.expandName=nil; hsd.focus=nil end
+          if tostring(data.message or '')~=(hsd.lastMessage or '') then
+            hsd.lastMessage=tostring(data.message or ''); hsd.notice=hsd.lastMessage; hsd.noticeUntil=now+5
+          end
           if uiReady then
             statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
             messageLabel:setText(resetArmedUntil>now and 'Press CONFIRM RESET within 5 seconds to restore jammer settings.'
