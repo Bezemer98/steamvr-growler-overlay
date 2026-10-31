@@ -1929,6 +1929,32 @@ local vrHarmIds={
   ["rapier_fsa_launcher"]=125,
   ["snr s-125 tr"]=123,
 }
+-- Display labels are separate from mission group IDs used by all commands.
+local vrHarmDesignations={
+  [101]="1L13 EWR",[102]="55G6 EWR",[103]="SA-10",[104]="SA-10",
+  [107]="SA-11",[108]="SA-6",[109]="Dog Ear",[110]="SA-10",[115]="SA-11",
+  [117]="SA-8",[118]="SA-13",[119]="SA-15",[120]="SA-19",[121]="ZSU-23-4",
+  [122]="P-19",[123]="SA-3",[124]="Rapier",[125]="Rapier",[126]="SA-2",
+  [127]="HQ-7",[128]="HQ-7",[129]="SA-5",[130]="ST-68U",[131]="SON-9",
+  [132]="Tor-M2",[134]="Pantsir-S1",[135]="IRIS-T SLM",
+  [201]="Roland",[202]="Patriot",[203]="Hawk",[204]="Hawk",[205]="Roland",
+  [206]="Hawk",[207]="Gepard",[208]="Vulcan",[209]="NASAMS",
+}
+local function vrSystemDesignation(unit)
+  local ok,name=pcall(function() return unit:getTypeName() end)
+  if not ok or type(name)~="string" or name=="" then
+    ok,name=pcall(function() return unit:getDesc().typeName end)
+  end
+  if ok and type(name)=="string" then
+    -- The Tin Shield exists in both SA-5 and SA-10 configurations.
+    if name:find("S-300PS",1,true) then return "SA-10" end
+    local designation=vrHarmDesignations[vrHarmIds[name]]
+    if designation then return designation end
+  end
+  local described,display=pcall(function() return unit:getDesc().displayName end)
+  if described and type(display)=="string" and display~="" then return display end
+  return ok and type(name)=="string" and name~="" and name or "UNKNOWN"
+end
 local function vrHarmCodes(gm)
   local units=gm.units or {gm.bestUnit}
   local ok,all=pcall(function() return gm.bestUnit:getGroup():getUnits() end)
@@ -1962,6 +1988,7 @@ local function vrUiGroups(unit,st)
     if range and range==range and range>=0 and range<=60 then
       gm.uiCategory=vrSystemCategory(gm)
       gm.uiHarmCodes=vrHarmCodes(gm)
+      gm.uiDisplayName=vrSystemDesignation(gm.bestUnit)
       out[name]=gm
     end
   end
@@ -2117,11 +2144,19 @@ local function vrStatus(playerName)
     offPods=st._offPods or 0,defPods=st._defPods or 0,pods=st._pods or 0,
     jammedSams=st.jammedSams or {},targets={},
   }
+  local targetMap=vrUiGroups(unit,st)
+  status.targetLabels={}
+  for name,gm in pairs(targetMap) do status.targetLabels[name]=gm.uiDisplayName end
+  -- Active reports can remain beyond the Emitters page's 60 NM view limit.
+  if next(st.assigned or {}) then
+    for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
+      if st.assigned[name] then status.targetLabels[name]=vrSystemDesignation(gm.bestUnit) end
+    end
+  end
   if st.targetingMode=="MANUAL" then
-    local targetMap=vrUiGroups(unit,st)
     local targetList=sortedGroupsForMenu(targetMap,st)
     for _,target in ipairs(targetList) do
-      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes}
+      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes,displayName=targetMap[target.groupName].uiDisplayName}
     end
   end
   return vrJson(status)
@@ -2134,7 +2169,7 @@ local function vrTargets(playerName)
   local targetList=sortedGroupsForMenu(targetMap,st)
   local out={}
   for _,target in ipairs(targetList) do
-    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes}
+    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes,displayName=targetMap[target.groupName].uiDisplayName}
   end
   return vrJson(out)
 end
@@ -2180,7 +2215,7 @@ local function vrMap(playerName,page,filter)
     local group=eligible[entry.groupName]
     local point=vrMapPoint(group and group.bestUnit)
     if point and #result.contacts<12 then
-      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true,category=group.uiCategory,heightFt=point.heightFt}
+      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true,category=group.uiCategory,heightFt=point.heightFt,displayName=group.uiDisplayName}
       result.contacts[#result.contacts+1]=contact
       result.omitted=#list-#result.contacts
       if #vrJson(result)>3800 then

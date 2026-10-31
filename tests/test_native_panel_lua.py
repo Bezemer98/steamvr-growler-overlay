@@ -507,6 +507,30 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertIn('SA-10 Mod [---]',self.lua.eval("findButton('SA-10 Mod').text"))
         self.assertIn('Malformed [---]',self.lua.eval("findButton('Malformed').text"))
 
+    def test_type_labels_replace_editor_names_without_merging_targets_or_reports(self):
+        contacts=[{'name':'sam123','displayName':'SA-10','northM':18520,'eastM':0,'selected':True},
+                  {'name':'sam456','displayName':'SA-10','northM':0,'eastM':18520,'selected':False}]
+        self.update(targets=[{'name':c['name'],'displayName':'SA-10','selected':c['selected'],'harmCodes':'110'} for c in contacts],
+                    status={'xmit':True,'jammedSams':self.lua.table_from(['sam123 000'+chr(176)+' 10nm JAMMED 5s'])},
+                    tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':contacts})
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        for name in ('sam123','sam456'):
+            row=self.lua.eval('findButton')(name)
+            self.assertIn('SA-10 [110]',row['text'])
+            self.assertNotIn(name,row['text'])
+        self.assertTrue(any(w['visible'] and w['text']=='1 | SA-10' for w in self.lua.globals().widgets.values()))
+        self.lua.execute("findButton('sam456').click()")
+        self.assertEqual(self.requests[-1]['value'],'sam456')
+        self.lua.execute("findButton('HSD').click()")
+        first=self.lua.eval("findMapTarget('sam123')")
+        self.assertIn('SA-10',first['tooltip'])
+        self.assertIn('JAMMED',first['tooltip'])
+        scene=self.lua.eval("assert(loadfile(mapPath))().scene")(self.lua.globals().testMap,50,'sam123','sam123')
+        self.assertEqual(scene['focused']['name'],'sam123')
+        self.assertEqual(scene['focused']['displayName'],'SA-10')
+        self.assertTrue(any('SA-10' in label['text'] for label in scene['labels'].values()))
+        self.assertFalse(any('sam123' in label['text'] for label in scene['labels'].values()))
+
     def test_coordinate_minutes_round_carry_and_southern_western_hemispheres(self):
         self.lua.execute("package.loaded.terrain.convertMetersToLatLon=function() return -12.9999999,-145.5 end; location=assert(loadfile(rendererPath))().location({northM=0,eastM=0})")
         self.assertEqual(self.lua.globals().location,"S 13"+chr(176)+"00.000'  W 145"+chr(176)+"30.000'")

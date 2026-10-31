@@ -110,7 +110,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
   label('RED BURNTHROUGH',122,map.height-18,'burnthrough',140)
   label('AMBER ECCM',268,map.height-18,'eccm',100)
   label('P = PICKED',374,map.height-18,nil,110)
-  if scene.expanded then label(tostring(expandName):sub(1,26),6,20,'own',360) end
+  if scene.expanded then label(tostring(center.displayName or expandName):sub(1,26),6,20,'own',360) end
 
   local ox,oy,ownOutside=project(own)
   scene.ownOutside=ownOutside
@@ -186,7 +186,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
       end
     end
     occupied[#occupied+1]={x=x,y=y}
-    local marker={name=contact.name,x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
+    local marker={name=contact.name,displayName=tostring(contact.displayName or contact.name),x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
       selected=contact.selected==true,jamming=contact.jamming or {state='unknown',label='NO JAM REPORT'},rangeNm=distance,bearingDeg=(math.deg(math.atan2(e,n))+360)%360,offscale=offscale}
     if marker.jamming.state=='eccm' then
       -- Indeterminate loading dots, not an invented probability/progress value.
@@ -227,7 +227,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
     return true
   end
   for _,marker in ipairs(priority) do
-    local text=tostring(marker.index)..(marker.selected and ' P ' or ' ')..marker.name:sub(1,18)
+    local text=tostring(marker.index)..(marker.selected and ' P ' or ' ')..marker.displayName:sub(1,18)
     -- Reserve a full scaled glyph cell plus margin, rather than average
     -- character widths that can wrap short names in DCS's actual VR font.
     local w=math.min(310,#text*13+8)
@@ -246,7 +246,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
 
   if focused then
     if not ownOutside then line(ox,oy,focused.plotX,focused.plotY,'focus') end
-    scene.detail=string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.name,
+    scene.detail=string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.displayName,
       focused.rangeNm,focused.bearingDeg,focused.selected and 'PICKED' or 'ELIGIBLE',focused.offscale and ' / OFF SCALE' or '')..'  |  '..focused.jamming.label
   else
     scene.detail='No eligible emitter positions.'

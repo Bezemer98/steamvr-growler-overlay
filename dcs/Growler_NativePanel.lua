@@ -210,6 +210,8 @@ local function boot()
     for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
       if type(contact)=='table' then
         local target=targetByName[contact.name]
+        contact.displayName=contact.displayName or (target and target.displayName) or
+          (type(state.targetLabels)=='table' and state.targetLabels[contact.name])
         if state.targetingMode=='MANUAL' then contact.selected=target~=nil and target.selected==true end
         contact.jamming=tactical.jamming(ready and state.xmit and state.jammedSams or {},contact.name or '')
         if contact.selected then selected=true end
@@ -225,8 +227,8 @@ local function boot()
     hsd.expandButton:setEnabled(scene.available and (scene.expanded or (scene.focused and scene.focused.selected==true and not hsd.pending[scene.focused.name])) or false)
     style(hsd.expandButton,'button',scene.expanded)
     if hsd.expandButton.setTooltipText then
-      hsd.expandButton:setTooltipText(scene.expanded and ('Return from '..tostring(hsd.expandName)) or
-        (scene.focused and ('Expand around selected '..scene.focused.name) or 'Select a transmitter first'))
+      hsd.expandButton:setTooltipText(scene.expanded and ('Return from '..tostring(scene.focused and scene.focused.displayName or 'transmitter')) or
+        (scene.focused and ('Expand around selected '..scene.focused.displayName) or 'Select a transmitter first'))
     end
     local manual=state.targetingMode=='MANUAL'
     hsd.modeButton:setText(manual and 'MANUAL PICK' or 'AUTO TARGET')
@@ -257,7 +259,7 @@ local function boot()
       button:setVisible(true)
       button:setEnabled(ready and not paused and not pending)
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
-      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.name,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
+      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.displayName,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
     end
   end
 
@@ -320,7 +322,8 @@ local function boot()
     for i, button in ipairs(targetButtons) do
       local target = visibleTargets[(targetPage-1)*8+i]
       local code=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$') and target.harmCodes or '---'
-      local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)..' ['..code..']'
+      local designation=target and tostring(target.displayName or target.name)
+      local text=target and ((target.selected and 'SELECTED  |  ' or '')..designation..' ['..code..']'
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
         ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
@@ -329,7 +332,7 @@ local function boot()
       end
       button._growlerEmitterTarget=target and target.name or nil
       button:setText(text)
-      if button.setTooltipText then button:setTooltipText(target and (tostring(target.name)..' ['..code..']\n'..
+      if button.setTooltipText then button:setTooltipText(target and (designation..' ['..code..']\n'..
         (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
           'HARM / ALIC IDs of the radars in this group.')) or '') end
       button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil and not hsd.pending[target.name])
@@ -381,14 +384,19 @@ local function boot()
         end
       end
     end
+    local designations={}
+    for name,label in pairs(type(state.targetLabels)=='table' and state.targetLabels or {}) do designations[name]=label end
+    for _,contact in ipairs(mapData.contacts or {}) do if contact.displayName then designations[contact.name]=contact.displayName end end
+    for _,target in ipairs(targets) do if target.displayName then designations[target.name]=target.displayName end end
     for i,card in ipairs(hsd.jamCards) do
       local report=reports[i]
+      local designation=report and tostring(designations[report.name] or report.name)
       local role='card_'..(report and report.state or 'unknown')
-      card.title:setText(tostring(i)..' | '..(report and report.name:sub(1,25) or 'NO TARGET'))
+      card.title:setText(tostring(i)..' | '..(designation and designation:sub(1,25) or 'NO TARGET'))
       card.status:setText(report and (report.label..' | '..tactical.bearingText(report.bearingDeg)..(report.rangeNm and string.format(' | %.0f NM',report.rangeNm) or '')) or (ready and (state.xmit and 'NO JAM REPORT' or 'STANDBY') or 'OFFLINE'))
       style(card.title,role,false); style(card.status,role,false)
       for _,item in ipairs({card.title,card.status}) do
-        if item.setTooltipText then item:setTooltipText(report and (report.name..' | BRG '..tactical.bearingText(report.bearingDeg)..' | '..report.label) or 'No active target report') end
+        if item.setTooltipText then item:setTooltipText(report and (designation..' | BRG '..tactical.bearingText(report.bearingDeg)..' | '..report.label) or 'No active target report') end
       end
     end
     renderMap()

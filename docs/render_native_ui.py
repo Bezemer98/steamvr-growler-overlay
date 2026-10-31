@@ -89,13 +89,13 @@ def main():
     status['jammedSams']=fixture.lua.table_from(['SA-10 Battery 031\u00b0 23nm JAMMED 8s','SA-6 Battery 111\u00b0 28nm REACQ 3s'])
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
               'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
-              'contacts':[{'name':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True,'category':'SAM','heightFt':120},
-                          {'name':'SA-6 Battery','northM':-10*1852,'eastM':26*1852,'selected':True,'category':'SAM','heightFt':160},
-                          {'name':'Early warning radar','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
+              'contacts':[{'name':'SA-10 Battery','displayName':'SA-10','northM':20*1852,'eastM':12*1852,'selected':True,'category':'SAM','heightFt':120},
+                          {'name':'SA-6 Battery','displayName':'SA-6','northM':-10*1852,'eastM':26*1852,'selected':True,'category':'SAM','heightFt':160},
+                          {'name':'Early warning radar','displayName':'1L13 EWR','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=[
-        {'name':'SA-10 Battery','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'103/104/110'},
-        {'name':'SA-6 Battery','selected':True,'rangeNm':28.0,'category':'SAM','harmCodes':'108'},
-        {'name':'Early warning radar','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
+        {'name':'SA-10 Battery','displayName':'SA-10','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'103/104/110'},
+        {'name':'SA-6 Battery','displayName':'SA-6','selected':True,'rangeNm':28.0,'category':'SAM','harmCodes':'108'},
+        {'name':'Early warning radar','displayName':'1L13 EWR','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
     ])
     fixture.lua.execute('window.hotkey()')
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
@@ -108,8 +108,10 @@ def main():
                          {'name':'SA-10 SR','northM':25*1852+400,'eastM':-15*1852+450,'selected':False},
                          {'name':'SA-15 TELAR','northM':25*1852-600,'eastM':-15*1852-200,'selected':True}]}
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+    for contact,designation in zip(cluster['contacts'],('SA-10','SA-10','SA-15')):
+        contact['displayName']=designation
     status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329\u00b0 29nm JAMMED 8s','SA-15 TELAR 329\u00b0 29nm BURNTHROUGH','SA-10 SR 329\u00b0 29nm REACQ 3s'])
-    fixture.update(status=status,tactical=cluster,message='',targets=[{'name':c['name'],'selected':c['selected']} for c in cluster['contacts']])
+    fixture.update(status=status,tactical=cluster,message='',targets=[{'name':c['name'],'displayName':c['displayName'],'selected':c['selected']} for c in cluster['contacts']])
     fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
     render(fixture,'MAP',Path('docs/ui-preview-hsd-expanded.png'))
     fixture.lua.execute("findButton('RETURN').click(); window:setSize(396,window.height)")

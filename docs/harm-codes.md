@@ -1,7 +1,7 @@
 # HARM IDs in Emitters
 
 The native Emitters page appends three-digit DCS HARM/ALIC IDs after the group
-name, for example `SA-10 Battery [103/104/110]`. Separate radar types in a
+designation, for example `SA-10 [103/104/110]`. Separate radar types in a
 battery contribute separate IDs; repeated IDs appear once in numeric order.
 Only live units contribute. Selection, range, bearing and coordinates still
 use the original group identity. Discovery continues with transmission off.
@@ -11,6 +11,14 @@ name or a guessed system family. Unmapped types, including custom mod radars,
 show `[---]`. Older servers without the new metadata also show `[---]` until
 their embedded mission adapter is updated. A tooltip preserves the full name
 and explains the bracketed IDs.
+
+The displayed name is now the primary transmitter's system designation, for
+example `SA-10 [103/104/110]`, rather than a mission editor group name such as
+`sam123`. The same designation appears on HSD labels and jammer cards.
+Unknown/modded systems fall back to the DCS type's display name or type name.
+The mission group name remains the internal selection/report identity, so
+multiple sites of the same system stay independently selectable. Old servers
+without designation metadata retain their existing labels until updated.
 
 The lookup covers the current DCS shared HARM table's named units and the
 available legacy ground/naval types, including the newer CHAP Tor-M2,

@@ -210,6 +210,47 @@ class MissionMapAdapterTests(unittest.TestCase):
         ''')
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['harmCodes'],'202')
 
+    def test_system_designation_uses_radar_type_and_preserves_distinct_group_ids(self):
+        self.lua.execute('''
+          eligible['[EA-18G] Alpha']={}
+          for i,name in ipairs({'sam123','sam456'}) do
+            local u=makeUnit(nil,19520+i*100,2000)
+            u.getTypeName=function() return 'S-300PS 40B6M tr' end
+            eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=10+i,bestUnit=u}
+          end
+          AEA.jammers['[EA-18G] Alpha'].manualTargets={sam123=true}
+          AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
+        ''')
+        targets=json.loads(self.lua.globals().getTargets('Alpha'))
+        self.assertEqual([(t['name'],t['displayName'],t['selected']) for t in targets],
+                         [('sam123','SA-10',True),('sam456','SA-10',False)])
+        contacts=json.loads(self.lua.globals().getMap('Alpha'))['contacts']
+        self.assertEqual({c['name']:c['displayName'] for c in contacts},{'sam123':'SA-10','sam456':'SA-10'})
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],
+                         {'sam123':'SA-10','sam456':'SA-10'})
+
+    def test_active_target_beyond_emitters_view_keeps_its_designation(self):
+        self.lua.execute('''
+          local site=eligible['[EA-18G] Alpha'].Site
+          site.minRangeNm=65
+          site.bestUnit.getTypeName=function() return 'Tor 9A331' end
+          AEA.jammers['[EA-18G] Alpha'].assigned={Site=true}
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),[])
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],{'Site':'SA-15'})
+
+    def test_unknown_mod_uses_actual_type_designation_instead_of_editor_name(self):
+        self.lua.execute('''
+          local unit=eligible['[EA-18G] Alpha'].Site.bestUnit
+          unit.getTypeName=function() return 'MOD_RADAR_TYPE' end
+          unit.getDesc=function() return {displayName='Experimental search radar'} end
+        ''')
+        target=json.loads(self.lua.globals().getTargets('Alpha'))[0]
+        self.assertEqual(target['displayName'],'Experimental search radar')
+        self.assertEqual(target['name'],'Site')
+        self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getDesc=nil")
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['displayName'],'MOD_RADAR_TYPE')
+
     def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
         alpha=json.loads(self.lua.globals().getMap('Alpha'))
         bravo=json.loads(self.lua.globals().getMap('Bravo'))
