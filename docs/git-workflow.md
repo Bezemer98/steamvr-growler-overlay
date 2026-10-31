@@ -61,3 +61,13 @@ DCS when needed. Client-only changes do not require a server restart.
 GitHub authentication and repository access must be configured on each PC.
 Repository visibility is private on GitHub; local Git alone does not create or
 publish a GitHub repository.
+
+## Server deployment preference
+
+For updates that change the server hook or embedded mission adapter, prepare the
+backup and update first. If DCS Server is running, prompt the user to close it
+and wait for confirmation; do not stop it automatically. Verify the process has
+exited, install the update, restart DCS Server, and check the mission/API startup
+diagnostic. If it is already stopped, proceed with the prepared installation.
+Manage the TLS bridge separately: leave an existing bridge running and do not
+start or stop one unless the user requests it.
