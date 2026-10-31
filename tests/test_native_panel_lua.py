@@ -489,6 +489,24 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(self.requests[-1]['map_page'],1)
         self.assertTrue(any('N 41'+chr(176)+"00.000'" in str(w['text']) for _,w in self.lua.globals().widgets.items()))
 
+    def test_emitters_show_harm_ids_after_name_and_commands_keep_original_name(self):
+        self.update(targets=[{'name':'SA-10 Battery','selected':False,'rangeNm':23.4,'harmCodes':'103/104/110'},
+                             {'name':'Unknown transmitter','selected':False,'harmCodes':''}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        row=self.lua.eval("findButton('SA-10 Battery')")
+        self.assertIn('SA-10 Battery [103/104/110]  |  23.4 nm',row['text'])
+        self.assertIn('Unknown transmitter [---]',self.lua.eval("findButton('Unknown transmitter').text"))
+        self.lua.execute("findButton('SA-10 Battery').click()")
+        self.assertEqual(self.requests[-1]['action'],'target')
+        self.assertEqual(self.requests[-1]['value'],'SA-10 Battery')
+
+    def test_old_server_and_invalid_harm_metadata_show_unknown_instead_of_guesses(self):
+        self.update(targets=[{'name':'SA-10 Mod','selected':False},
+                             {'name':'Malformed','selected':False,'harmCodes':'<110>'}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        self.assertIn('SA-10 Mod [---]',self.lua.eval("findButton('SA-10 Mod').text"))
+        self.assertIn('Malformed [---]',self.lua.eval("findButton('Malformed').text"))
+
     def test_coordinate_minutes_round_carry_and_southern_western_hemispheres(self):
         self.lua.execute("package.loaded.terrain.convertMetersToLatLon=function() return -12.9999999,-145.5 end; location=assert(loadfile(rendererPath))().location({northM=0,eastM=0})")
         self.assertEqual(self.lua.globals().location,"S 13"+chr(176)+"00.000'  W 145"+chr(176)+"30.000'")

@@ -1854,6 +1854,100 @@ local function vrSystemCategory(gm)
   if ewr then return "EWR" end
   return "OTHER"
 end
+-- Exact DCS HARM/ALIC IDs, not the legacy RWR detection/priority values.
+-- Reference: Scripts/Aircrafts/_Common/Cockpit/AN_ALR_HarmIDs.lua;
+-- 1L13/55G6 IDs are documented in the Hornet manual ALIC appendix.
+local vrHarmIds={
+  ["1L13 EWR"]=101,
+  ["2S6 Tunguska"]=120,
+  ["55G6 EWR"]=102,
+  ["ALBATROS"]=322,
+  ["BDK-775"]=321,
+  ["CHAP_IRISTSLM_STR"]=135,
+  ["CHAP_PantsirS1"]=134,
+  ["CHAP_Project22160"]=414,
+  ["CHAP_Project22160_TorM2KM"]=415,
+  ["CHAP_TorM2"]=132,
+  ["CVN_71"]=403,
+  ["CVN_72"]=404,
+  ["CVN_73"]=405,
+  ["CVN_75"]=413,
+  ["CV_1143_5"]=320,
+  ["CastleClass_01"]=309,
+  ["Dog Ear radar"]=109,
+  ["Gepard"]=207,
+  ["HQ-7_LN_SP"]=127,
+  ["HQ-7_STR_SP"]=128,
+  ["Hawk cwar"]=206,
+  ["Hawk sr"]=203,
+  ["Hawk tr"]=204,
+  ["KUZNECOW"]=301,
+  ["Kub 1S91 str"]=108,
+  ["LHA_Tarawa"]=407,
+  ["La_Combattante_II"]=416,
+  ["MOLNIYA"]=312,
+  ["MOSCOW"]=303,
+  ["NASAMS_Radar_MPQ64F1"]=209,
+  ["NEUSTRASH"]=319,
+  ["Osa 9A33 ln"]=117,
+  ["PERRY"]=401,
+  ["PIOTR"]=313,
+  ["Patriot str"]=202,
+  ["REZKY"]=309,
+  ["RLS_19J6"]=130,
+  ["RPC_5N62V"]=129,
+  ["Roland ADS"]=201,
+  ["Roland Radar"]=205,
+  ["S-300PS 40B6M tr"]=110,
+  ["S-300PS 40B6MD sr"]=103,
+  ["S-300PS 40B6MD sr_19J6"]=130,
+  ["S-300PS 5H63C 30H6_tr"]=110,
+  ["S-300PS 64H6E sr"]=104,
+  ["SA-11 Buk LN 9A310M1"]=115,
+  ["SA-11 Buk SR 9S18M1"]=107,
+  ["SNR_75V"]=126,
+  ["SON_9"]=131,
+  ["Stennis"]=406,
+  ["Strela-10M3"]=118,
+  ["TICONDEROG"]=315,
+  ["Tor 9A331"]=119,
+  ["Type_052B"]=409,
+  ["Type_052C"]=410,
+  ["Type_054A"]=411,
+  ["Type_071"]=408,
+  ["USS_Arleigh_Burke_IIa"]=412,
+  ["VINSON"]=402,
+  ["Vulcan"]=208,
+  ["ZSU-23-4 Shilka"]=121,
+  ["leander-gun-achilles"]=309,
+  ["leander-gun-andromeda"]=309,
+  ["leander-gun-ariadne"]=309,
+  ["leander-gun-condell"]=309,
+  ["leander-gun-lynch"]=309,
+  ["p-19 s-125 sr"]=122,
+  ["rapier_fsa_blindfire_radar"]=124,
+  ["rapier_fsa_launcher"]=125,
+  ["snr s-125 tr"]=123,
+}
+local function vrHarmCodes(gm)
+  local units=gm.units or {gm.bestUnit}
+  local ok,all=pcall(function() return gm.bestUnit:getGroup():getUnits() end)
+  if ok and type(all)=="table" and #all>0 then units=all end
+  local found,codes={},{}
+  for _,u in ipairs(units) do
+    if safeExists(u) then
+      local valid,name=pcall(function() return u:getTypeName() end)
+      if not valid or type(name)~="string" then
+        valid,name=pcall(function() return u:getDesc().typeName end)
+      end
+      local code=valid and vrHarmIds[name] or nil
+      if code and not found[code] then found[code]=true; codes[#codes+1]=code end
+    end
+  end
+  table.sort(codes)
+  for i,code in ipairs(codes) do codes[i]=tostring(code) end
+  return table.concat(codes,"/")
+end
 local function vrUiGroups(unit,st)
   local out={}
   for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
@@ -1867,6 +1961,7 @@ local function vrUiGroups(unit,st)
     end
     if range and range==range and range>=0 and range<=60 then
       gm.uiCategory=vrSystemCategory(gm)
+      gm.uiHarmCodes=vrHarmCodes(gm)
       out[name]=gm
     end
   end
@@ -2026,7 +2121,7 @@ local function vrStatus(playerName)
     local targetMap=vrUiGroups(unit,st)
     local targetList=sortedGroupsForMenu(targetMap,st)
     for _,target in ipairs(targetList) do
-      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory}
+      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes}
     end
   end
   return vrJson(status)
@@ -2039,7 +2134,7 @@ local function vrTargets(playerName)
   local targetList=sortedGroupsForMenu(targetMap,st)
   local out={}
   for _,target in ipairs(targetList) do
-    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory}
+    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes}
   end
   return vrJson(out)
 end

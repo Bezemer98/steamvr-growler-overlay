@@ -93,9 +93,9 @@ def main():
                           {'name':'SA-6 Battery','northM':-10*1852,'eastM':26*1852,'selected':True,'category':'SAM','heightFt':160},
                           {'name':'Early warning radar','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=[
-        {'name':'SA-10 Battery','selected':True,'rangeNm':23.4,'category':'SAM'},
-        {'name':'SA-6 Battery','selected':True,'rangeNm':28.0,'category':'SAM'},
-        {'name':'Early warning radar','selected':False,'rangeNm':58.5,'category':'EWR'},
+        {'name':'SA-10 Battery','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'103/104/110'},
+        {'name':'SA-6 Battery','selected':True,'rangeNm':28.0,'category':'SAM','harmCodes':'108'},
+        {'name':'Early warning radar','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
     ])
     fixture.lua.execute('window.hotkey()')
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)

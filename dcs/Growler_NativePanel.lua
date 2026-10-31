@@ -319,7 +319,8 @@ local function boot()
     if hsd.f10Button.setTooltipText then hsd.f10Button:setTooltipText(state.f10Available and 'Show current transmitters on F10. No sticky markers or RWR messages.' or 'Update server mission adapter for F10 visibility.') end
     for i, button in ipairs(targetButtons) do
       local target = visibleTargets[(targetPage-1)*8+i]
-      local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)
+      local code=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$') and target.harmCodes or '---'
+      local text=target and ((target.selected and 'SELECTED  |  ' or '')..tostring(target.name)..' ['..code..']'
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
         ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
@@ -328,6 +329,9 @@ local function boot()
       end
       button._growlerEmitterTarget=target and target.name or nil
       button:setText(text)
+      if button.setTooltipText then button:setTooltipText(target and (tostring(target.name)..' ['..code..']\n'..
+        (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
+          'HARM / ALIC IDs of the radars in this group.')) or '') end
       button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil and not hsd.pending[target.name])
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',target and target.selected==true)

@@ -141,6 +141,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         sorting=source[source.index('local function sortedGroupsForMenu'):source.index('\nlocal function ',source.index('local function sortedGroupsForMenu')+1)]
         targetsApi=source[source.index('local function vrTargets'):source.index('local function vrMapPoint')]
+        statusApi=source[source.index('local function vrStatus'):source.index('local function vrTargets')]
         adapter=source[source.index('local function vrMapPoint'):source.index('GROWLER_AEA_VR_API=')]
         self.lua.execute('''
           NAME_PREFIX='[EA-18G]'; timer={getTime=function() return 100 end}
@@ -160,7 +161,54 @@ class MissionMapAdapterTests(unittest.TestCase):
           emitterGroupMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
           eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
           eligible['[EA-18G] Bravo']={Private={groupName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
-        '''+helpers+'\n'+sorting+'\n'+targetsApi+'\n'+adapter+'\ngetMap=vrMap; getTargets=vrTargets')
+        '''+helpers+'\n'+sorting+'\ncomputeAllocation=function() end\n'+statusApi+'\n'+targetsApi+'\n'+adapter+'\ngetMap=vrMap; getTargets=vrTargets; getStatus=vrStatus')
+
+    def test_harm_ids_collect_distinct_live_radars_and_preserve_group_identity(self):
+        self.lua.execute('''
+          function radar(kind,live)
+            local unit=makeUnit(nil,19520,2000)
+            unit.getTypeName=function() return kind end
+            unit.live=live~=false
+            return unit
+          end
+          safeExists=function(u) return u and u.live~=false end
+          local a=radar('S-300PS 40B6M tr')
+          local all={a,radar('S-300PS 64H6E sr'),radar('S-300PS 40B6MD sr'),
+                     radar('S-300PS 5H63C 30H6_tr'),radar('Tor 9A331',false),radar('S-300PS 5P85C ln')}
+          a.getGroup=function() return {getUnits=function() return all end} end
+          eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=a}}
+          AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
+          AEA.jammers['[EA-18G] Alpha'].xmit=false
+        ''')
+        targets=json.loads(self.lua.globals().getTargets('Alpha'))
+        self.assertEqual(targets[0]['name'],'Site')
+        self.assertEqual(targets[0]['harmCodes'],'103/104/110')
+        status=json.loads(self.lua.globals().getStatus('Alpha'))
+        self.assertEqual(status['targets'][0]['harmCodes'],'103/104/110')
+        self.assertTrue(status['targets'][0]['selected'])
+
+    def test_harm_ids_cover_stock_radars_ships_and_new_units_without_name_guessing(self):
+        self.lua.execute('''
+          function setType(kind)
+            local u=eligible['[EA-18G] Alpha'].Site.bestUnit
+            u.getTypeName=function() return kind end
+          end
+        ''')
+        for kind,code in {'1L13 EWR':'101','55G6 EWR':'102','SA-11 Buk LN 9A310M1':'115',
+                          'SA-11 Buk SR 9S18M1':'107','Kub 1S91 str':'108','Tor 9A331':'119',
+                          'Hawk cwar':'206','RPC_5N62V':'129','NASAMS_Radar_MPQ64F1':'209',
+                          'USS_Arleigh_Burke_IIa':'412','TICONDEROG':'315','CVN_75':'413',
+                          'CHAP_PantsirS1':'134','CHAP_IRISTSLM_STR':'135',
+                          'Unknown SA-10 mod':'','Fictional radar':''}.items():
+            with self.subTest(kind=kind):
+                self.lua.globals().setType(kind)
+                self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['harmCodes'],code)
+
+    def test_harm_id_uses_descriptor_fallback_when_type_method_is_unavailable(self):
+        self.lua.execute('''
+          eligible['[EA-18G] Alpha'].Site.bestUnit.getDesc=function() return {typeName='Patriot str'} end
+        ''')
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['harmCodes'],'202')
 
     def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
         alpha=json.loads(self.lua.globals().getMap('Alpha'))
