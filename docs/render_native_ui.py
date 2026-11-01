@@ -4,6 +4,7 @@ Uses a simulated server state and Qt to approximate DCS text rendering. These
 images are layout previews, not screenshots of the native DCS renderer.
 Run from the project root with PySide6 and lupa available.
 """
+import argparse
 import importlib.util
 import os
 from pathlib import Path
@@ -33,6 +34,8 @@ def render(fixture, page, output):
     painter.setPen(QColor('#9aafbd'))
     painter.drawText(QRect(12,0,width-24,header),Qt.AlignmentFlag.AlignVCenter,'GROWLER | EW CONTROL')
     visible=[]
+    transfer=any(w['visible'] and w['text']=='DATA TRANSFER IN PROGRESS'
+                 for _,w in fixture.lua.globals().widgets.items())
     for _,widget in fixture.lua.globals().widgets.items():
         if not widget['visible']: continue
         b=widget['bounds']
@@ -47,7 +50,9 @@ def render(fixture, page, output):
             painter.fillRect(QRect(0,0,int(picture['size']['horz']),int(picture['size']['vert'])),color(picture['color']))
             painter.restore()
             continue
-        if not widget['_mapLayer']:
+        # The full-panel transfer surface intentionally sits behind its text.
+        transfer_background=transfer and widget['kind']=='Button' and widget['text']==''
+        if not widget['_mapLayer'] and not transfer_background:
             for previous in visible:
                 assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
             visible.append(rect)
@@ -74,6 +79,11 @@ def render(fixture, page, output):
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
+    args=parser.parse_args()
+    output=args.output_dir
+    output.mkdir(parents=True,exist_ok=True)
     app=QGuiApplication([])
     for filename in ('segoeui.ttf','segoeuib.ttf'):
         fontfile=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/filename
@@ -82,26 +92,38 @@ def main():
     spec=importlib.util.spec_from_file_location('native_ui_fixture',Path('tests/test_native_panel_lua.py'))
     module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     fixture=module.NativePanelLuaTests(); fixture.setUp()
-    status=dict(player='Viper 1-1',unit='[EA-18G] Growler',xmit=True,power='NORM',
+    status=dict(player='Demo pilot',unit='[EA-18G] Growler',xmit=True,power='NORM',
                 preset='BALANCED',heat=38,offPods=2,defPods=1,loadout='3xALQ99',
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
-                rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,transmitterLocations=True,transmitterFilters=True)
+                rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
+                transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
+                waypointExport=True,missionVersion='1.1')
     status['jammedSams']=fixture.lua.table_from(['SA-10 Battery 031\u00b0 23nm JAMMED 8s','SA-6 Battery 111\u00b0 28nm REACQ 3s'])
+    base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
               'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
               'contacts':[{'name':'SA-10 Battery','displayName':'SA-10','northM':20*1852,'eastM':12*1852,'selected':True,'category':'SAM','heightFt':120},
                           {'name':'SA-6 Battery','displayName':'SA-6','northM':-10*1852,'eastM':26*1852,'selected':True,'category':'SAM','heightFt':160},
                           {'name':'Early warning radar','displayName':'1L13 EWR','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
-    fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=[
+    targets=[
         {'name':'SA-10 Battery','displayName':'SA-10','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'103/104/110'},
         {'name':'SA-6 Battery','displayName':'SA-6','selected':True,'rangeNm':28.0,'category':'SAM','harmCodes':'108'},
         {'name':'Early warning radar','displayName':'1L13 EWR','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
-    ])
+    ]
+    connected=dict(available=True,busy=False,message='Waypoint export connected')
+    fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
-    for page in ('OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'):
-        folder=Path('docs') if page in ('OPERATE','EMITTERS','MAP') else qa
-        render(fixture,page,folder/('ui-preview-'+page.lower()+'.png'))
+    views=[('01-operate.png','OPERATE'),('02-emitters.png','EMITTERS'),('03-hsd.png','HSD'),
+           ('04-hsd-expanded.png','HSD expanded'),('05-configure.png','CONFIGURE'),('06-display.png','DISPLAY'),
+           ('07-hsd-expand-select.png','Choose entity to expand'),('08-send-to-jet.png','Choose emitters for jet'),
+           ('09-transfer-overlay.png','Transfer in progress')]
+    for page,name in [('OPERATE','01-operate.png'),('EMITTERS','02-emitters.png'),('MAP','03-hsd.png'),
+                      ('CONFIGURE','05-configure.png'),('DISPLAY','06-display.png')]:
+        render(fixture,page,output/name)
+    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
+    render(fixture,'MAP',output/'07-hsd-expand-select.png')
+    fixture.lua.execute("findButton('CANCEL EXPAND').click()")
     cluster={'available':True,'unit':'[EA-18G] Growler','total':3,
              'ownship':{'northM':0,'eastM':0,'headingDeg':35},
              'contacts':[{'name':'SA-10 STR','northM':25*1852,'eastM':-15*1852,'selected':True},
@@ -112,19 +134,52 @@ def main():
         contact['displayName']=designation
     status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329\u00b0 29nm JAMMED 8s','SA-15 TELAR 329\u00b0 29nm BURNTHROUGH','SA-10 SR 329\u00b0 29nm REACQ 3s'])
     fixture.update(status=status,tactical=cluster,message='',targets=[{'name':c['name'],'displayName':c['displayName'],'selected':c['selected']} for c in cluster['contacts']])
-    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
-    render(fixture,'MAP',Path('docs/ui-preview-hsd-expanded.png'))
+    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click(); findMapTarget('SA-10 STR').click()")
+    render(fixture,'MAP',output/'04-hsd-expanded.png')
     fixture.lua.execute("findButton('RETURN').click(); window:setSize(396,window.height)")
     render(fixture,'MAP',qa/'ui-preview-hsd-small.png')
-    fixture.lua.execute("findButton('EXPAND x4').click()")
+    fixture.lua.execute("findButton('EXPAND x4').click(); findMapTarget('SA-10 STR').click()")
     render(fixture,'MAP',qa/'ui-preview-hsd-expanded-small.png')
     fixture.lua.execute("findButton('RETURN').click()")
+    fixture.lua.execute('window:setSize(660,window.height); now=now+.3; hook.onSimulationFrame()')
+    status['jammedSams']=base_reports
+    fixture.update(status=status,tactical=tactical,targets=targets,message='',locations={**tactical,'page':1,'filter':'ALL'},jet=connected)
+    fixture.lua.execute("findButton('EMITTERS').click(); findButton('SEND TO JET').click(); findButton('SA-10 Battery').click(); findButton('Early warning radar').click()")
+    render(fixture,'EMITTERS',output/'08-send-to-jet.png')
+    fixture.lua.execute("findButton('SEND 2 TO JET').click(); now=now+.3; hook.onSimulationFrame()")
+    fixture.update(status=status,targets=targets,tactical=tactical,message='',jet=dict(available=True,busy=True,message='Entering WPT 51 - SA10'))
+    render(fixture,'EMITTERS',output/'09-transfer-overlay.png')
+    fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+    fixture.update(status=status,targets=targets,tactical=tactical,message='',jet=connected)
     fixture.lua.execute('window:setSize(396,720)')
     render(fixture,'OPERATE',qa/'ui-preview-small.png')
     fixture.lua.execute('window:setSize(660,432); now=now+.3; hook.onSimulationFrame()')
     fixture.update(ready=False,targets=[])
     render(fixture,'OPERATE',qa/'ui-preview-offline.png')
-    print('PASS: all five pages, minimum size, and offline preview fit; tactical drawing layers may overlap intentionally')
+    overview=QImage(1416,1720,QImage.Format.Format_ARGB32)
+    overview.fill(QColor('#101820'))
+    painter=QPainter(overview)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    painter.setPen(QColor('#e7eef4'))
+    font=QFont('Segoe UI'); font.setBold(True); font.setPixelSize(28); painter.setFont(font)
+    painter.drawText(QRect(24,12,1368,40),'GROWLER / EW — CURRENT UI')
+    font.setPixelSize(16); painter.setFont(font); painter.setPen(QColor('#9aafbd'))
+    painter.drawText(QRect(24,52,1368,26),'Rendered from current Lua widgets with sample data; not live DCS captures.')
+    for index,(filename,label) in enumerate(views):
+        x=24+(index%3)*464; y=96+(index//3)*536
+        painter.setPen(QColor('#50dfb0'))
+        painter.drawText(QRect(x,y,440,30),label)
+        painter.drawImage(QRect(x,y+32,440,480),QImage(str(output/filename)))
+    painter.end()
+    assert overview.save(str(output/'overview.png'))
+    links='\n'.join(f'- [{label}]({filename})' for filename,label in views)
+    (output/'README.md').write_text('# Current UI previews\n\n'
+        'Generated from the current native Lua widget tree and skins using fictional sample data. '
+        'These are Qt-rendered layout previews, not live DCS or headset captures. Each panel is 660 × 720 pixels.\n\n'
+        '![Overview](overview.png)\n\n'+links+'\n\n'
+        'Regenerate from the repository root with `python docs/render_native_ui.py` '
+        '(requires PySide6 and lupa). Use `--output-dir` to choose another folder.\n',encoding='utf-8')
+    print(f'PASS: nine current UI views and overview saved to {output}; minimum-size and offline previews fit.')
 
 
 if __name__=='__main__':
