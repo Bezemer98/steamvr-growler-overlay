@@ -74,6 +74,30 @@ exit $LASTEXITCODE
         self.assertEqual(mission.read_bytes(),before)
         self.assertEqual((self.profile/'Scripts/Hooks/Growler_AEA_Hook.lua').read_text(),'old hook')
 
+    def test_integrated_script_can_be_updated_again_after_gameplay_changes(self):
+        mission=self.folder/'Already updated.miz'
+        current=(self.root/'dcs/Growler_AEA_Script.lua').read_bytes()
+        previous=current.replace(b'local VR_MISSION_VERSION = "1.2"',
+                                 b'local VR_MISSION_VERSION = "1.0"')
+        with ZipFile(mission,'w') as archive:
+            archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',previous)
+            archive.writestr('mission',b'preserve mission')
+        for _ in range(2):
+            result=self.run_update(mission)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            with ZipFile(mission) as archive:
+                self.assertEqual(archive.read('l10n/DEFAULT/Growler_AEA_Script.lua'),current)
+                self.assertEqual(archive.read('mission'),b'preserve mission')
+
+    def test_matching_filename_without_growler_code_is_not_replaced(self):
+        mission=self.folder/'Unrelated.miz'
+        with ZipFile(mission,'w') as archive:
+            archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',b'-- unrelated script')
+        before=mission.read_bytes()
+        result=self.run_update(mission)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(mission.read_bytes(),before)
+
     def test_running_dcs_blocks_unattended_installation(self):
         self.wrapper.write_text(self.wrapper.read_text().replace(
             'param($Name,$ErrorAction) }',
