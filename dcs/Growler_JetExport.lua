@@ -25,7 +25,7 @@ local function boot()
   end
   local function valid(data)
     if type(data)~='table' or data.token~=token or type(data.job)~='string' or #data.job~=32
-       or not data.job:match('^[a-f0-9]+$') or type(data.points)~='table' or #data.points<1 or #data.points>8 then return false end
+       or not data.job:match('^[a-f0-9]+$') or type(data.points)~='table' or #data.points~=1 then return false end
     local function number(n,low,high)
       return type(n)=='number' and n==n and n>=low and n<=high
     end

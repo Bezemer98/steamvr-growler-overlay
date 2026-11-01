@@ -351,6 +351,9 @@ class Panel(QWidget):
         self._set_active(self.rwr_mode_buttons, status.get("rwrMode"))
         self._set_active(self.display_buttons, status.get("displayMode"))
         self._set_active(self.loadout_buttons, status.get("loadout"))
+        for button in self.loadout_buttons:
+            button.setEnabled(ready and not status.get("loadoutAuto"))
+            button.setToolTip(status.get("loadoutMessage", ""))
         self._set_active(self.band_buttons, status.get("band"))
         self._set_active(self.bias_buttons, status.get("offensiveBias"))
         self._set_active(self.def_sector_buttons, status.get("defensiveSector"))

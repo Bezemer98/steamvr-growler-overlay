@@ -19,17 +19,14 @@ class JetTransferTests(unittest.TestCase):
         result.update(extra)
         return result
 
-    def test_batch_revalidates_each_emitter_and_assigns_slots_without_jammer_commands(self):
-        self.assertTrue(self.jet.start(['Site','Second'], 51, 'Hornet', 100))
-        with patch.object(self.jet, '_launch') as launch:
-            self.jet.snapshot('Site', self.snapshot())
-            launch.assert_not_called()
-            self.jet.snapshot('Second', self.snapshot('Second', displayName='SA-6'))
+    def test_only_one_emitter_can_transfer(self):
+        self.assertFalse(self.jet.start(['Site','Second'],51,'Hornet',100))
+        self.worker.submit.assert_not_called()
+        self.assertTrue(self.jet.start(['Site'],51,'Hornet',100))
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Site',self.snapshot())
             launch.assert_called_once()
-        self.assertEqual([(p['slot'],p['label']) for p in self.jet.records], [(51,'SA10'),(52,'SA6')])
-        self.assertEqual([p['unitName'] for p in self.jet.records],['Hornet','Hornet'])
-        self.assertEqual(self.worker.submit.call_args_list[0].args, ('waypoint','Site'))
-        self.assertEqual(self.worker.submit.call_args_list[1].args, ('waypoint','Second'))
+        self.assertEqual([(p['slot'],p['label']) for p in self.jet.records],[(51,'SA10')])
 
     def test_unknown_disappeared_out_of_range_and_changed_aircraft_abort(self):
         for change in [dict(ok=False),dict(unit='Other'),dict(unitId=None),dict(latitude=float('nan')),
@@ -148,7 +145,8 @@ class JetTransferTests(unittest.TestCase):
         self.assertIn('restart DCS',self.jet.state()['message'])
 
     def test_authenticated_pilot_is_forwarded_and_pilot_change_cancels_gathering(self):
-        self.assertTrue(self.jet.start(['Site','Second'],51,'Hornet',100,'Pilot Alpha'))
+        self.assertTrue(self.jet.start(['Site'],51,'Hornet',100,'Pilot Alpha'))
+        self.jet._launch=Mock()
         self.jet.snapshot('Site',self.snapshot())
         self.assertEqual(self.jet.records[0]['playerName'],'Pilot Alpha')
         self.jet.poll(True,'Hornet','Pilot Alpha')
@@ -171,15 +169,6 @@ class JetTransferTests(unittest.TestCase):
         with patch.object(self.jet,'_launch') as launch:
             self.jet.snapshot('Site',self.snapshot())
             launch.assert_not_called()
-
-    def test_gathered_coordinates_cannot_expire_into_upload(self):
-        self.jet.start(['Site','Second'],51,'Hornet',100)
-        self.jet.snapshot('Site',self.snapshot())
-        self.jet._gathered_at=time.monotonic()-5
-        with patch.object(self.jet,'_launch') as launch:
-            self.jet.snapshot('Second',self.snapshot('Second'))
-            launch.assert_not_called()
-        self.assertIn('expired',self.jet.message)
 
     def test_bundled_export_submission_is_local_json_data(self):
         self.jet.start(['Site'],51,'Hornet',100)

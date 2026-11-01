@@ -37,7 +37,7 @@ class JetTransfer:
     def start(self, names, start, unit, range_nm, player=None):
         # range_nm is the caller's display filter, not a transfer boundary.
         # Selected contacts are revalidated against the mission's 100 NM set.
-        if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 58:
+        if self.busy or type(names) is not list or len(names) != 1 or type(start) is not int or not 51 <= start <= 58:
             return False
         if len(names) > 59-start or len(set(n for n in names if isinstance(n, str))) != len(names):
             return False

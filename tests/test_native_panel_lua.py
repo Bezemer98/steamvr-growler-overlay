@@ -424,7 +424,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(status={'targetingMode':'MANUAL'})
         count=len(self.requests)
-        self.lua.execute("findButton('BLACK').click()")
+        self.lua.execute("findButton('MAP VIEW').click()")
         self.assertEqual(len(self.requests),count)
         self.assertTrue(self.lua.eval("findButton('TRANSMIT').enabled"))
 
@@ -621,10 +621,10 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertGreater(self.lua.eval("findButton('SEND TO JET').bounds.y"),self.lua.eval("findButton('Clear selection').bounds.y"))
         self.lua.execute("findButton('SEND TO JET').click(); findButton('A').click(); findButton('B').click()")
         self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
-        self.lua.execute("findButton('SEND 2 TO JET').click()")
+        self.lua.execute("findButton('SEND 1 TO JET').click()")
         request=self.requests[-1]
         self.assertEqual(request['kind'],'jet_send')
-        self.assertEqual(list(request['value'].values()),['A','B'])
+        self.assertEqual(list(request['value'].values()),['B'])
         self.assertEqual(request['waypoint_start'],51)
         self.assertEqual(request['map_range'],100)
 
@@ -727,7 +727,7 @@ class NativePanelLuaTests(unittest.TestCase):
             self.lua.execute(f"findButton('WPT {slot}').click()")
         self.lua.execute("findButton('A').click(); findButton('B').click(); findButton('SEND 1 TO JET').click()")
         self.assertEqual(self.requests[-1]['waypoint_start'],58)
-        self.assertEqual(list(self.requests[-1]['value'].values()),['A'])
+        self.assertEqual(list(self.requests[-1]['value'].values()),['B'])
 
     def test_jet_startup_status_does_not_claim_ready_or_clip_below_send_row(self):
         self.update(status={'waypointExport':True},jet={'available':False,'message':'Checking waypoint export...'})
@@ -741,15 +741,20 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertGreaterEqual(footer['bounds']['y'],button['bounds']['y']+button['bounds']['h'])
         self.assertLessEqual(footer['bounds']['y']+footer['bounds']['h'],700)
 
-    def test_header_shows_running_mission_adapter_version(self):
-        self.update(status={'missionVersion':'1.1'})
-        self.lua.execute('window.hotkey()')
-        badge=next(w for _,w in self.lua.globals().widgets.items() if w['text']=='v1.1')
-        self.assertTrue(badge['visible'])
-        self.assertIn('Loaded mission adapter v1.1',badge['tooltip'])
+    def test_detected_loadout_locks_selector_and_fallback_unlocks_it(self):
+        self.update(status={'loadoutAuto':True,'loadout':'2xALQ249','loadoutMessage':'Installed CJS pods: 2xALQ249'})
+        self.lua.execute("window.hotkey(); findButton('CONFIGURE').click()")
+        self.assertFalse(self.lua.eval("findButton('2x ALQ-249').enabled"))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
-        self.update()
-        self.assertEqual(badge['text'],'v?')
+        self.update(status={'loadoutAuto':False,'loadout':'2xALQ249'})
+        self.assertTrue(self.lua.eval("findButton('2x ALQ-249').enabled"))
+
+    def test_heat_header_has_room_for_three_digits_without_version_badge(self):
+        self.update(status={'missionVersion':'1.2','heat':100})
+        self.lua.execute('window.hotkey()')
+        heat=next(w for _,w in self.lua.globals().widgets.items() if w['text']=='HEAT  100%')
+        self.assertEqual(heat['bounds']['w'],147)
+        self.assertFalse(any(w['text']=='v1.2' for _,w in self.lua.globals().widgets.items()))
 
     def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
         self.lua.execute('window.hotkey()')

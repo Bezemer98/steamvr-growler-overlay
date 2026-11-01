@@ -1,7 +1,7 @@
 """Native map prototype: alignment, isolation, display transfer and lifecycle."""
 import unittest
 
-import test_native_panel_lua as native_panel
+from tests import test_native_panel_lua as native_panel
 
 
 def enable_map(fixture):
@@ -47,11 +47,9 @@ class MapBackgroundTests(unittest.TestCase):
         self.fixture.update(tactical=self.snapshot,targets=[{'name':'Site','selected':True}])
         self.lua.execute('window.hotkey()')
 
-    def test_black_is_default_and_map_toggle_never_sends_a_command(self):
-        self.assertEqual(self.lua.eval('created'),0)
+    def test_map_is_default_and_toggle_never_sends_a_command(self):
+        self.assertEqual(self.lua.eval('created'),1)
         count=len(self.fixture.requests)
-        self.lua.execute("findButton('BLACK').click()")
-        self.assertEqual(len(self.fixture.requests),count)
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
         self.assertFalse(self.lua.eval('nativeMap.enabled'))
@@ -61,10 +59,11 @@ class MapBackgroundTests(unittest.TestCase):
         self.lua.execute("findButton('MAP VIEW').click()")
         self.assertFalse(self.lua.eval('nativeMap.visible'))
         self.assertFalse(self.lua.eval("findButton('BRT +').visible"))
+        self.assertEqual(len(self.fixture.requests),count)
 
     def test_window_api_without_panel_index_method_keeps_map_below_overlays(self):
         self.assertIsNone(self.lua.eval('window.getWidgetIndex'))
-        self.lua.execute("findButton('BLACK').click(); findButton('CON -').click()")
+        self.lua.execute("findButton('CON -').click()")
         children=list(self.lua.globals().widgets.values())
         map_index=next(i for i,w in enumerate(children) if w['kind']=='GUIMapView')
         masks=[i for i,w in enumerate(children) if w['opacity'] is not None]
@@ -77,7 +76,6 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('created'),2)
 
     def test_projection_matches_zoom_resize_and_expanded_center(self):
-        self.lua.execute("findButton('BLACK').click()")
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/246)
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
         self.lua.execute("findButton('+').click()")
@@ -95,7 +93,7 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.fixture.requests[-1]['action'],'target')
 
     def test_motion_uses_current_center_and_display_settings_survive_black(self):
-        self.lua.execute("findButton('BLACK').click(); findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")
+        self.lua.execute("findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")
         self.assertTrue(any(w['text']=='BRT 60' for _,w in self.lua.globals().widgets.items()))
         self.assertTrue(any(w['text']=='CON 90' for _,w in self.lua.globals().widgets.items()))
         self.snapshot['ownship']['northM']=12000
@@ -106,7 +104,7 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('nativeMap.e'),21000)
 
     def test_display_adjustments_only_cover_map_and_reset(self):
-        self.lua.execute("findButton('BLACK').click(); findButton('BRT -').click(); findButton('CON -').click()")
+        self.lua.execute("findButton('BRT -').click(); findButton('CON -').click()")
         count=len(self.fixture.requests)
         masks=[w for _,w in self.lua.globals().widgets.items() if w['opacity'] is not None]
         self.assertEqual(sorted(round(w['opacity'],2) for w in masks),[0.1,0.4])
@@ -125,7 +123,7 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(len(self.fixture.requests),count)
 
     def test_failure_falls_back_to_black_and_explicit_retry_recovers(self):
-        self.lua.execute("package.loaded.GUIMapView.new=function() error('API absent') end; findButton('BLACK').click()")
+        self.lua.execute("findButton('MAP VIEW').click(); package.loaded.GUIMapView.new=function() error('API absent') end; findButton('BLACK').click()")
         self.assertIsNotNone(self.lua.eval("findButton('BLACK')"))
         self.assertTrue(any('API absent' in str(w['tooltip']) for _,w in self.lua.globals().widgets.items()))
         enable_map(self.fixture)
@@ -134,6 +132,7 @@ class MapBackgroundTests(unittest.TestCase):
 
     def test_bad_projection_falls_back_without_losing_tactical_picking(self):
         self.lua.execute('''
+          findButton('MAP VIEW').click()
           local new=package.loaded.GUIMapView.new
           package.loaded.GUIMapView.new=function()
             local w=new(); function w:getMapPoint() return 0,0 end; return w
@@ -146,7 +145,7 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.fixture.requests[-1]['action'],'target')
 
     def test_hide_transfer_stale_and_mission_stop_hide_or_release_native_map(self):
-        self.lua.execute("findButton('BLACK').click(); findButton('EMITTERS').click()")
+        self.lua.execute("findButton('EMITTERS').click()")
         self.assertFalse(self.lua.eval('nativeMap.visible'))
         self.lua.execute("findButton('HSD').click(); window.hotkey()")
         self.assertFalse(self.lua.eval('nativeMap.visible'))

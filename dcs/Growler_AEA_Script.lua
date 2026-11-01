@@ -1442,13 +1442,13 @@ local function updateHeat(now,jammerUnit,st)
     rate=-0.30
   end
 
-  st.heat=clamp(st.heat+rate*EA_TICK_SEC,0,100)
-
-  if st.xmit and st.heat>=90 then
-    if st.power~="LOW" then st.power="LOW" end
-    if not st.throttleWarned then msgToUnit(jammerUnit,"[AEA] WARNING: JMRS HOT (POWER -> LOW)",4) st.throttleWarned=true end
-  elseif st.heat<85 then
-    st.throttleWarned=false
+  -- LOW and medium (NORM) sustain without overheating. When stepping down
+  -- from a hotter setting, cool toward the cap instead of deleting stored heat.
+  local cap=st.xmit and (p=="LOW" and 60 or p=="NORM" and 85 or 100) or 100
+  if st.heat>cap then
+    st.heat=math.max(cap,st.heat-0.30*EA_TICK_SEC)
+  else
+    st.heat=clamp(st.heat+rate*EA_TICK_SEC,0,cap)
   end
 
   if st.xmit and st.heat>=100 then
@@ -1461,12 +1461,85 @@ local function updateHeat(now,jammerUnit,st)
   if st.lockoutUntil and now<st.lockoutUntil then st.xmit=false end
 end
 
+-- CJS v2.4: FA-18EFG_HARDPOINTS_V2.lua, stations 3/9/6.
+local function jammerCombination(n99,n249)
+  if n249==0 and n99>=1 and n99<=3 then return n99.."xALQ99" end
+  if n249==2 and n99==0 then return "2xALQ249" end
+  if n249==2 and n99==1 then return "2xALQ249_1xALQ99" end
+  return nil,"No supported CJS pods; select loadout manually"
+end
+
+local function liveJammerLoadout(unit)
+  local ok,kind,left,right,center=pcall(function()
+    return unit:getTypeName(),unit:getDrawArgumentValue(1703),
+      unit:getDrawArgumentValue(1709),unit:getDrawArgumentValue(1706)
+  end)
+  if not ok or kind~="EA-18G" then return nil,nil,false end
+  for _,value in ipairs({left,right,center}) do
+    if type(value)~="number" or value~=value or value<0 or value>1 then return nil,nil,false end
+  end
+  if type(left)~="number" or type(right)~="number" or type(center)~="number" then return nil,nil,false end
+  local function near(value,wanted) return math.abs(value-wanted)<0.02 end
+  local n99,n249=0,0
+  for _,value in ipairs({left,right}) do
+    if near(value,0.5) then n99=n99+1 elseif near(value,0.95) then n249=n249+1 end
+  end
+  if near(center,0.85) then n99=n99+1 end
+  local detected,reason=jammerCombination(n99,n249)
+  return detected,reason,true
+end
+
+-- CJS payload CLSIDs are saved in the mission, including pods omitted by getAmmo.
+local function detectJammerLoadout(unit)
+  local detected,reason,available=liveJammerLoadout(unit)
+  if available then return detected,reason,"LIVE" end
+  local name=unit:getName()
+  local mission=env and env.mission
+  for _,side in pairs(mission and mission.coalition or {}) do
+    for _,country in pairs(side.country or {}) do
+      for _,group in pairs(country.plane and country.plane.group or {}) do
+        for _,entry in pairs(group.units or {}) do
+          if entry.name==name then
+            local n99,n249=0,0
+            for _,pylon in pairs(entry.payload and entry.payload.pylons or {}) do
+              local id=tostring(pylon.CLSID or ""):upper()
+              if id:match("^%{SUPERHORNET_PYLON_%d+_%u+_AN?ALQ_99_[%u_]+%}$")
+                or id:match("^%{SUPERHORNET_PYLON_%d+_%u+_ALQ_99_[%u_]+%}$") then
+                n99=n99+1
+              elseif id:match("^%{SUPERHORNET_PYLON_%d+_%u+_ALQ_249_[%u_]+%}$") then
+                n249=n249+1
+              end
+            end
+            local detected,reason=jammerCombination(n99,n249)
+            return detected,reason,"MISSION"
+          end
+        end
+      end
+    end
+  end
+  return nil,"Aircraft payload unavailable; select loadout manually"
+end
+
+local function refreshJammerLoadout(unit,st,reset)
+  local detected,reason,source=detectJammerLoadout(unit)
+  st.loadoutAuto=detected~=nil
+  st.loadoutSource=source or "MANUAL"
+  st.loadoutMessage=detected and ((source=="LIVE" and "Installed CJS pods: " or "Mission CJS pods: ")..detected) or reason
+  st.loadout=detected or (not reset and st.loadout) or DEFAULTS.loadout
+  computeAllocation(st)
+end
+
 local function ensureJammerState(unit)
   local name=unit:getName()
-  if AEA.jammers[name] then return AEA.jammers[name] end
+  local existing=AEA.jammers[name]
+  if existing then
+    refreshJammerLoadout(unit,existing)
+    return existing
+  end
   local st={}
   for k,v in pairs(DEFAULTS) do st[k]=v end
   st.unitName=name
+  refreshJammerLoadout(unit,st)
   st.groupId=unit:getGroup():getID()
   st.lastHeartbeat=0
   st.lastStatusPush=0
@@ -1604,6 +1677,11 @@ local function buildMenusForUnit(unit,st)
     {"2x ALQ-249, 1x ALQ-99","2xALQ249_1xALQ99"},
   }) do
     cmd(opt[1],lo,function()
+      refreshJammerLoadout(unit,st)
+      if st.loadoutAuto then
+        msgToUnit(unit,"[AEA] Loadout is detected from installed CJS pods",4)
+        return
+      end
       st.loadout=opt[2]
       computeAllocation(st)
       msgToUnit(unit,"[AEA] LOADOUT: "..opt[1],4)
@@ -1675,7 +1753,7 @@ local function buildMenusForUnit(unit,st)
     st.maxTargets=DEFAULTS.maxTargets
     st.dir=DEFAULTS.dir
     st.targetingMode=DEFAULTS.targetingMode
-    st.loadout=DEFAULTS.loadout
+    if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
@@ -1786,7 +1864,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.1"
+local VR_MISSION_VERSION = "1.2"
 
 local function vrJson(value)
   local kind=type(value)
@@ -2119,6 +2197,7 @@ local function vrCommand(playerName,action,value)
   elseif action=="display" and (value=="COMPACT" or value=="FULL") then
     st.displayMode=value
   elseif action=="loadout" and LOADOUTS[value]~=nil then
+    if st.loadoutAuto then return vrResult(false,"Loadout is detected from installed CJS pods") end
     st.loadout=value
     st.nextManualMenuRefresh=0
   elseif action=="power" and (value=="LOW" or value=="NORM" or value=="HIGH") then
@@ -2147,7 +2226,7 @@ local function vrCommand(playerName,action,value)
     st.maxTargets=DEFAULTS.maxTargets
     st.dir=DEFAULTS.dir
     st.targetingMode=DEFAULTS.targetingMode
-    st.loadout=DEFAULTS.loadout
+    if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
@@ -2176,6 +2255,7 @@ local function vrStatus(playerName)
     transmitterRange=true,waypointExport=true,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
+    loadoutAuto=st.loadoutAuto==true,loadoutMessage=st.loadoutMessage,loadoutSource=st.loadoutSource,
     messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
     heat=st.heat or 0,lockoutSeconds=math.max(0,(st.lockoutUntil or 0)-timer.getTime()),
     offPods=st._offPods or 0,defPods=st._defPods or 0,pods=st._pods or 0,

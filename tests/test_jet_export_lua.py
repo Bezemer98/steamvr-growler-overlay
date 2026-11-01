@@ -81,13 +81,13 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
 
     # Parent cases use the standalone runner fixture. Here use the complete
     # export path instead, including its real request validator and JSON parser.
-    def test_real_uploader_yields_enters_both_slots_and_releases_all_buttons(self):
-        self.submit([self.point(),self.point(slot=52,label='SA6')])
+    def test_real_uploader_yields_enters_one_slot_and_releases_all_buttons(self):
+        self.submit()
         self.tick()
         reports=[json.loads(x) for x in self.lua.globals().reports.values()]
         self.assertTrue(reports[-1]['done'])
-        self.assertIn('WPT 52 SA6',reports[-1]['message'])
-        self.assertEqual(self.lua.eval('waypoint'),52)
+        self.assertIn('WPT 51 SA10',reports[-1]['message'])
+        self.assertEqual(self.lua.eval('waypoint'),51)
         self.assertEqual(self.lua.eval('boundPort'),44327)
         self.assertIsNone(self.lua.globals().DTC_FA18C_GetCurrentWaypoint)
         self.lua.execute('LuaExportStop()')
@@ -95,14 +95,10 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertEqual(self.lua.eval('stops'),1)
         self.assertTrue(self.lua.eval('listenerClosed'))
 
-    def test_all_eight_reserved_slots_are_entered_in_one_upload(self):
-        self.submit([self.point(slot=slot) for slot in range(51,59)])
-        self.tick(10000)
-        self.assertEqual(self.lua.eval('waypoint'),58)
-        message=self.last_message()
-        self.assertIn('ENTERED',message)
-        for slot in range(51,59): self.assertIn(f'WPT {slot} SA10',message)
-        self.assertNotIn('WPT 59',message)
+    def test_multi_waypoint_upload_is_rejected(self):
+        self.submit([self.point(slot=51),self.point(slot=52)])
+        self.tick(100)
+        self.assertEqual(len(self.lua.globals().presses),0)
 
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
         self.lua.execute("aircraftUnitName='Other Hornet'")

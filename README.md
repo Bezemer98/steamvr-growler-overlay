@@ -33,7 +33,7 @@ their own PC and controls only their own occupied Growler. Keep F10 as a fallbac
 
 ## Protected gameplay source
 
-`Growler_AEA_Script_v2_0_jam_rework.lua` is the source file supplied for this project. Its jamming calculations and in-mission behavior are the baseline to preserve. UI integration should add a small, validated control/status API and route existing F10 actions through the same state changes; it must not replace or rewrite the jamming model.
+`Growler_AEA_Script_v2_0_jam_rework.lua` is the source file supplied for this project. Its jamming calculations and in-mission behavior are the baseline to preserve. UI integration should add a small, validated control/status API and route existing F10 actions through the same state changes; it must not replace or rewrite the jamming model. The `fixes` branch intentionally updates heat caps and CJS pod detection in the integrated script; the supplied source remains unchanged. See [mission script versions](docs/MISSION-SCRIPT-VERSIONS.md).
 
 ## Local environment discovered
 

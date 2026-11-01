@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.1"
+local VR_MISSION_VERSION = "1.2"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -14,14 +14,13 @@ things; neither replaces the gameplay version.
 
 ## Confirm the version actually running
 
-- The native panel header shows **v1.1** beside HEAT, based on live STATUS data
-  from the mission. Hover the badge for its meaning. **v?** means the running
-  mission adapter is unversioned; it does not mean the local checkout is old.
+- The native panel header reserves the space beside HEAT for three-digit heat
+  values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.1 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.2 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
-  mission has loaded it. Update/reload the `.miz` and check the live badge/log.
+  mission has loaded it. Update/reload the `.miz` and check the server log.
 
 Re-select the updated Lua in Mission Editor and save the mission, or use the
 updater's `-Mission "C:\path\mission.miz"` option. Replacing only a loose Lua
@@ -31,15 +30,31 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.2** | 1 November 2026 | LOW heat caps at 60%, medium at 85%; HIGH retains overheat shutdown without forced LOW. Detect supported CJS installed pods on joining and refresh live station values, enforce detected pods across F10 and panel controls, retain manual fallback. Remove the client version badge limit waypoint transfers to one, and default HSD to MAP VIEW. |
 | **1.1** | 1 November 2026 | First explicit adapter version. Normalize DCS `Unit:getID()` numeric strings before waypoint serialization; reject invalid IDs at their source. Expose the running version in STATUS, waypoint replies, API metadata and server log. Client normalization also supports older unversioned missions. |
 | Unversioned | Before 1.1 | Previous integration builds, including contact discovery, native panel API and waypoint snapshots. |
 
 ## Maintenance rule
 
 For every subsequent change to the appended mission adapter, bump
-`VR_MISSION_VERSION` (next: **1.2**), add a release-history row, and update the
-version assertions in tests. Preserve the original gameplay prefix. Only change
+`VR_MISSION_VERSION` (next: **1.3**), add a release-history row, and update the
+version assertions in tests. Keep the supplied reference file unchanged. Only change
 the numeric protocol version when the wire contract itself changes.
 
-The client header must always show the version received from the mission,
-never a version inferred from a file on the client PC.
+The supplied v2.0 reference remains unchanged; the integrated mission script
+intentionally changes heat and loadout handling in v1.2.
+
+## CJS pod detection
+
+On joining a named Growler slot, CJS v2.4 EA-18G draw arguments 1703/1709
+identify wing pods (0.50 = ALQ-99, 0.95 = ALQ-249), and 1706 identifies the
+centerline ALQ-99 (0.85). These values come from CJS's
+`Entry/FA-18EFG_HARDPOINTS_V2.lua`. The mission loop refreshes them to follow
+rearming and jettisoning. If live arguments are unavailable, the script counts
+CJS CLSIDs in that unit's saved mission payload instead.
+
+Supported combinations are 1/2/3 ALQ-99, 2 ALQ-249, or 2 ALQ-249 plus 1 ALQ-99.
+Detected combinations lock manual loadout changes in the panel and F10 menu,
+including reset defaults. If detection fails, manual selection remains available;
+CONFIGURE explains the source or fallback. Mission-payload fallback reflects the
+saved payload only and cannot follow subsequent rearming.

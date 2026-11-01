@@ -40,8 +40,7 @@ class JetUploadLuaTests(unittest.TestCase):
               ..sep..'_1__id:17'..n..'D'..n
           end
           request={token='key',job='job',points={
-            {slot=51,label='SA10',unitId=123,unitName='Hornet',latitude=-12.999999999,longitude=-145.5,elevationFt=123},
-            {slot=52,label='SA6',unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=456}}}
+            {slot=51,label='SA10',unitId=123,unitName='Hornet',latitude=-12.999999999,longitude=-145.5,elevationFt=123}}}
         ''')
         self.lua.globals().runner=self.lua.execute(Path('dcs/Growler_JetUpload.lua').read_text())
         self.lua.execute('task=coroutine.create(function() runner(request) end)')
@@ -55,33 +54,29 @@ class JetUploadLuaTests(unittest.TestCase):
           assert(coroutine.status(task)=='dead','Uploader did not terminate')
         ''')
 
-    def test_real_uploader_yields_enters_both_slots_and_releases_all_buttons(self):
+    def test_real_uploader_yields_enters_one_slot_and_releases_all_buttons(self):
         self.finish()
-        self.assertEqual(self.lua.eval('waypoint'),52)
+        self.assertEqual(self.lua.eval('waypoint'),51)
         self.assertEqual(self.lua.eval('closed'),2)
         reports=list(self.lua.globals().reports.values())
         self.assertTrue(reports[-1]['done'])
         self.assertIn('not read-back verified',reports[-1]['message'])
         self.assertIn('WPT 51 SA10',reports[-1]['message'])
-        self.assertIn('WPT 52 SA6',reports[-1]['message'])
         presses=list(self.lua.globals().presses.values())
         self.assertTrue(presses)
         for down,up in zip(presses[::2],presses[1::2]):
             self.assertEqual((down[1],down[2],down[3]),(up[1],up[2],1))
             self.assertEqual(up[3],0)
 
-    def test_all_eight_reserved_slots_are_entered_in_one_upload(self):
+    def test_multi_waypoint_upload_is_rejected(self):
         self.lua.execute('''
           request.points={}
           for slot=51,58 do request.points[#request.points+1]={slot=slot,label='SA10',
             unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=100} end
         ''')
         self.finish()
-        self.assertEqual(self.lua.eval('waypoint'),58)
-        message=self.last_message()
-        self.assertIn('ENTERED',message)
-        for slot in range(51,59): self.assertIn(f'WPT {slot} SA10',message)
-        self.assertNotIn('WPT 59',message)
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertIn('exactly one waypoint',self.last_message())
 
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
         self.lua.execute("aircraftUnitName='Other Hornet'")
@@ -166,7 +161,7 @@ class JetUploadLuaTests(unittest.TestCase):
         self.assertIn('Aircraft changed during transfer',self.last_message())
 
     def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
-        self.lua.execute('request.points[1].slot=58; request.points[2].slot=59')
+        self.lua.execute('request.points[1].slot=59')
         self.finish()
         self.assertEqual(len(self.lua.globals().presses),0)
         self.assertIn('reserved for bullseye',list(self.lua.globals().reports.values())[-1]['message'])
@@ -174,13 +169,13 @@ class JetUploadLuaTests(unittest.TestCase):
     def test_cjs_ea18g_alias_uses_identical_hornet_waypoint_entry(self):
         self.lua.execute("aircraftModel='EA-18G'")
         self.finish()
-        self.assertEqual(self.lua.eval('waypoint'),52)
-        self.assertIn('WPT 52 SA6',list(self.lua.globals().reports.values())[-1]['message'])
+        self.assertEqual(self.lua.eval('waypoint'),51)
+        self.assertIn('WPT 51 SA10',list(self.lua.globals().reports.values())[-1]['message'])
 
     def test_numeric_string_export_identity_matches_normalized_mission_id(self):
         self.lua.execute("aircraftId='123'")
         self.finish()
-        self.assertEqual(self.lua.eval('waypoint'),52)
+        self.assertEqual(self.lua.eval('waypoint'),51)
 
     def test_unrelated_aircraft_is_rejected_without_cockpit_write(self):
         self.lua.execute("aircraftModel='F-16C_50'")

@@ -6,14 +6,13 @@ Jamming controls and picks stay in the native VR panel.
 ## Workflow
 
 1. On **EMITTERS**, press **SEND TO JET**, directly below Clear selection.
-2. Choose the first destination with **WPT 51** before selecting rows. It cycles
+2. Choose the destination with **WPT 51** before selecting rows. It cycles
    51–58. These are reserved by this workflow, not guaranteed empty in a mission.
    **WPT 59 is reserved for bullseye and cannot be a transfer destination.**
-3. Select the emitters/SAM groups you want. Rows say **TO JET**; this works with
-   TX OFF and does not change the manual jammer selections.
-4. Press **SEND n TO JET**. Consecutive destination slots are overwritten, ending
-   no later than 58. With WPT 51, at most eight emitters may be selected. Names
-   are ordered by group identity for a stable mapping.
+3. Select one emitter/SAM group. Its row says **TO JET**; selecting another
+   row replaces that pick. This works with TX OFF and leaves jammer picks alone.
+4. Press **SEND 1 TO JET**. Only the selected destination slot is overwritten.
+   Each transfer accepts exactly one waypoint to keep entry time bounded.
 5. Leave the **right DDI and UFC** controls alone while entry runs. The uploader
    navigates the right DDI to HSI/DATA/WYPT and enters coordinates and elevation.
    It leaves that page and the last entered waypoint selected. It does not
@@ -30,19 +29,11 @@ visible until the relay confirms entry has stopped. Outside a running transfer,
 waypoint. Pause, slot changes and loss of the relay also stop it. Inspect the
 affected slots before sending again. No upload is retried automatically.
 
-### Multiple emitters and “Rate limited”
+### One waypoint per transfer
 
-One send supports up to **eight emitters**, assigned consecutively to WPT 51–58.
-Starting at a later slot reduces the capacity; WPT 59 stays reserved for bullseye.
-The former batch failure **Rate limited** came from fresh coordinate requests
-arriving faster than the server hook's 0.15-second command interval. The worker
-now waits at least **0.20 seconds after each SET response** before sending the
-next queued command, while continuing status/map polling. This applies to all
-commands, including each emitter snapshot. Requests stay ordered and are not
-retried. The existing server rate limit and coordinate freshness checks remain.
-
-Update and restart the VR PC relay, and install the updated native panel for the
-manual-only controls. This fix requires no server or mission-script update.
+The panel, relay, export listener and uploader enforce one waypoint per send.
+WPT 51–58 remain selectable; WPT 59 stays reserved for bullseye. Update the relay
+and run the client installer, then restart DCS to load the new export component.
 
 The result explicitly says **ENTERED (not read-back verified)**. It confirms that
 the button sequence completed, not that latitude/longitude were independently

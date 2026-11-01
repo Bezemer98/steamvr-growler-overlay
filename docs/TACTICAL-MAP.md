@@ -75,7 +75,7 @@ exported; there is no coalition-wide contact feed.
 ## Moving-map prototype
 
 The HSD button previously used for MANUAL PICK now switches **BLACK / MAP VIEW**.
-BLACK is the default. MAP VIEW defaults to **ELEV** and creates an independent native DCS `GUIMapView`
+MAP VIEW is the default. It starts in **ELEV** and creates an independent native DCS `GUIMapView`
 behind the tactical symbols. It follows ownship or the Expand transmitter,
 shares the existing zoom/FIT scale, and stays grid-north-up. The existing roughly
 1.1-second position feed determines movement; this prototype adds no prediction.

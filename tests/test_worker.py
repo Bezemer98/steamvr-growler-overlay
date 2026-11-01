@@ -1,4 +1,4 @@
-"""Run the real worker and batch collector against the real Lua hook limiter."""
+"""Run the real worker and single-waypoint collector against the real Lua hook limiter."""
 import json
 import unittest
 from unittest.mock import patch
@@ -60,32 +60,32 @@ class WorkerBatchTests(unittest.TestCase):
         def connected(ready,detail):
             if ready:
                 if setup_manual: worker.submit('targeting','MANUAL')
-                jet.start([f'Site {i}' for i in range(8)],51,'Hornet',100,'Alpha')
+                jet.start(['Site 0'],51,'Hornet',100,'Alpha')
         worker.link_changed.connect(connected)
         with patch('overlay.worker.BridgeClient',Remote), patch('overlay.worker.time.monotonic',lambda:clock[0]):
             worker.run()
         return requests,uploaded,jet
 
-    def test_unpaced_batch_reproduces_real_hook_rate_limit_after_first_emitter(self):
-        requests,uploaded,jet=self.run_batch(0.0)
+    def test_unpaced_setup_reproduces_real_hook_rate_limit(self):
+        requests,uploaded,jet=self.run_batch(0.0,setup_manual=True)
         self.assertFalse(uploaded)
-        self.assertEqual(len(jet.records),1)
+        self.assertEqual(len(jet.records),0)
         self.assertEqual(jet.message,'Rate limited')
 
-    def test_eight_waypoints_pass_existing_hook_limiter_without_retries(self):
+    def test_one_waypoint_passes_existing_hook_limiter_without_retries(self):
         requests,uploaded,jet=self.run_batch(NetworkWorker.COMMAND_INTERVAL)
         commands=[entry for entry in requests if entry[1]=='SET']
-        self.assertEqual([entry[3] for entry in commands],[f'Site {i}' for i in range(8)])
+        self.assertEqual([entry[3] for entry in commands],['Site 0'])
         self.assertTrue(all(b[0]-a[0]>=.15 for a,b in zip(commands,commands[1:])))
-        self.assertEqual([p['slot'] for p in uploaded],list(range(51,59)))
-        self.assertEqual([p['playerName'] for p in uploaded],['Alpha']*8)
-        self.assertGreaterEqual(sum(entry[1]=='STATUS' for entry in requests),2)
+        self.assertEqual([p['slot'] for p in uploaded],[51])
+        self.assertEqual([p['playerName'] for p in uploaded],['Alpha'])
+        self.assertGreaterEqual(sum(entry[1]=='STATUS' for entry in requests),1)
         self.assertLess(commands[-1][0]-commands[0][0],4)
 
     def test_manual_setup_and_waypoint_snapshots_share_the_same_command_spacing(self):
         requests,uploaded,jet=self.run_batch(NetworkWorker.COMMAND_INTERVAL,setup_manual=True)
         commands=[entry for entry in requests if entry[1]=='SET']
         self.assertEqual([(entry[2],entry[3]) for entry in commands],
-                         [('targeting','MANUAL')]+[('waypoint',f'Site {i}') for i in range(8)])
+                         [('targeting','MANUAL')]+[('waypoint','Site 0')])
         self.assertTrue(all(b[0]-a[0]>=.15 for a,b in zip(commands,commands[1:])))
-        self.assertEqual(len(uploaded),8)
+        self.assertEqual(len(uploaded),1)

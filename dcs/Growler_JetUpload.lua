@@ -103,6 +103,7 @@ return function(request,cancelled)
   -- coroutine so errors can be caught and held buttons always released.
   local body=coroutine.create(function()
     assert(bound,'Another jet upload is using the local control port')
+    assert(type(request.points)=='table' and #request.points==1,'Select exactly one waypoint per transfer')
     for _,point in ipairs(request.points) do
       assert(type(point.slot)=='number' and point.slot%1==0 and point.slot>=51 and point.slot<=58,
         'Waypoint destination must be 51-58; 59 is reserved for bullseye')

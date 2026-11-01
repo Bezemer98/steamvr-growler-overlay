@@ -16,10 +16,10 @@ local function boot()
   local session = tostring(socket.gettime())
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
-  local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel, missionVersionLabel
+  local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel, loadoutLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer, mapBackground
-  local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
+  local hsd={mapView=true,pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
@@ -311,6 +311,7 @@ local function boot()
       local enabled=ready and not paused
       if entry.action=='xmit' and entry.value=='ON' and state.targetingMode~='MANUAL' then enabled=false end
       if entry.action=='xmit' and entry.value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then enabled=false end
+      if entry.action=='loadout' and state.loadoutAuto then enabled=false end
       if entry.action=='clear_targets' then enabled=enabled and state.targetingMode=='MANUAL' and selectedCount>0 end
       entry.item:setEnabled(enabled)
       local current = state[entry.field]
@@ -377,7 +378,7 @@ local function boot()
     for _ in pairs(hsd.jetSelection) do jetCount=jetCount+1 end
     selectionLabel:setText(string.format('%d shown / %d eligible  |  %d %s  |  %d / %d',
       #visibleTargets,#targets,hsd.jetMode and jetCount or selectedCount,hsd.jetMode and 'to jet' or 'jam picks',targetPage,math.max(1,math.ceil(#visibleTargets/8))))
-    selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-58 (overwrites). WPT 59 reserved for bullseye.') or
+    selectionHint:setText(hsd.jetMode and ('Select one emitter for WPT '..hsd.jetStart..' (overwrites). WPT 59 reserved for bullseye.') or
       (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Waiting for manual targeting confirmation. SEND TO JET uses separate selections.'))
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
     hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and hsd.jetAvailable~=false and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
@@ -400,12 +401,7 @@ local function boot()
     transmissionLabel:setEnabled(ready and not paused and (state.xmit or (cooling<=0 and state.targetingMode=='MANUAL')))
     heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
-    local missionVersion=type(state.missionVersion)=='string' and state.missionVersion or nil
-    missionVersionLabel:setText(missionVersion and ('v'..missionVersion) or ready and 'v?' or 'v--')
-    if missionVersionLabel.setTooltipText then
-      missionVersionLabel:setTooltipText(missionVersion and ('Loaded mission adapter v'..missionVersion..'; gameplay baseline v2.0')
-        or 'Loaded mission adapter is unversioned or unavailable. Version comes from the running mission, not the local file.')
-    end
+    loadoutLabel:setText(state.loadoutMessage or 'Automatic detection unavailable. Select installed pods manually.')
     allocationLabel:setText(ready and string.format('PODS %s ATTACK / %s PROTECT',tostring(state.offPods or 0),tostring(state.defPods or 0))
       or 'PODS  --')
     local bearings={}
@@ -473,8 +469,7 @@ local function boot()
     contextLabel=widget('Static','Waiting for your Growler slot',198,6,210,22,nil,'muted')
     transmissionLabel=widget('Button','TX --',20,32,208,24,nil,'status')
     transmissionLabel:addChangeCallback(function() command('xmit',state.xmit and 'OFF' or 'ON') end)
-    heatLabel=widget('Static','HEAT --',236,32,92,24,nil,'status')
-    missionVersionLabel=widget('Static','v--',330,32,53,24,nil,'muted')
+    heatLabel=widget('Static','HEAT --',236,32,147,24,nil,'status')
     allocationLabel=widget('Static','PODS --',389,32,251,24,nil,'status')
     for i=1,3 do
       hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),
@@ -543,8 +538,7 @@ local function boot()
           if hsd.jetMode then
             if hsd.jetSelection[target.name] then hsd.jetSelection[target.name]=nil
             else
-              local count=0; for _ in pairs(hsd.jetSelection) do count=count+1 end
-              if count<59-hsd.jetStart then hsd.jetSelection[target.name]=true end
+              hsd.jetSelection={[target.name]=true}
             end
           else pickTarget(target.name) end
           render()
@@ -584,7 +578,7 @@ local function boot()
       end
       render()
     end)
-    if hsd.jetButton.setTooltipText then hsd.jetButton:setTooltipText('Select emitters, then send to reserved Hornet waypoints using the bundled client export. Waypoint names stay in this panel; the Hornet uploader cannot enter names.') end
+    if hsd.jetButton.setTooltipText then hsd.jetButton:setTooltipText('Select one emitter, then send to a reserved Hornet waypoint using the bundled client export. Waypoint names stay in this panel; the Hornet uploader cannot enter names.') end
     hsd.jetCancel=widget('Button','Cancel jet',496,706,144,34,'EMITTERS')
     hsd.jetCancel:addChangeCallback(function()
       if hsd.jetBusy then send('jet_cancel') else hsd.jetMode=false; hsd.jetSelection={} end
@@ -596,7 +590,7 @@ local function boot()
     local zoomIn=widget('Button','+',172,130,36,28,'MAP')
     mapFitButton=widget('Button','FIT',216,130,88,28,'MAP')
     hsd.expandButton=widget('Button','EXPAND x4',312,130,136,28,'MAP')
-    hsd.viewButton=widget('Button','BLACK',456,130,184,28,'MAP')
+    hsd.viewButton=widget('Button','MAP VIEW',456,130,184,28,'MAP')
     hsd.viewButton:addChangeCallback(function()
       hsd.mapView=not hsd.mapView; hsd.backgroundError=nil
       if hsd.mapView then mapBackground:retry() end
@@ -677,7 +671,7 @@ local function boot()
     row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
       {'2x ALQ-249','2xALQ249'},{'MIXED PODS','2xALQ249_1xALQ99'}})
-    widget('Static','Mixed pods = 2x ALQ-249 + 1x ALQ-99.',20,278,620,22,'CONFIGURE','muted')
+    loadoutLabel=widget('Static','Detecting installed CJS pods...',20,278,620,24,'CONFIGURE','muted')
 
     row('CONFIGURE',310,'ATTACK DIRECTION','offensive_bias','offensiveBias',{
       {'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
