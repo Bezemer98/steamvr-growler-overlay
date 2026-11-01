@@ -15,7 +15,11 @@ class JetTransfer:
     def __init__(self, worker, token):
         self.worker, self.token = worker, token
         self.busy = False
-        self.message = "SEND TO JET ready; bundled client export component required"
+        self.message = ""
+        self.health_message = "Checking waypoint export..."
+        self._health_time = 0.0
+        self._last_probe = 0.0
+        self._probe_nonce = ""
         self.records = []
         self._socket = None
         self._events = queue.Queue()
@@ -24,7 +28,8 @@ class JetTransfer:
         self._last_heartbeat = 0.0
 
     def state(self):
-        return {"busy": self.busy, "message": self.message,
+        return {"busy": self.busy, "available": bool(self._health_time and time.monotonic()-self._health_time<=8),
+                "message": self.message or self.health_message,
                 "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
 
     def start(self, names, start, unit, range_nm):
@@ -83,9 +88,7 @@ class JetTransfer:
         except (ValueError, KeyError, TypeError) as exc:
             self.fail(str(exc))
 
-    def _launch(self):
-        # The server has just revalidated every emitter. No UI coordinate strings
-        # or caller-provided Lua are accepted by this interface.
+    def _open_results(self):
         if self._socket is None:
             self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
@@ -94,8 +97,31 @@ class JetTransfer:
             except OSError:
                 self._socket.close()
                 self._socket = None
-                self.fail("Local waypoint result port 44325 unavailable")
-                return
+                self.health_message = "Local waypoint result port 44325 unavailable"
+                return False
+        return True
+
+    def _probe_status(self):
+        if not self._open_results():
+            return
+        self._probe_nonce = secrets.token_hex(16)
+        probe = self._probe_nonce
+        packet = json.dumps({"token":self.token,"job":probe,"kind":"status"}).encode()+b"\n"
+        def check_export():
+            try:
+                with socket.create_connection(("127.0.0.1",44327),timeout=1) as connection:
+                    connection.sendall(packet)
+                    connection.shutdown(socket.SHUT_WR)
+            except OSError:
+                self._events.put((probe,"Waypoint export offline; rerun the client installer for your DCS profile"))
+        threading.Thread(target=check_export,daemon=True).start()
+
+    def _launch(self):
+        # The server has just revalidated every emitter. No UI coordinate strings
+        # or caller-provided Lua are accepted by this interface.
+        if not self._open_results():
+            self.fail(self.health_message)
+            return
         payload = {"token": self.token, "job": self._job, "points": self.records}
         packet = json.dumps(payload, separators=(",", ":")).encode("ascii")+b"\n"
         self._phase = "upload"
@@ -130,6 +156,9 @@ class JetTransfer:
             self.cancel()
         while not self._events.empty():
             job, error = self._events.get_nowait()
+            if job == self._probe_nonce:
+                self.health_message = error
+                self._health_time = 0.0
             if job == self._job and self.busy:
                 self.fail(error)
         if self._socket:
@@ -141,7 +170,13 @@ class JetTransfer:
                 try:
                     data = json.loads(raw)
                     if (address[0] != "127.0.0.1" or len(raw) > 4096 or type(data) is not dict
-                            or data.get("token") != self.token or data.get("job") != self._job or not self.busy):
+                            or data.get("token") != self.token):
+                        continue
+                    if self._probe_nonce and data.get("probe") == self._probe_nonce:
+                        self._health_time = time.monotonic() if data.get("available") is True else 0.0
+                        self.health_message = str(data.get("message","Waypoint export not available"))[:200]
+                        continue
+                    if data.get("job") != self._job or not self.busy:
                         continue
                     self.message = str(data.get("message", ""))[:500]
                     if not self._acknowledged:
@@ -153,6 +188,16 @@ class JetTransfer:
                 except (ValueError, TypeError):
                     continue
         now = time.monotonic()
+        if ready and unit and not self.busy:
+            if self._last_probe and not self._health_time and now-self._last_probe>2:
+                if self.health_message == "Checking waypoint export...":
+                    self.health_message = "Waypoint export not responding; check GrowlerJetExport in dcs.log"
+            if now-self._last_probe>=3:
+                self._last_probe=now
+                self._probe_status()
+        if self._health_time and now-self._health_time>8:
+            self._health_time=0.0
+            self.health_message="Waypoint export disconnected; restart DCS and the relay"
         if self.busy and self._phase == "upload" and now-self._last_heartbeat > .2:
             self._heartbeat(True)
             self._last_heartbeat = now

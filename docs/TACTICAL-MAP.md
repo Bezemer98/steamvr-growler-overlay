@@ -66,16 +66,18 @@ Band selection (BOTH / S-BAND / X-BAND) is in **OPERATE**; target-mode selection
 is only in EMITTERS and HSD. **1:1** and **HIDE** are small top-bar buttons.
 
 **EMITTERS populates with TX OFF.** The discovery path is independent of the
-transmit switch and retains the script's eligibility, line-of-sight and computed
-range checks. UI exports are additionally capped at 100 NM, including list,
-HSD and F10 positions. This display cap does not alter jamming calculations.
+transmit switch, jammer power, pod loadout and effective jamming range. It scans
+live, active enemy radar emitters with LOS, up to the 100 NM UI ceiling. Contacts
+can be inspected, selected and exported before they enter jamming range. Actual
+jamming still uses the original range/probability calculations. The former
+roughly 55–60 NM contact-list cutoff inherited from jammer scoring is removed.
 
 The **FILTER: type** button cycles **ALL / EWR / SAM / SHORAD / SEA / OTHER**.
 The range button cycles **100 / 80 / 60 / 40 / 20 NM**, starting at 100.
 The selected range is applied before coordinate-page slicing so row coordinates
 remain aligned with the filtered list. It filters EMITTERS; HSD and F10 retain
-the overall 100 NM export ceiling. All values still require the original scan's
-LOS, emission and detection-range eligibility.
+the overall 100 NM export ceiling. Live-unit, active-emitter and LOS checks still
+apply. The shared scan's existing emitter-type and performance limits remain.
 Classification uses the whole group's DCS attributes and known unit families,
 never its mission-editor group name. Ships take SEA priority. Medium/long-range
 battery roles take SAM priority over SHORAD and EWR, so a battery's search radar

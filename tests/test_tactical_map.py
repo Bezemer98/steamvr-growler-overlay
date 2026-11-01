@@ -148,6 +148,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           units={}; eligible={}
           function makeUnit(player,north,east)
             return {getPlayerName=function() return player end,
+              isActive=function() return true end,getRadar=function() return true end,
               getPoint=function() return {x=north,z=east} end,
               getPosition=function() return {x={x=0,z=1}} end}
           end
@@ -159,6 +160,22 @@ class MissionMapAdapterTests(unittest.TestCase):
           safeExists=function(unit) return unit~=nil end
           ensureManualTargetState=function(st) st.manualTargets=st.manualTargets or {} end
           emitterGroupMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
+          enemySideOf=function(unit) return unit end
+          hasLOS=function() return true end
+          scanEmitters=function(own)
+            local groups={}
+            for name,u in pairs(units) do if u==own then groups=eligible[name] or {} end end
+            local result={}
+            for name,gm in pairs(groups) do
+              for _,e in ipairs(gm.units or {gm.bestUnit}) do
+                local g=e.getGroup and e:getGroup() or {}
+                g.getName=function() return name end
+                e.getGroup=function() return g end
+                result[#result+1]=e
+              end
+            end
+            return result
+          end
           eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
           eligible['[EA-18G] Bravo']={Private={groupName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
         '''+helpers+'\n'+sorting+'\ncomputeAllocation=function() end\n'+statusApi+'\n'+targetsApi+'\n'+adapter+'\ngetMap=vrMap; getTargets=vrTargets; getStatus=vrStatus')
@@ -233,6 +250,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.lua.execute('''
           local site=eligible['[EA-18G] Alpha'].Site
           site.minRangeNm=105
+          site.bestUnit.getPoint=function() return {x=1000+105*1852,y=0,z=2000} end
           site.bestUnit.getTypeName=function() return 'Tor 9A331' end
           AEA.jammers['[EA-18G] Alpha'].assigned={Site=true}
         ''')
@@ -265,7 +283,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getPoint=function() error('destroyed') end")
         result=json.loads(self.lua.globals().getMap('Alpha'))
         self.assertEqual(result['contacts'],[])
-        self.assertEqual(result['omitted'],1)
+        self.assertEqual(result['omitted'],0)
 
     def test_snapshot_stays_bounded_and_prioritizes_selected_contacts(self):
         self.lua.execute('''
@@ -295,11 +313,52 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertLess(len(json.dumps(page)),3800)
 
     def test_display_range_is_100_nm_and_discovery_works_with_tx_off(self):
-        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.minRangeNm=100; eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=100.01,bestUnit=makeUnit(nil,220000,2000)}")
+        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+100*1852,2000); eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=100.01,bestUnit=makeUnit(nil,220000,2000)}")
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual([t['name'] for t in targets],['Site'])
         self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=true")
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),targets)
+
+    def test_manual_discovery_beyond_60_nm_does_not_use_jamming_range(self):
+        self.lua.execute('''
+          eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+85*1852,2000)
+          emitterGroupMapForJammer=function() error('Do not use jammer scoring for discovery') end
+          AEA.jammers['[EA-18G] Alpha'].xmit=false
+          AEA.jammers['[EA-18G] Alpha'].power='LOW'
+          AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
+        ''')
+        target=json.loads(self.lua.globals().getTargets('Alpha'))[0]
+        self.assertEqual(target['rangeNm'],85)
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targets'][0]['name'],'Site')
+        self.assertEqual(json.loads(self.lua.globals().getMap('Alpha',1,'ALL',100))['contacts'][0]['name'],'Site')
+
+    def test_discovery_still_requires_live_active_emitting_radar_and_los(self):
+        for change in ("safeExists=function(u) return u==units['[EA-18G] Alpha'] end",
+                       "eligible['[EA-18G] Alpha'].Site.bestUnit.isActive=function() return false end",
+                       "eligible['[EA-18G] Alpha'].Site.bestUnit.getRadar=function() return false end",
+                       "hasLOS=function() return false end"):
+            with self.subTest(change=change):
+                self.setUp()
+                self.lua.execute(change)
+                self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),[])
+
+    def test_manual_preselection_accepts_a_visible_contact_beyond_jamming_range(self):
+        source=Path('dcs/Growler_AEA_Script.lua').read_text()
+        helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
+        command=source[source.index('local function vrCommand'):source.index('local function vrStatus')]
+        self.lua.execute('''
+          eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+85*1852,2000)
+          emitterGroupMapForJammer=function() return {} end
+          AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
+          AEA.jammers['[EA-18G] Alpha'].manualTargets={}
+          manualToggleTarget=function(unit,st,name) st.manualTargets[name]=true end
+          pushStatus=function() end
+        '''+helpers+'''
+          local function vrResult(ok,message) return vrJson({ok=ok,message=message}) end
+        '''+command+''' getCommand=vrCommand''')
+        result=json.loads(self.lua.globals().getCommand('Alpha','target','Site'))
+        self.assertTrue(result['ok'])
+        self.assertTrue(self.lua.eval("AEA.jammers['[EA-18G] Alpha'].manualTargets.Site"))
 
     def test_range_is_applied_before_coordinate_paging(self):
         self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i*4,bestUnit=makeUnit(nil,i*7408,2000)} end")

@@ -13,6 +13,7 @@ local function boot()
   local token=file:read('*a'):gsub('%s',''); file:close()
   assert(#token==64 and token:match('^[a-f0-9]+$'),'Invalid Growler waypoint key')
   local run=assert(loadfile(base..'Growler_JetUpload.lua'))()
+  assert(loadfile(base..'vendor/dcs-dtc/HornetWaypointHelpers.lua'),'Bundled Hornet helpers missing')()
   local listener,reader,output,task,request
   local cancelled=false
   local seen,order={},{}
@@ -48,6 +49,12 @@ local function boot()
     if reader then reader.socket:close(); reader=nil end
   end
   local function accept(data)
+    if type(data)=='table' and data.token==token and data.kind=='status' and type(data.job)=='string'
+       and #data.job==32 and data.job:match('^[a-f0-9]+$') then
+      output:sendto(json:encode({token=token,probe=data.job,available=true,
+        message='Waypoint export connected'}),'127.0.0.1',44325)
+      return
+    end
     if not valid(data) then return end
     if seen[data.job] then return end
     seen[data.job]=true; order[#order+1]=data.job
@@ -101,6 +108,7 @@ local function boot()
     local ok,err=pcall(function()
       output=assert(socket.udp()); output:settimeout(0)
       listener=assert(socket.bind('127.0.0.1',44327,2)); listener:settimeout(0)
+      if log and log.write then log.write('GrowlerJetExport',log.INFO,'Waypoint listener ready on 127.0.0.1:44327') end
     end)
     if not ok then stop(); logError(err) end
   end
@@ -111,6 +119,7 @@ local function boot()
   end
   LuaExportStop=function() stop(); previous(previousStop) end
   _G.GROWLER_JET_EXPORT_LOADED=true
+  if log and log.write then log.write('GrowlerJetExport',log.INFO,'Bundled waypoint export loaded; waiting for simulation start') end
 end
 local ok,err=pcall(boot)
 if not ok and log and log.write then log.write('GrowlerJetExport',log.ERROR,tostring(err)) end

@@ -26,7 +26,9 @@ return function(request,cancelled)
     end
     assert(not stopped and socket.gettime()-heartbeat<2,'Transfer heartbeat lost or cancelled')
     local aircraft=LoGetSelfData()
-    assert(aircraft and aircraft.Name=='FA-18C_hornet','F/A-18C cockpit required')
+    -- CJS EA-18G uses the Hornet cockpit devices and subsystem commands.
+    local model=aircraft and aircraft.Name
+    assert(model=='FA-18C_hornet' or model=='EA-18G','F/A-18C or CJS EA-18G cockpit required')
     assert(LoGetPlayerPlaneId()==request.points[1].unitId,'Aircraft changed')
   end
   local function wait(seconds)

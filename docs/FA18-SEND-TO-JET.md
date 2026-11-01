@@ -100,11 +100,26 @@ uses its own listener and private helper namespace, so it does not need or
 replace DCS-DTC's loader. Avoid simultaneous uploads from both tools: they would
 operate the same right DDI/UFC controls.
 
-If the panel says **Jet export unavailable**, close DCS, rerun the native
-installer for the correct profile and restart DCS. Look in `Logs/dcs.log` for
-`GrowlerJetExport` if it still fails. Common causes are installing into a
+The panel now actively checks the waypoint component. **Checking waypoint
+export...** changes to **Waypoint export connected** only after an authenticated
+reply. SEND TO JET remains disabled while this check is unavailable. This proves
+the local component is running, not that a coordinate transfer has been verified.
+
+If it stays offline, close DCS, rerun the native installer for the correct
+profile and restart DCS. Look in that profile's `Logs/dcs.log` for
+`GrowlerJetExport`. Successful startup logs **Bundled waypoint export loaded**
+and **Waypoint listener ready on 127.0.0.1:44327**. Common causes are installing into a
 different Saved Games profile or an exporter loaded later that replaces export
 callbacks instead of chaining them.
+
+For installations using `Saved Games\DCS.openbeta`, use the explicit profile
+argument above. The former line **SEND TO JET ready; bundled client
+export component required** was a misleading default label, not a load error.
+
+The CJS EA-18G is accepted as a Hornet cockpit alias, using the same devices,
+subsystems and waypoint sequence. Missing third-party cockpit files are asset
+errors in the aircraft mod installation; the Growler
+installer does not replace or repair third-party aircraft files.
 
 On the **server**, update both `dcs/Growler_AEA_Hook.lua` and the mission's
 embedded `dcs/Growler_AEA_Script.lua`, using the existing
@@ -119,9 +134,11 @@ This work changes source files only; nothing was installed on either PC.
 - Changing either resets list pagination without changing jammer picks or jet
   selections. Hidden selections remain counted. A selected emitter outside the
   current range is rejected at send time; increase the range or deselect it.
-- The adapter caps UI exports at 100 NM. This does not extend the original
-  gameplay scanner's detection reach. Existing LOS, emission and other
-  eligibility checks still apply, including when requesting fresh coordinates.
+- The adapter caps UI exports at 100 NM and retains enemy radar-type,
+  live/active-unit, radar-emission and LOS checks. Discovery is independent of
+  effective jamming range, so the old roughly 55–60 NM list cutoff is removed.
+  Jamming probabilities and range limits remain unchanged. Fresh coordinate
+  requests recheck discovery eligibility.
 
 An old server may still supply only 60 NM. Its limitations are stated in the
 range-button tooltip; SEND TO JET remains disabled without `waypointExport`.

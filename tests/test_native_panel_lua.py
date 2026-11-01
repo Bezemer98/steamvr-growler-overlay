@@ -100,7 +100,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
 
-    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state"):
+    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state", jet=None):
         session = self.requests[-1]['session']
         self.lua.globals().session = session
         self.lua.globals().reply_id = self.requests[-1]['id']
@@ -114,12 +114,13 @@ class NativePanelLuaTests(unittest.TestCase):
             return value
         self.lua.globals().testLocations=table(locations or {})
         self.lua.globals().testMap=table(tactical or {'available':False,'message':'Map positions unavailable'})
+        self.lua.globals().testJet=table(jet or {})
         self.lua.globals().testTargets = self.lua.table_from([
             self.lua.table_from(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
         self.lua.execute('''
           response={v=1,session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
-                    targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted}
+                    targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted,jet=testJet}
           for key,value in pairs(extraState) do response.status[key]=value end
           incoming={'reply'}; hook.onSimulationFrame()
         ''')
@@ -597,6 +598,18 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findButton('A').click(); findButton('B').click(); findButton('SEND 1 TO JET').click()")
         self.assertEqual(self.requests[-1]['waypoint_start'],58)
         self.assertEqual(list(self.requests[-1]['value'].values()),['A'])
+
+    def test_jet_startup_status_does_not_claim_ready_or_clip_below_send_row(self):
+        self.update(status={'waypointExport':True},jet={'available':False,'message':'Checking waypoint export...'})
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        self.assertFalse(self.lua.eval("findButton('SEND TO JET').enabled"))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status={'waypointExport':True},jet={'available':True,'message':'Waypoint export connected'})
+        self.assertTrue(self.lua.eval("findButton('SEND TO JET').enabled"))
+        footer=next(w for _,w in self.lua.globals().widgets.items() if w['text']=='Waypoint export connected')
+        button=self.lua.eval("findButton('SEND TO JET')")
+        self.assertGreaterEqual(footer['bounds']['y'],button['bounds']['y']+button['bounds']['h'])
+        self.assertLessEqual(footer['bounds']['y']+footer['bounds']['h'],700)
 
     def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
         self.lua.execute('window.hotkey()')

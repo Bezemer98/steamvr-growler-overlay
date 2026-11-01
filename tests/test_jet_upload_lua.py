@@ -8,7 +8,7 @@ class JetUploadLuaTests(unittest.TestCase):
         self.lua=LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().helpersPath=str(Path('dcs/vendor/dcs-dtc/HornetWaypointHelpers.lua').resolve()).replace('\\','/')
         self.lua.execute('''
-          now=100; waypoint=50; aircraftId=123; active=true; presses={}; reports={}; closed=0
+          now=100; waypoint=50; aircraftId=123; aircraftModel='FA-18C_hornet'; active=true; presses={}; reports={}; closed=0
           heartbeat={token='key',job='job',active=true}
           package.loaded.socket={gettime=function() now=now+.03; return now end,udp=function() return {
             settimeout=function() end,setsockname=function() return true end,
@@ -23,7 +23,7 @@ class JetUploadLuaTests(unittest.TestCase):
               encode=function(self,v) return v end,decode=function() return heartbeat end} end end
             return original(path)
           end
-          function LoGetSelfData() return {Name='FA-18C_hornet'} end
+          function LoGetSelfData() return {Name=aircraftModel} end
           function LoGetPlayerPlaneId() return aircraftId end
           function GetDevice(id) return {performClickableAction=function(self,cmd,value)
             presses[#presses+1]={id,cmd,value}
@@ -80,6 +80,17 @@ class JetUploadLuaTests(unittest.TestCase):
         self.finish()
         self.assertEqual(len(self.lua.globals().presses),0)
         self.assertIn('reserved for bullseye',list(self.lua.globals().reports.values())[-1]['message'])
+
+    def test_cjs_ea18g_alias_uses_identical_hornet_waypoint_entry(self):
+        self.lua.execute("aircraftModel='EA-18G'")
+        self.finish()
+        self.assertEqual(self.lua.eval('waypoint'),52)
+        self.assertIn('WPT 52 SA6',list(self.lua.globals().reports.values())[-1]['message'])
+
+    def test_unrelated_aircraft_is_rejected_without_cockpit_write(self):
+        self.lua.execute("aircraftModel='F-16C_50'")
+        self.finish()
+        self.assertEqual(len(self.lua.globals().presses),0)
 
     def test_cancel_mid_press_releases_button_and_does_not_continue(self):
         self.lua.execute('''

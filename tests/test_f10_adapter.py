@@ -19,6 +19,7 @@ class F10AdapterTests(unittest.TestCase):
             end}}
           function unit(player,group,x,z)
             return {player=player,x=x,z=z,getPlayerName=function(self) return self.player end,
+              isActive=function() return true end,getRadar=function() return true end,
               getGroup=function() return {getID=function() return group end} end,
               getPoint=function(self) return {x=self.x,y=0,z=self.z} end}
           end
@@ -30,6 +31,19 @@ class F10AdapterTests(unittest.TestCase):
           AEA={jammers={['[EA-18G] A']={rwr=true,rwrMode='STICKY'},['[EA-18G] B']={}}}
           eligibleA={Site={bestUnit=siteA}}; eligibleB={Private={bestUnit=siteB}}
           emitterGroupMapForJammer=function(u) return u==alpha and eligibleA or eligibleB end
+          enemySideOf=function(u) return u end
+          hasLOS=function() return true end
+          scanEmitters=function(u)
+            local result={}
+            for name,gm in pairs(u==alpha and eligibleA or eligibleB) do
+              local emitter=gm.bestUnit
+              local original=emitter:getGroup()
+              original.getName=function() return name end
+              emitter.getGroup=function() return original end
+              result[#result+1]=emitter
+            end
+            return result
+          end
         '''+helpers+'\ncommand=vrCommand')
 
     def command(self,pilot,value):

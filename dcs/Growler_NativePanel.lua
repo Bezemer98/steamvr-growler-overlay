@@ -352,7 +352,7 @@ local function boot()
     selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-58 (overwrites). WPT 59 reserved for bullseye.') or
       (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Automatic jamming active. SEND TO JET uses separate selections.'))
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
-    hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
+    hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and hsd.jetAvailable~=false and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
     hsd.jetSlot:setText('WPT '..hsd.jetStart)
     hsd.jetSlot:setEnabled(ready and not paused and hsd.jetMode and not hsd.jetBusy and jetCount==0)
     hsd.jetCancel:setEnabled(hsd.jetMode==true or hsd.jetBusy==true)
@@ -437,7 +437,7 @@ local function boot()
       hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),
                        status=widget('Static','OFFLINE',20+(i-1)*210,75,200,15,nil,'card_unknown')}
     end
-    messageLabel=widget('Static','Start the Growler relay to connect.',20,684,620,22,nil,'muted')
+    messageLabel=widget('Static','Start the Growler relay to connect.',20,674,620,18,nil,'muted')
     byWidget[messageLabel].hideOnHsd=true
     local resetSize=widget('Button','1:1',542,5,44,24,nil,'mini')
     if resetSize.setTooltipText then resetSize:setTooltipText('Reset size') end
@@ -529,7 +529,7 @@ local function boot()
     end)
     hsd.jetButton=widget('Button','SEND TO JET',172,706,316,34,'EMITTERS','primary')
     hsd.jetButton:addChangeCallback(function()
-      if not ready or paused or hsd.jetBusy or not state.waypointExport then return end
+      if not ready or paused or hsd.jetBusy or hsd.jetAvailable==false or not state.waypointExport then return end
       if not hsd.jetMode then hsd.jetMode=true; hsd.jetSelection={}
       else
         local names={}; for name in pairs(hsd.jetSelection) do names[#names+1]=name end
@@ -666,6 +666,7 @@ local function boot()
           if state.unit~=data.status.unit or data.ready~=true then hsd.focus=nil; hsd.expandName=nil; hsd.pending={}; hsd.jetMode=false; hsd.jetSelection={} end
           if data.jet then
             hsd.jetBusy=data.jet.busy==true
+            hsd.jetAvailable=data.jet.available
             if data.jet.message then hsd.jetMessage=data.jet.message end
             if messageLabel and messageLabel.setTooltipText then messageLabel:setTooltipText(hsd.jetMessage or '') end
           elseif hsd.jetRequest and data.id>=hsd.jetRequest then hsd.jetBusy=false end

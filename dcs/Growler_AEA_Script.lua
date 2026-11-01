@@ -1975,22 +1975,33 @@ local function vrHarmCodes(gm)
   return table.concat(codes,"/")
 end
 local function vrUiGroups(unit,st)
+  -- Discovery is not jamming: do not use scoreEmitter/maxJamRangeNm here.
+  -- A pilot may inspect, preselect or export a radar before pods can jam it.
   local out={}
-  for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
-    local range=tonumber(gm.minRangeNm)
-    if not range then
-      local ok,value=pcall(function()
-        local a,b=unit:getPoint(),gm.bestUnit:getPoint()
-        return math.sqrt((a.x-b.x)^2+(a.z-b.z)^2)/1852
-      end)
-      if ok then range=value end
-    end
-    if range and range==range and range>=0 and range<=100 then
-      gm.uiCategory=vrSystemCategory(gm)
-      gm.uiHarmCodes=vrHarmCodes(gm)
-      gm.uiDisplayName=vrSystemDesignation(gm.bestUnit)
-      out[name]=gm
-    end
+  local own=unit:getPoint()
+  for _,emitter in ipairs(scanEmitters(enemySideOf(unit))) do
+    -- The shared scan supplies enemy radar types; recheck existence, active
+    -- state and radar emission because cached entries can go dark or die.
+    pcall(function()
+      if not safeExists(emitter) or not emitter:isActive() or not emitter:getRadar() then return end
+      local point=emitter:getPoint()
+      local range=math.sqrt((own.x-point.x)^2+(own.z-point.z)^2)/1852
+      if range~=range or range<0 or range>100 or not hasLOS(own,point) then return end
+      local name=emitter:getGroup():getName()
+      if type(name)~='string' or name=='' then return end
+      local gm=out[name]
+      if not gm then
+        gm={groupName=name,units={},bestUnit=emitter,minRangeNm=range}
+        out[name]=gm
+      end
+      gm.units[#gm.units+1]=emitter
+      if range<gm.minRangeNm then gm.bestUnit=emitter; gm.minRangeNm=range end
+    end)
+  end
+  for _,gm in pairs(out) do
+    gm.uiCategory=vrSystemCategory(gm)
+    gm.uiHarmCodes=vrHarmCodes(gm)
+    gm.uiDisplayName=vrSystemDesignation(gm.bestUnit)
   end
   return out
 end
@@ -2115,7 +2126,7 @@ local function vrCommand(playerName,action,value)
   elseif action=="target" and value~="" then
     if st.targetingMode~="MANUAL" then return vrResult(false,"Set targeting mode to MANUAL first") end
     if not st.manualTargets[value] then
-      local targetMap=emitterGroupMapForJammer(unit,st)
+      local targetMap=vrUiGroups(unit,st)
       if not targetMap[value] then return vrResult(false,"Emitter is no longer available") end
     end
     manualToggleTarget(unit,st,value)

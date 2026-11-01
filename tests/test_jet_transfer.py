@@ -11,6 +11,7 @@ class JetTransferTests(unittest.TestCase):
         self.worker = Mock()
         self.worker.submit.return_value = True
         self.jet = JetTransfer(self.worker, 'a'*64)
+        self.jet._probe_status = Mock()
 
     def snapshot(self, name='Site', **extra):
         result = dict(ok=True, name=name, displayName='SA-10', unit='Hornet', unitId=123,
@@ -49,6 +50,41 @@ class JetTransferTests(unittest.TestCase):
         with patch.object(self.jet,'_launch'):
             self.jet.snapshot('Site',self.snapshot())
         self.assertEqual(self.jet.records[0]['slot'],58)
+
+    def test_status_probe_contains_no_waypoint_write_request(self):
+        udp=Mock()
+        with patch('overlay.jet_transfer.socket.socket',return_value=udp), \
+             patch('overlay.jet_transfer.threading.Thread') as thread:
+            JetTransfer._probe_status(self.jet)
+            check_export=thread.call_args.kwargs['target']
+        connection=Mock()
+        connection.__enter__=Mock(return_value=connection)
+        connection.__exit__=Mock(return_value=False)
+        with patch('overlay.jet_transfer.socket.create_connection',return_value=connection) as connect:
+            check_export()
+        connect.assert_called_once_with(('127.0.0.1',44327),timeout=1)
+        packet=json.loads(connection.sendall.call_args.args[0])
+        self.assertEqual(packet['kind'],'status')
+        self.assertNotIn('points',packet)
+
+    def test_startup_status_requires_authenticated_export_reply(self):
+        self.assertFalse(self.jet.state()['available'])
+        self.assertNotIn('ready',self.jet.state()['message'].lower())
+        self.jet._socket=Mock()
+        self.jet._probe_nonce='c'*32
+        self.jet._socket.recvfrom.side_effect=[
+            (json.dumps(dict(token='wrong',probe='c'*32,available=True)).encode(),('127.0.0.1',1)),
+            BlockingIOError]
+        self.jet.poll(True,'Hornet')
+        self.assertFalse(self.jet.state()['available'])
+        self.jet._socket.recvfrom.side_effect=[
+            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,message='Waypoint export connected')).encode(),('127.0.0.1',1)),
+            BlockingIOError]
+        self.jet.poll(True,'Hornet')
+        self.assertTrue(self.jet.state()['available'])
+        self.assertEqual(self.jet.state()['message'],'Waypoint export connected')
+        self.jet._health_time=time.monotonic()-9
+        self.assertFalse(self.jet.state()['available'])
 
     def test_cancel_and_late_snapshot_never_launch(self):
         self.jet.start(['Site'],51,'Hornet',100)

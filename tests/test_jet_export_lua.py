@@ -35,6 +35,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
           io.open=function() return {read=function() return string.rep('a',64) end,close=function() end} end
           heartbeat.token=string.rep('a',64); heartbeat.job=string.rep('b',32)
           inbox={}; starts=0; frames=0; stops=0; boundPort=nil; listenerClosed=false
+          logs={}; log={INFO=1,ERROR=2,write=function(_,level,message) logs[#logs+1]=message end}
           LuaExportStart=function() starts=starts+1 end
           LuaExportBeforeNextFrame=function() frames=frames+1 end
           LuaExportStop=function() stops=stops+1 end
@@ -115,3 +116,26 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         count=len(self.lua.globals().presses)
         self.submit(); self.tick(10)
         self.assertEqual(len(self.lua.globals().presses),count)
+
+    def test_status_probe_confirms_export_and_startup_is_logged_without_cockpit_writes(self):
+        self.submit(kind='status')
+        self.tick(2)
+        result=json.loads(list(self.lua.globals().reports.values())[-1])
+        self.assertEqual(result['probe'],'b'*32)
+        self.assertTrue(result['available'])
+        self.assertEqual(len(self.lua.globals().presses),0)
+        logs='\n'.join(self.lua.globals().logs.values())
+        self.assertIn('Bundled waypoint export loaded',logs)
+        self.assertIn('Waypoint listener ready',logs)
+        self.assertNotIn('a'*64,logs)
+
+    def test_cjs_ea18g_alias_uses_identical_hornet_waypoint_entry(self):
+        self.lua.execute("aircraftModel='EA-18G'")
+        self.submit(); self.tick()
+        self.assertEqual(self.lua.eval('waypoint'),51)
+        self.assertIn('WPT 51 SA10',json.loads(list(self.lua.globals().reports.values())[-1])['message'])
+
+    def test_unrelated_aircraft_is_rejected_without_cockpit_write(self):
+        self.lua.execute("aircraftModel='F-16C_50'")
+        self.submit(); self.tick(50)
+        self.assertEqual(len(self.lua.globals().presses),0)
