@@ -121,7 +121,7 @@ subsystems and waypoint sequence. Missing third-party cockpit files are asset
 errors in the aircraft mod installation; the Growler
 installer does not replace or repair third-party aircraft files.
 
-### Fixing “Aircraft changed” at the start of a transfer
+### Diagnosing aircraft identity errors at the start of a transfer
 
 The previous client compared the mission's `Unit:getID()` directly with
 `LoGetPlayerPlaneId()` from Export.lua. Those identifiers belong to different
@@ -145,6 +145,19 @@ An old export component now produces an **outdated** message instead of reportin
 ready. This fix needs **no relay-server or mission-script update**; the loaded
 mission adapter can remain **v1.1**. The footer omits Lua source paths, while the
 full underlying error is retained locally in `dcs.log` under `GrowlerJetExport`.
+
+If entry stops with **Occupied aircraft does not match paired unit**, the
+Hornet/EA-18G model check passed, but the server and export names disagree.
+Their equivalence still needs live validation. The updated client writes one
+**Identity diagnostic v1:** JSON record per attempted transfer to the VR PC's
+`Saved Games\DCS.openbeta\Logs\dcs.log`, before the name check and cockpit entry.
+It records the requested mission unit name/ID, export model/runtime ID, and the
+unit/group names returned by `LoGetSelfData()` and the occupied object's
+`LoGetObjectById()` lookup. Missing values are `false`; a blocked or unavailable
+object lookup is identified explicitly. The log excludes the authentication key
+and transfer token. This diagnostic does not bypass the identity guard or change
+the waypoint sequence. Update the VR PC with the installer command above,
+restart DCS, attempt one transfer, then inspect this record alongside the error.
 
 On the **server**, update both `dcs/Growler_AEA_Hook.lua` and the mission's
 embedded `dcs/Growler_AEA_Script.lua`, using the existing

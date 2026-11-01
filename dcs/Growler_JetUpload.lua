@@ -11,7 +11,7 @@ return function(request,cancelled)
   local bound=input:setsockname('127.0.0.1',44326)
   input:settimeout(0)
   local held,heartbeat,stopped=nil,0,false
-  local runtimeId,initialModel,wrote
+  local runtimeId,initialModel,wrote,identityLogged
   local function report(message,done)
     output:sendto(json:encode({token=request.token,job=request.job,message=message,done=done==true}),'127.0.0.1',44325)
   end
@@ -29,14 +29,32 @@ return function(request,cancelled)
     local aircraft=LoGetSelfData()
     -- CJS EA-18G uses the Hornet cockpit devices and subsystem commands.
     local model=aircraft and aircraft.Name
-    assert(model=='FA-18C_hornet' or model=='EA-18G','F/A-18C or CJS EA-18G cockpit required')
     local currentId=tonumber(LoGetPlayerPlaneId())
-    assert(currentId and currentId>0 and currentId<=1e12 and currentId%1==0,'Aircraft runtime identity unavailable')
-    local unitName=aircraft.UnitName
-    if (type(unitName)~='string' or unitName=='') and type(LoGetObjectById)=='function' then
-      local ok,own=pcall(LoGetObjectById,currentId)
-      if ok and type(own)=='table' then unitName=own.UnitName end
+    local unitName=aircraft and aircraft.UnitName
+    local own,lookup=nil,'API unavailable'
+    if not identityLogged or type(unitName)~='string' or unitName=='' then
+      if currentId and type(LoGetObjectById)=='function' then
+        local ok,value=pcall(LoGetObjectById,currentId)
+        lookup=ok and (type(value)=='table' and 'ok' or 'no object') or 'query failed'
+        if ok and type(value)=='table' then own=value end
+      end
     end
+    if not identityLogged then
+      identityLogged=true
+      -- Log only explicit identity fields, never the authenticated request/key.
+      -- Diagnostics are read-only and must not interrupt the entry coroutine.
+      if log and log.write then pcall(function()
+        log.write('GrowlerJetExport',log.INFO,'Identity diagnostic v1: '..json:encode({
+          requestedUnitName=request.points[1].unitName,requestedMissionId=request.points[1].unitId,
+          exportRuntimeId=currentId or false,exportModel=model or false,
+          selfUnitName=unitName or false,selfGroupName=aircraft and aircraft.GroupName or false,
+          objectUnitName=own and own.UnitName or false,objectGroupName=own and own.GroupName or false,
+          objectLookup=lookup}))
+      end) end
+    end
+    assert(model=='FA-18C_hornet' or model=='EA-18G','F/A-18C or CJS EA-18G cockpit required')
+    assert(currentId and currentId>0 and currentId<=1e12 and currentId%1==0,'Aircraft runtime identity unavailable')
+    if (type(unitName)~='string' or unitName=='') and own then unitName=own.UnitName end
     assert(type(unitName)=='string' and unitName~='','Aircraft unit name unavailable')
     assert(unitName==request.points[1].unitName,'Occupied aircraft does not match paired unit')
     -- Mission getID() and export runtime IDs are different identifiers. Match

@@ -98,6 +98,49 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertEqual(len(self.lua.globals().presses),0)
         self.assertIn('does not match paired unit',json.loads(list(self.lua.globals().reports.values())[-1])['message'])
 
+    def identity_records(self):
+        prefix='Identity diagnostic v1: '
+        return [json.loads(line[len(prefix):]) for line in self.lua.globals().logs.values()
+                if line.startswith(prefix)]
+
+    def test_identity_diagnostic_captures_actual_names_and_ids_before_rejection(self):
+        self.lua.execute('''
+          aircraftModel='EA-18G'; aircraftId=16777242; aircraftUnitName='Pilot "Alpha"'
+          function LoGetObjectById(id)
+            assert(id==16777242)
+            return {UnitName='Hornet',GroupName='Flight 1'}
+          end
+        ''')
+        self.submit(); self.tick()
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertEqual(self.identity_records(),[dict(
+            requestedUnitName='Hornet',requestedMissionId=123,exportRuntimeId=16777242,
+            exportModel='EA-18G',selfUnitName='Pilot "Alpha"',selfGroupName=False,
+            objectUnitName='Hornet',objectGroupName='Flight 1',objectLookup='ok')])
+        self.assertIn('does not match paired unit',self.last_message())
+        logs='\n'.join(self.lua.globals().logs.values())
+        self.assertNotIn('a'*64,logs)
+        self.assertNotIn('b'*32,logs)
+
+    def test_identity_diagnostic_is_once_per_transfer_and_handles_absent_object_api(self):
+        self.submit(); self.tick()
+        records=self.identity_records()
+        self.assertEqual(len(records),1)
+        self.assertEqual(records[0]['objectLookup'],'API unavailable')
+        self.assertIs(records[0]['objectUnitName'],False)
+        self.assertIn('ENTERED',self.last_message())
+
+    def test_unavailable_own_object_lookup_does_not_change_existing_name_check(self):
+        self.lua.execute("function LoGetObjectById() error('Not available') end")
+        self.submit(); self.tick()
+        self.assertEqual(self.identity_records()[0]['objectLookup'],'query failed')
+        self.assertIn('ENTERED',self.last_message())
+
+    def test_identity_diagnostic_logging_failure_does_not_interrupt_entry(self):
+        self.lua.execute("log.write=function() error('Logging unavailable') end")
+        self.submit(); self.tick()
+        self.assertIn('ENTERED',self.last_message())
+
     def test_cancel_mid_press_releases_button_and_does_not_continue(self):
         self.submit()
         self.lua.execute('for i=1,100 do LuaExportBeforeNextFrame(); if #presses>0 then break end end; LuaExportStop()')
