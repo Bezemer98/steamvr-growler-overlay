@@ -1,4 +1,4 @@
-"""Bounded Hornet uploads through the installed DCS-DTC Lua runtime."""
+"""Bounded Hornet uploads through the bundled client export component."""
 from __future__ import annotations
 
 import json
@@ -15,7 +15,7 @@ class JetTransfer:
     def __init__(self, worker, token):
         self.worker, self.token = worker, token
         self.busy = False
-        self.message = "DCS-DTC client scripts required for SEND TO JET"
+        self.message = "SEND TO JET ready; bundled client export component required"
         self.records = []
         self._socket = None
         self._events = queue.Queue()
@@ -97,24 +97,19 @@ class JetTransfer:
                 self.fail("Local waypoint result port 44325 unavailable")
                 return
         payload = {"token": self.token, "job": self._job, "points": self.records}
-        # Decimal byte escapes are safe Lua 5.1 string literals, including quotes
-        # and backslashes. Encoding is not shell execution.
-        literal = '"'+''.join('\\%03d' % b for b in json.dumps(payload, separators=(",", ":")).encode())+'"'
-        source = ("local j=assert(loadfile('Scripts/JSON.lua'))(); "
-                  "local run=assert(loadfile(lfs.writedir()..'Scripts/GrowlerNativePanel/Growler_JetUpload.lua'))(); "
-                  "run(j:decode("+literal+"))")
+        packet = json.dumps(payload, separators=(",", ":")).encode("ascii")+b"\n"
         self._phase = "upload"
         self._deadline = time.monotonic()+15
         self._acknowledged = False
-        self.message = "Connecting to DCS-DTC; leave right DDI/UFC controls alone"
+        self.message = "Connecting to jet; leave right DDI/UFC controls alone"
         job = self._job
         def upload():
             try:
-                with socket.create_connection(("127.0.0.1", 43001), timeout=1) as connection:
-                    connection.sendall(source.encode("ascii"))
+                with socket.create_connection(("127.0.0.1", 44327), timeout=1) as connection:
+                    connection.sendall(packet)
                     connection.shutdown(socket.SHUT_WR)
             except OSError:
-                self._events.put((job, "DCS-DTC unavailable: install its client scripts and restart DCS"))
+                self._events.put((job, "Jet export unavailable: rerun install-native-panel.ps1 and restart DCS"))
         threading.Thread(target=upload, daemon=True).start()
 
     def cancel(self):

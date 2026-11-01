@@ -1,4 +1,7 @@
-param([string]$DcsProfile = (Join-Path $env:USERPROFILE 'Saved Games\DCS'))
+param(
+  [string]$DcsProfile = (Join-Path $env:USERPROFILE 'Saved Games\DCS'),
+  [string]$RelayConfigFolder
+)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $DcsProfile -PathType Container)) {
   throw 'DCS profile not found. Supply -DcsProfile with your actual Saved Games DCS path.'
@@ -10,8 +13,9 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $scriptsFolder = Join-Path $DcsProfile 'Scripts'
 $hooksFolder = Join-Path $scriptsFolder 'Hooks'
 $panelFolder = Join-Path $scriptsFolder 'GrowlerNativePanel'
+$vendorFolder = Join-Path $panelFolder 'vendor\dcs-dtc'
 $backupFolder = Join-Path $scriptsFolder 'GrowlerVRBackups'
-New-Item -ItemType Directory -Path $hooksFolder,$panelFolder,$backupFolder -Force | Out-Null
+New-Item -ItemType Directory -Path $hooksFolder,$panelFolder,$backupFolder,$vendorFolder -Force | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $keyPath = Join-Path $panelFolder 'local.key'
 if (Test-Path -LiteralPath $keyPath) {
@@ -29,6 +33,10 @@ foreach ($entry in @(
   @{Source='dcs\Growler_NativePanel.dlg'; Target=(Join-Path $panelFolder 'Growler_NativePanel.dlg')},
   @{Source='dcs\Growler_NativeTheme.lua'; Target=(Join-Path $panelFolder 'Growler_NativeTheme.lua')},
   @{Source='dcs\Growler_JetUpload.lua'; Target=(Join-Path $panelFolder 'Growler_JetUpload.lua')},
+  @{Source='dcs\Growler_JetExport.lua'; Target=(Join-Path $panelFolder 'Growler_JetExport.lua')},
+  @{Source='dcs\vendor\dcs-dtc\HornetWaypointHelpers.lua'; Target=(Join-Path $vendorFolder 'HornetWaypointHelpers.lua')},
+  @{Source='dcs\vendor\dcs-dtc\LICENSE'; Target=(Join-Path $vendorFolder 'LICENSE')},
+  @{Source='dcs\vendor\dcs-dtc\NOTICE.md'; Target=(Join-Path $vendorFolder 'NOTICE.md')},
   @{Source='dcs\Growler_MapRenderer.lua'; Target=(Join-Path $panelFolder 'Growler_MapRenderer.lua')},
   @{Source='dcs\Growler_MapPixel.png'; Target=(Join-Path $panelFolder 'Growler_MapPixel.png')},
   @{Source='dcs\Growler_TacticalMap.lua'; Target=(Join-Path $panelFolder 'Growler_TacticalMap.lua')}
@@ -38,14 +46,40 @@ foreach ($entry in @(
   }
   Copy-Item -LiteralPath (Join-Path $projectRoot $entry.Source) -Destination $entry.Target
 }
+# Append our own loader once. Preserve existing exporter bytes, including any
+# SRS, Tacview or independently installed DCS-DTC loader. Do not replace them.
+$exportPath = Join-Path $scriptsFolder 'Export.lua'
+$exportText = if (Test-Path -LiteralPath $exportPath) { [IO.File]::ReadAllText($exportPath) } else { '' }
+if (-not $exportText.Contains('-- BEGIN GROWLER WAYPOINT EXPORT')) {
+  $encoding = New-Object Text.UTF8Encoding($false)
+  if (Test-Path -LiteralPath $exportPath) {
+    Copy-Item -LiteralPath $exportPath -Destination (Join-Path $backupFolder ($stamp + '.Export.lua'))
+    $existingBytes = [IO.File]::ReadAllBytes($exportPath)
+    if ($existingBytes.Length -ge 2) {
+      if ($existingBytes[0] -eq 255 -and $existingBytes[1] -eq 254) { $encoding = [Text.Encoding]::Unicode }
+      elseif ($existingBytes[0] -eq 254 -and $existingBytes[1] -eq 255) { $encoding = [Text.Encoding]::BigEndianUnicode }
+    }
+  }
+  $loader = @'
+
+-- BEGIN GROWLER WAYPOINT EXPORT
+do
+  local ok,err=pcall(dofile,lfs.writedir()..'Scripts/GrowlerNativePanel/Growler_JetExport.lua')
+  if not ok then log.write('GrowlerJetExport',log.ERROR,tostring(err)) end
+end
+-- END GROWLER WAYPOINT EXPORT
+'@
+  [IO.File]::AppendAllText($exportPath, "`r`n" + $loader.Replace("`r`n", "`n").Replace("`n", "`r`n") + "`r`n", $encoding)
+}
 # Retire only this project's old mouse-disabling hook; unrelated hooks stay put.
 $oldGate = Join-Path $hooksFolder 'Growler_VR_MouseGate.lua'
 if (Test-Path -LiteralPath $oldGate) {
   Move-Item -LiteralPath $oldGate -Destination (Join-Path $backupFolder ($stamp + '.Growler_VR_MouseGate.lua'))
 }
-$configFolder = Join-Path $projectRoot 'config'
+$configFolder = if ($RelayConfigFolder) { $RelayConfigFolder } else { Join-Path $projectRoot 'config' }
 New-Item -ItemType Directory -Path $configFolder -Force | Out-Null
 @{token=$nativeToken} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $configFolder 'native-panel.local.json') -Encoding UTF8
 Write-Output ('Native DCS panel installed in: ' + $DcsProfile)
 Write-Output 'Close the old overlay. Restart DCS and run: python -m overlay.native_panel --config config/connection.lan.json'
 Write-Output 'In DCS: Ctrl+Shift+J shows/hides the native panel. Use the normal DCS mouse.'
+Write-Output 'Hornet waypoint export is bundled and installed. A separate DCS-DTC installation is unnecessary.'

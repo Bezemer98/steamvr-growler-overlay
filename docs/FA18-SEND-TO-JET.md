@@ -43,24 +43,67 @@ of this cockpit-button transfer.
 
 ## Setup
 
-On the **VR PC**, install the client scripts from
-[DCS-DTC by the-paid-actor](https://github.com/the-paid-actor/dcs-dtc) using its
-documented installation. The required client runtime is `Scripts/DCSDTC.lua`,
-the matching `Scripts/DCSDTC/` functions, and its normal `Export.lua` loader.
-Installing only the desktop application without its client scripts is not
-sufficient. The DCS-DTC application does not need to be open once those scripts
-are installed. Do not run another DCS-DTC upload concurrently.
+**No separate DCS-DTC installation is required.** The relevant Hornet code from
+[DCS-DTC by the-paid-actor](https://github.com/the-paid-actor/dcs-dtc) is now
+bundled in this repository and in the client ZIP. Our normal installer installs
+the waypoint component together with the VR panel.
 
-Then close DCS, pull this checkout and run:
+On the **VR PC**, close DCS and the Growler relay. From an existing checkout:
 
 ```powershell
+git pull --ff-only
 .\scripts\install-native-panel.ps1
 ```
 
-This also copies `Growler_JetUpload.lua` into `Scripts/GrowlerNativePanel`.
-Restart DCS and the native relay. Player export/cockpit access must be available
-on the multiplayer server. This has not been validated against a live client
-or server integrity checks.
+If using the client ZIP, extract it first, open PowerShell in that extracted
+folder and run the same installer command without `git pull`. Use the Python
+environment and dependency setup in [client installation](CLIENT-INSTALL.md)
+if this is the first Growler installation.
+
+For another Saved Games profile:
+
+```powershell
+.\scripts\install-native-panel.ps1 -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta"
+```
+
+The installer handles these files automatically:
+
+| Installed location inside the chosen DCS profile | Purpose |
+| --- | --- |
+| `Scripts/Hooks/Growler_NativePanel.lua` | Existing VR panel and controls |
+| `Scripts/GrowlerNativePanel/Growler_JetExport.lua` | Local client waypoint listener and coroutine driver |
+| `Scripts/GrowlerNativePanel/Growler_JetUpload.lua` | Hornet right-DDI/UFC button-entry sequence |
+| `Scripts/GrowlerNativePanel/vendor/dcs-dtc/` | Bundled Hornet helpers, upstream attribution and GPLv3 license |
+| `Scripts/Export.lua` | One added loader block for the waypoint component |
+
+Existing `Export.lua` content is preserved and backed up under
+`Scripts/GrowlerVRBackups`. Running the installer again does not duplicate the
+loader or replace your existing relay key. SRS, Tacview and other exporters stay
+in place. The installer also writes this checkout's private
+`config/native-panel.local.json` with the matching key; launch the relay from
+the same checkout/extracted folder you installed from.
+
+Restart DCS, then start the Growler relay normally:
+
+```powershell
+.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
+```
+
+There is no extra program to launch, manual file copy, DCS-DTC preset to build,
+or external DTC upload button. Press **SEND TO JET** directly in our Emitters
+page. Player export/cockpit access must be available on the multiplayer server;
+live client/VR and integrity-check acceptance is still outstanding.
+
+If you previously installed DCS-DTC, you can leave it installed. This component
+uses its own listener and private helper namespace, so it does not need or
+replace DCS-DTC's loader. Avoid simultaneous uploads from both tools: they would
+operate the same right DDI/UFC controls.
+
+If the panel says **Jet export unavailable**, close DCS, rerun the native
+installer for the correct profile and restart DCS. Look in `Logs/dcs.log` for
+`GrowlerJetExport` if it still fails. Common causes are installing into a
+different Saved Games profile or an exporter loaded later that replaces export
+callbacks instead of chaining them.
 
 On the **server**, update both `dcs/Growler_AEA_Hook.lua` and the mission's
 embedded `dcs/Growler_AEA_Script.lua`, using the existing
@@ -91,12 +134,20 @@ returns representative-emitter latitude, longitude, FT MSL elevation and aircraf
 unit ID. Expired, disappeared, out-of-range or invalid contacts fail the batch.
 Elevation entry currently supports 0–25,000 FT MSL; other elevations are rejected.
 
-The relay invokes this project's coroutine through DCS-DTC's existing loopback
-TCP listener **43001**. It uses DCS-DTC's Hornet page/waypoint helpers and normal
-`performClickableAction` press/release, following the same right-DDI/UFC entry
-method. No upstream source files are vendored or modified. The companion is
-tested against the runtime interfaces inspected on 1 November 2026; upstream
-changes may require adaptation.
+The relay sends a bounded JSON waypoint request to this project's loopback TCP
+listener **44327**. The bundled export component authenticates the local key,
+validates the aircraft/waypoint data and starts the upload coroutine. It accepts
+waypoint records rather than executable Lua. DCS-DTC's separately installed
+listener on 43001 is no longer used.
+
+The bundled Hornet subset comes from DCS-DTC's indication parsers and waypoint
+page helpers, with a private namespace and small robustness changes. Normal
+`performClickableAction` press/release follows the same right-DDI/UFC entry
+method. Source-file hashes, changes and attribution are recorded in
+`dcs/vendor/dcs-dtc/NOTICE.md`. The helper and waypoint Lua component are
+distributed under **GPL-3.0-only**, with the full license and editable source
+included in both the repository and client ZIP. This pins the helper source
+instead of depending on whatever DCS-DTC version a pilot has installed.
 
 Local UDP **44325** carries authenticated progress/results; **44326** carries
 per-transfer authenticated heartbeat/cancel. They bind to loopback only. Before

@@ -1,7 +1,9 @@
--- Called as a coroutine by the owner's installed DCS-DTC client Export.lua.
--- Uses DCS-DTC's public runtime helpers, not a copied uploader implementation.
+-- SPDX-License-Identifier: GPL-3.0-only
+-- Called as a coroutine by the bundled Growler_JetExport.lua component.
+-- Uses the bundled DCS-DTC Hornet subset; see vendor/dcs-dtc/NOTICE.md.
 -- Hornet control sequence reference: the-paid-actor/dcs-dtc FA18 Waypoints.cs.
-return function(request)
+return function(request,cancelled)
+  local dtc=assert(loadfile(lfs.writedir()..'Scripts/GrowlerNativePanel/vendor/dcs-dtc/HornetWaypointHelpers.lua'))()
   local socket=require('socket')
   local json=assert(loadfile('Scripts/JSON.lua'))()
   local output=assert(socket.udp()); output:settimeout(0)
@@ -13,6 +15,7 @@ return function(request)
     output:sendto(json:encode({token=request.token,job=request.job,message=message,done=done==true}),'127.0.0.1',44325)
   end
   local function check()
+    assert(not (cancelled and cancelled()),'Transfer cancelled')
     for _=1,16 do
       local raw,ip=input:receivefrom()
       if not raw then break end
@@ -61,9 +64,10 @@ return function(request)
   -- coroutine so errors can be caught and held buttons always released.
   local body=coroutine.create(function()
     assert(bound,'Another jet upload is using the local control port')
-    assert(type(DTC_FA18C_GetRightDDI)=='function','DCS-DTC Hornet functions unavailable')
+    assert(type(dtc.DTC_FA18C_GetRightDDI)=='function','Bundled Hornet functions unavailable')
     local expires=socket.gettime()+5
     repeat
+      assert(not (cancelled and cancelled()),'Transfer cancelled')
       for _=1,16 do
         local raw,ip=input:receivefrom(); if not raw then break end
         local good,data=pcall(function() return json:decode(raw) end)
@@ -72,18 +76,18 @@ return function(request)
       coroutine.yield()
     until heartbeat>0 or socket.gettime()>expires
     check()
-    report('Entering Hornet waypoints through DCS-DTC...',false)
-    condition(DTC_FA18C_CheckCondition_RightMFDSUPT,18)
+    report('Entering Hornet waypoints...',false)
+    condition(dtc.DTC_FA18C_CheckCondition_RightMFDSUPT,18)
     ddi(2); ddi(10); ddi(6) -- HSI, DATA, A/C
-    if DTC_FA18C_CheckCondition_IsLatLongNotDecimal() then ddi(15) end
+    if dtc.DTC_FA18C_CheckCondition_IsLatLongNotDecimal() then ddi(15) end
     ddi(7) -- WYPT
-    if DTC_FA18C_CheckCondition_IsPreciseNotSelected() then ddi(19) end
-    condition(DTC_FA18C_CheckCondition_SequencesDeselected,15)
+    if dtc.DTC_FA18C_CheckCondition_IsPreciseNotSelected() then ddi(19) end
+    condition(dtc.DTC_FA18C_CheckCondition_SequencesDeselected,15)
     for _,point in ipairs(request.points) do
       local found=false
       for _=1,70 do
         check()
-        local number=DTC_FA18C_GetCurrentWaypoint()
+        local number=dtc.DTC_FA18C_GetCurrentWaypoint()
         assert(type(number)=='string','Waypoint page unreadable')
         if tonumber(number)==point.slot then found=true; break end
         ddi(12)
@@ -94,7 +98,7 @@ return function(request)
       coordinate(point.latitude,false); coordinate(point.longitude,true)
       ufc(3012); wait(.2); ufc(3010) -- elevation, feet
       field(tostring(point.elevationFt))
-      assert(tonumber(DTC_FA18C_GetCurrentWaypoint())==point.slot,'Waypoint page changed')
+      assert(tonumber(dtc.DTC_FA18C_GetCurrentWaypoint())==point.slot,'Waypoint page changed')
     end
     ufc(3028)
     local labels={}

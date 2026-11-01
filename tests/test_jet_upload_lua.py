@@ -6,6 +6,7 @@ from lupa.lua51 import LuaRuntime
 class JetUploadLuaTests(unittest.TestCase):
     def setUp(self):
         self.lua=LuaRuntime(unpack_returned_tuples=True)
+        self.lua.globals().helpersPath=str(Path('dcs/vendor/dcs-dtc/HornetWaypointHelpers.lua').resolve()).replace('\\','/')
         self.lua.execute('''
           now=100; waypoint=50; aircraftId=123; active=true; presses={}; reports={}; closed=0
           heartbeat={token='key',job='job',active=true}
@@ -15,7 +16,9 @@ class JetUploadLuaTests(unittest.TestCase):
             receivefrom=function() heartbeat.active=active; return 'heartbeat','127.0.0.1',1 end,
             close=function() closed=closed+1 end} end}
           local original=loadfile
+          lfs={writedir=function() return 'unused/' end}
           loadfile=function(path)
+            if path:find('HornetWaypointHelpers.lua',1,true) then return original(helpersPath) end
             if path=='Scripts/JSON.lua' then return function() return {
               encode=function(self,v) return v end,decode=function() return heartbeat end} end end
             return original(path)
@@ -26,12 +29,15 @@ class JetUploadLuaTests(unittest.TestCase):
             presses[#presses+1]={id,cmd,value}
             if id==36 and cmd==3022 and value==1 then waypoint=(waypoint+1)%70 end
           end} end
-          function DTC_FA18C_GetRightDDI() return {} end
-          function DTC_FA18C_GetCurrentWaypoint() return tostring(waypoint) end
-          function DTC_FA18C_CheckCondition_RightMFDSUPT() return true end
-          function DTC_FA18C_CheckCondition_IsLatLongNotDecimal() return false end
-          function DTC_FA18C_CheckCondition_IsPreciseNotSelected() return false end
-          function DTC_FA18C_CheckCondition_SequencesDeselected() return true end
+          function list_indication(id)
+            assert(id==3)
+            local sep='-----------------------------------------'..string.char(10)
+            local n=string.char(10)
+            return sep..'SUPT_id:13'..n..'SUPT'..n
+              ..sep..'WYPT_Page_Number'..n..tostring(waypoint)..n
+              ..sep..'PRECISE_1_box__id:26'..n..n
+              ..sep..'_1__id:17'..n..'D'..n
+          end
           request={token='key',job='job',points={
             {slot=51,label='SA10',unitId=123,latitude=-12.999999999,longitude=-145.5,elevationFt=123},
             {slot=52,label='SA6',unitId=123,latitude=40.1,longitude=44.2,elevationFt=456}}}

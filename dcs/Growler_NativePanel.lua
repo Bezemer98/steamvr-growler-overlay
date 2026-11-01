@@ -538,7 +538,7 @@ local function boot()
       end
       render()
     end)
-    if hsd.jetButton.setTooltipText then hsd.jetButton:setTooltipText('Select emitters, then send to reserved Hornet waypoints using installed DCS-DTC client scripts. Waypoint names stay in this panel; the Hornet uploader cannot enter names.') end
+    if hsd.jetButton.setTooltipText then hsd.jetButton:setTooltipText('Select emitters, then send to reserved Hornet waypoints using the bundled client export. Waypoint names stay in this panel; the Hornet uploader cannot enter names.') end
     hsd.jetCancel=widget('Button','Cancel jet',496,706,144,34,'EMITTERS')
     hsd.jetCancel:addChangeCallback(function()
       if hsd.jetBusy then send('jet_cancel') else hsd.jetMode=false; hsd.jetSelection={} end

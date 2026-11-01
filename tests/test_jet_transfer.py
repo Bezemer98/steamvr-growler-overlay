@@ -60,7 +60,7 @@ class JetTransferTests(unittest.TestCase):
             launch.assert_not_called()
         self.assertIn('expired',self.jet.message)
 
-    def test_dtc_tcp_submission_is_local_and_generated_payload_is_data(self):
+    def test_bundled_export_submission_is_local_json_data(self):
         self.jet.start(['Site'],51,'Hornet',100)
         udp=Mock()
         with patch('overlay.jet_transfer.socket.socket',return_value=udp), \
@@ -72,10 +72,13 @@ class JetTransferTests(unittest.TestCase):
         connection.__exit__=Mock(return_value=False)
         with patch('overlay.jet_transfer.socket.create_connection',return_value=connection) as connect:
             upload()
-        connect.assert_called_once_with(('127.0.0.1',43001),timeout=1)
-        source=connection.sendall.call_args.args[0].decode()
-        self.assertIn('Growler_JetUpload.lua',source)
-        self.assertNotIn('Site',source)  # emitter group strings are not executable Lua
+        connect.assert_called_once_with(('127.0.0.1',44327),timeout=1)
+        packet=connection.sendall.call_args.args[0]
+        self.assertTrue(packet.endswith(b'\n'))
+        payload=json.loads(packet)
+        self.assertEqual(payload['points'][0]['label'],'SA10')
+        self.assertEqual(payload['points'][0]['slot'],51)
+        self.assertEqual(payload['token'],'a'*64)
         udp.bind.assert_called_once_with(('127.0.0.1',44325))
 
     def test_untrusted_progress_and_wrong_jobs_are_ignored(self):

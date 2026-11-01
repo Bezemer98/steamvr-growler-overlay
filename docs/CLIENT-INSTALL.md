@@ -33,7 +33,7 @@ The server remains 192.168.1.76:44321. Existing pinned TLS and `/growler` chat
 pairing are reused. Occupy an eligible Growler unit. Keep generated pilot and
 native relay keys private. The new range filters and SEND TO JET require an
 updated server hook and mission adapter. See [SEND TO JET](FA18-SEND-TO-JET.md)
-for the additional DCS-DTC client-script dependency.
+for the bundled waypoint component, installed by the same native installer.
 
 See [native setup and VR-PC acceptance](NATIVE-DCS-PANEL.md) in the ZIP, or
 [the repository guide](docs/NATIVE-DCS-PANEL.md) in a Git checkout. VR mouse
