@@ -19,7 +19,7 @@ local function boot()
   local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer
-  local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={}}
+  local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
@@ -53,7 +53,8 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown,map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter}
+                     map_visible=shown,map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
+                     map_range=hsd.emitterRange,waypoint_start=hsd.jetStart}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -294,21 +295,21 @@ local function boot()
     hsd.filtered={}
     for _,target in ipairs(targets) do
       local category=target.category or 'OTHER'
-      if (not tonumber(target.rangeNm) or tonumber(target.rangeNm)<=60) and (hsd.filter=='ALL' or category==hsd.filter) then
+      if (not tonumber(target.rangeNm) or tonumber(target.rangeNm)<=hsd.emitterRange) and (hsd.filter=='ALL' or category==hsd.filter) then
         hsd.filtered[#hsd.filtered+1]=target
       end
     end
     local visibleTargets=hsd.filtered
-    for name,button in pairs(hsd.filterButtons) do
-      button:setEnabled(ready and (name=='ALL' or state.transmitterFilters==true))
-      style(button,'button',name==hsd.filter)
-      if button.setTooltipText then button:setTooltipText(state.transmitterFilters and ('Show '..name..' systems within 60 NM') or 'Update server mission adapter for system categories and the 60 NM export limit.') end
-    end
+    hsd.filterButton:setText('FILTER: '..hsd.filter)
+    hsd.filterButton:setEnabled(ready and not paused and state.transmitterFilters==true)
+    hsd.rangeButton:setText('RANGE: '..hsd.emitterRange..' NM')
+    hsd.rangeButton:setEnabled(ready and not paused)
+    if hsd.rangeButton.setTooltipText then hsd.rangeButton:setTooltipText(state.transmitterRange and 'Cycle 100 / 80 / 60 / 40 / 20 NM. Existing emitter eligibility checks still apply.' or 'Update server for the 100 NM export ceiling. This filter cannot extend the old server data.') end
     targetPage = math.max(1, math.min(targetPage, math.max(1, math.ceil(#visibleTargets / 8))))
     local positions={}
     local positionOwn
     local locationData=hsd.locations or {}
-    if locationData.available and locationData.page==targetPage and (locationData.filter or 'ALL')==hsd.filter then
+    if locationData.available and locationData.page==targetPage and (locationData.filter or 'ALL')==hsd.filter and (locationData.rangeNm or 100)==hsd.emitterRange then
       positionOwn=locationData.ownship
       for _,point in ipairs(locationData.contacts or {}) do positions[point.name]=point end
     elseif not state.transmitterLocations and mapData.available then
@@ -323,7 +324,8 @@ local function boot()
       local target = visibleTargets[(targetPage-1)*8+i]
       local code=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$') and target.harmCodes or '---'
       local designation=target and tostring(target.displayName or target.name)
-      local text=target and ((target.selected and 'SELECTED  |  ' or '')..designation..' ['..code..']'
+      local picked=target and (hsd.jetMode and hsd.jetSelection[target.name] or not hsd.jetMode and target.selected)
+      local text=target and ((picked and (hsd.jetMode and 'TO JET  |  ' or 'SELECTED  |  ') or '')..designation..' ['..code..']'
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
         ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
@@ -335,18 +337,29 @@ local function boot()
       if button.setTooltipText then button:setTooltipText(target and (designation..' ['..code..']\n'..
         (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
           'HARM / ALIC IDs of the radars in this group.')) or '') end
-      button:setEnabled(ready and not paused and state.targetingMode == 'MANUAL' and target ~= nil and not hsd.pending[target.name])
+      button:setEnabled(ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name])
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
-      style(button,'button',target and target.selected==true)
+      style(button,'button',picked==true)
     end
-    emptyLabel:setText(#targets>0 and ('No '..hsd.filter..' emitters match this filter. Choose ALL to see other systems.') or 'No emitters available within 60 NM. Discovery continues with TX off.')
+    emptyLabel:setText(#targets>0 and ('No '..hsd.filter..' emitters match this range/filter.') or 'No emitters available. Existing eligibility checks apply; discovery continues with TX off.')
     emptyLabel:setVisible(shown and page=='EMITTERS' and #visibleTargets==0)
     previousButton:setEnabled(targetPage>1)
     nextButton:setEnabled(targetPage*8<#visibleTargets)
-    selectionLabel:setText(string.format('%d shown / %d within 60 NM  |  %d picked  |  %d / %d',
-      #visibleTargets,#targets,selectedCount,targetPage,math.max(1,math.ceil(#visibleTargets/8))))
-    selectionHint:setText(state.targetingMode=='MANUAL' and 'Filter changes visibility only. Picked targets remain selected.'
-      or 'Automatic targeting is active. Choose PICK MANUALLY to select specific emitters.')
+    local jetCount=0
+    for _ in pairs(hsd.jetSelection) do jetCount=jetCount+1 end
+    selectionLabel:setText(string.format('%d shown / %d eligible  |  %d %s  |  %d / %d',
+      #visibleTargets,#targets,hsd.jetMode and jetCount or selectedCount,hsd.jetMode and 'to jet' or 'jam picks',targetPage,math.max(1,math.ceil(#visibleTargets/8))))
+    selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-59 (overwrites). Jamming selections unchanged.') or
+      (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Automatic jamming active. SEND TO JET uses separate selections.'))
+    hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
+    hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
+    hsd.jetSlot:setText('WPT '..hsd.jetStart)
+    hsd.jetSlot:setEnabled(ready and not paused and hsd.jetMode and not hsd.jetBusy and jetCount==0)
+    hsd.jetCancel:setEnabled(hsd.jetMode==true or hsd.jetBusy==true)
+    if hsd.jetMode then
+      hsd.clearButton:setText('Clear jet selection')
+      hsd.clearButton:setEnabled(ready and not paused and not hsd.jetBusy and jetCount>0)
+    end
     statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
@@ -424,7 +437,7 @@ local function boot()
       hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),
                        status=widget('Static','OFFLINE',20+(i-1)*210,75,200,15,nil,'card_unknown')}
     end
-    messageLabel=widget('Static','Start the Growler relay to connect.',20,642,620,16,nil,'muted')
+    messageLabel=widget('Static','Start the Growler relay to connect.',20,684,620,22,nil,'muted')
     byWidget[messageLabel].hideOnHsd=true
     local resetSize=widget('Button','1:1',542,5,44,24,nil,'mini')
     if resetSize.setTooltipText then resetSize:setTooltipText('Reset size') end
@@ -459,12 +472,19 @@ local function boot()
     hsd.f10Button:addChangeCallback(function()
       if state.f10Available then command('f10_markers',state.f10Markers and 'OFF' or 'ON') end
     end)
-    for i,name in ipairs({'ALL','EWR','SAM','SHORAD','SEA','OTHER'}) do
-      local category=name
-      local button=widget('Button',name,20+(i-1)*104,246,100,28,'EMITTERS')
-      button:addChangeCallback(function() hsd.filter=category; targetPage=1; render() end)
-      hsd.filterButtons[name]=button
-    end
+    hsd.filterButton=widget('Button','FILTER: ALL',20,246,306,28,'EMITTERS')
+    hsd.filterButton:addChangeCallback(function()
+      if not ready or paused or not state.transmitterFilters then return end
+      local types={'ALL','EWR','SAM','SHORAD','SEA','OTHER'}
+      for i,name in ipairs(types) do if name==hsd.filter then hsd.filter=types[i%#types+1]; break end end
+      targetPage=1; render()
+    end)
+    hsd.rangeButton=widget('Button','RANGE: 100 NM',334,246,306,28,'EMITTERS')
+    hsd.rangeButton:addChangeCallback(function()
+      if not ready or paused then return end
+      hsd.emitterRange=hsd.emitterRange==20 and 100 or hsd.emitterRange-20
+      targetPage=1; render()
+    end)
     selectionLabel=widget('Static','0 emitters  |  0 selected  |  Page 1 / 1',20,278,620,20,'EMITTERS','body')
     selectionHint=widget('Static','Choose PICK MANUALLY to select specific emitters.',20,300,620,18,'EMITTERS','muted')
     emptyLabel=widget('Static','No emitters available. Live contacts will appear here.',20,368,620,70,'EMITTERS','muted')
@@ -476,7 +496,16 @@ local function boot()
       byWidget[button].targetIndex=i
       button:addChangeCallback(function()
         local target=(hsd.filtered or targets)[(targetPage-1)*8+index]
-        if target then pickTarget(target.name); render() end
+        if target and ready and not paused and not hsd.jetBusy then
+          if hsd.jetMode then
+            if hsd.jetSelection[target.name] then hsd.jetSelection[target.name]=nil
+            else
+              local count=0; for _ in pairs(hsd.jetSelection) do count=count+1 end
+              if count<60-hsd.jetStart then hsd.jetSelection[target.name]=true end
+            end
+          else pickTarget(target.name) end
+          render()
+        end
       end)
       targetButtons[i]=button
     end
@@ -487,8 +516,34 @@ local function boot()
     local clear=widget('Button','Clear selection',172,664,316,34,'EMITTERS')
     clear._growlerAction='clear_targets'; clear._growlerValue=''
     if clear.setTooltipText then clear:setTooltipText('Clear all picked targets, including targets hidden by the filter.') end
-    clear:addChangeCallback(function() command('clear_targets','') end)
+    hsd.clearButton=clear
+    clear:addChangeCallback(function()
+      if hsd.jetMode then if not hsd.jetBusy then hsd.jetSelection={}; render() end
+      else command('clear_targets','') end
+    end)
     controls[#controls+1]={item=clear,label='Clear selection',action='clear_targets',field='',value='',role='button'}
+    hsd.jetSlot=widget('Button','WPT 51',20,706,144,34,'EMITTERS')
+    hsd.jetSlot:addChangeCallback(function()
+      if not ready or paused or hsd.jetBusy or next(hsd.jetSelection) then return end
+      hsd.jetStart=hsd.jetStart==59 and 51 or hsd.jetStart+1; render()
+    end)
+    hsd.jetButton=widget('Button','SEND TO JET',172,706,316,34,'EMITTERS','primary')
+    hsd.jetButton:addChangeCallback(function()
+      if not ready or paused or hsd.jetBusy or not state.waypointExport then return end
+      if not hsd.jetMode then hsd.jetMode=true; hsd.jetSelection={}
+      else
+        local names={}; for name in pairs(hsd.jetSelection) do names[#names+1]=name end
+        table.sort(names)
+        if #names>0 then send('jet_send','',names); hsd.jetBusy=true; hsd.jetRequest=sequence end
+      end
+      render()
+    end)
+    if hsd.jetButton.setTooltipText then hsd.jetButton:setTooltipText('Select emitters, then send to reserved Hornet waypoints using installed DCS-DTC client scripts. Waypoint names stay in this panel; the Hornet uploader cannot enter names.') end
+    hsd.jetCancel=widget('Button','Cancel jet',496,706,144,34,'EMITTERS')
+    hsd.jetCancel:addChangeCallback(function()
+      if hsd.jetBusy then send('jet_cancel') else hsd.jetMode=false; hsd.jetSelection={} end
+      render()
+    end)
 
     local zoomOut=widget('Button','-',20,130,36,28,'MAP')
     mapRangeLabel=widget('Static','50 NM',64,130,100,28,'MAP','body')
@@ -576,12 +631,17 @@ local function boot()
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
+    if hsd.jetBusy then send('jet_cancel') end
+    hsd.jetMode=false; hsd.jetBusy=false; hsd.jetSelection={}
     mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.pending={}
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
-  function hook.onSimulationPause() paused=true; render() end
+  function hook.onSimulationPause()
+    if hsd.jetBusy then send('jet_cancel') end
+    paused=true; render()
+  end
   function hook.onSimulationResume() paused=false; render() end
   function hook.onSimulationFrame()
     if not running then return end
@@ -603,7 +663,12 @@ local function boot()
             end
           end
           ready=data.ready==true; linkUp=data.connected==true or ready
-          if state.unit~=data.status.unit then hsd.focus=nil; hsd.expandName=nil; hsd.pending={} end
+          if state.unit~=data.status.unit or data.ready~=true then hsd.focus=nil; hsd.expandName=nil; hsd.pending={}; hsd.jetMode=false; hsd.jetSelection={} end
+          if data.jet then
+            hsd.jetBusy=data.jet.busy==true
+            if data.jet.message then hsd.jetMessage=data.jet.message end
+            if messageLabel and messageLabel.setTooltipText then messageLabel:setTooltipText(hsd.jetMessage or '') end
+          elseif hsd.jetRequest and data.id>=hsd.jetRequest then hsd.jetBusy=false end
           state=data.status or {}; targets=data.targets or {}
           hsd.locations=type(data.locations)=='table' and data.locations or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
@@ -615,7 +680,7 @@ local function boot()
           if uiReady then
             statusLabel:setText(state.message or (ready and 'Connected' or 'Waiting for authenticated Growler slot'))
             messageLabel:setText(resetArmedUntil>now and 'Press CONFIRM RESET within 5 seconds to restore jammer settings.'
-              or tostring(data.message or ''))
+              or (page=='EMITTERS' and hsd.jetMessage or tostring(data.message or '')))
           end
           render()
         end

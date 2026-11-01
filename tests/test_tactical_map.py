@@ -232,7 +232,7 @@ class MissionMapAdapterTests(unittest.TestCase):
     def test_active_target_beyond_emitters_view_keeps_its_designation(self):
         self.lua.execute('''
           local site=eligible['[EA-18G] Alpha'].Site
-          site.minRangeNm=65
+          site.minRangeNm=105
           site.bestUnit.getTypeName=function() return 'Tor 9A331' end
           AEA.jammers['[EA-18G] Alpha'].assigned={Site=true}
         ''')
@@ -281,7 +281,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertLessEqual(len(raw.encode()),3800)
         self.assertLessEqual(len(result['contacts']),12)
         self.assertTrue(result['contacts'][0]['selected'])
-        self.assertEqual(result['omitted'],60-len(result['contacts']))
+        self.assertEqual(result['omitted'],100-len(result['contacts']))
 
     def test_original_gameplay_source_is_still_an_unchanged_prefix(self):
         self.assertTrue(Path('dcs/Growler_AEA_Script.lua').read_bytes().startswith(
@@ -294,12 +294,39 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(17,25)])
         self.assertLess(len(json.dumps(page)),3800)
 
-    def test_display_range_is_60_nm_and_discovery_works_with_tx_off(self):
-        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.minRangeNm=60; eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=60.01,bestUnit=makeUnit(nil,120000,2000)}")
+    def test_display_range_is_100_nm_and_discovery_works_with_tx_off(self):
+        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.minRangeNm=100; eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=100.01,bestUnit=makeUnit(nil,220000,2000)}")
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual([t['name'] for t in targets],['Site'])
         self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=true")
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),targets)
+
+    def test_range_is_applied_before_coordinate_paging(self):
+        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i*4,bestUnit=makeUnit(nil,i*7408,2000)} end")
+        page=json.loads(self.lua.globals().getMap('Alpha',2,'ALL',60))
+        self.assertEqual(page['rangeNm'],60)
+        self.assertEqual(page['total'],15)
+        self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(9,16)])
+        self.assertEqual(json.loads(self.lua.globals().getMap('Alpha',2,'ALL',20))['contacts'],[])
+
+    def test_waypoint_snapshot_is_readonly_and_rechecks_current_eligibility(self):
+        source=Path('dcs/Growler_AEA_Script.lua').read_text()
+        helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
+        command=source[source.index('local function vrCommand'):source.index('local function vrStatus')]
+        self.lua.execute('''
+          coord={LOtoLL=function(p) return -12.5,145.25 end}
+          units['[EA-18G] Alpha'].getID=function() return 123 end
+          eligible['[EA-18G] Alpha'].Site.bestUnit.getPoint=function() return {x=100,y=30.48,z=200} end
+        '''+helpers+'''
+          local function vrResult(ok,message) return vrJson({ok=ok,message=message}) end
+        '''+command+''' getWaypoint=function(player,name) return vrCommand(player,'waypoint',name) end''')
+        point=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
+        self.assertTrue(point['ok'])
+        self.assertEqual((point['latitude'],point['longitude'],point['elevationFt'],point['unitId']),(-12.5,145.25,100,123))
+        self.assertTrue(self.lua.eval("AEA.jammers['[EA-18G] Alpha'].manualTargets.Site"))
+        self.lua.execute("eligible['[EA-18G] Alpha']={}")
+        self.assertFalse(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['ok'])
+        self.assertFalse(json.loads(self.lua.globals().getWaypoint('Bravo','Site'))['ok'])
 
     def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
         self.lua.execute("""

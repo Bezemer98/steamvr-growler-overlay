@@ -15,6 +15,7 @@ def main():
                  "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1",
                  "dcs/Growler_NativePanel.lua", "dcs/Growler_NativePanel.dlg",
                  "dcs/Growler_NativeTheme.lua",
+                 "dcs/Growler_JetUpload.lua",
                  "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapPixel.png",
                  "scripts/install-native-panel.ps1"):
         files.append((root / name, name))
@@ -26,7 +27,7 @@ def main():
         files.append((root / "docs" / name, "docs/" + name))
         files.append((root / "docs" / name, name))
     for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "UI-REDESIGN.md", "TACTICAL-MAP.md",
-                 "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md"):
+                 "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md", "FA18-SEND-TO-JET.md"):
         files.append((root / "docs" / name, name))
     output = root / "dist" / "Growler-VR-client-LAN.zip"
     output.parent.mkdir(exist_ok=True)

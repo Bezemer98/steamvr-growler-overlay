@@ -67,10 +67,15 @@ is only in EMITTERS and HSD. **1:1** and **HIDE** are small top-bar buttons.
 
 **EMITTERS populates with TX OFF.** The discovery path is independent of the
 transmit switch and retains the script's eligibility, line-of-sight and computed
-range checks. UI exports are additionally capped at 60 NM, including list,
+range checks. UI exports are additionally capped at 100 NM, including list,
 HSD and F10 positions. This display cap does not alter jamming calculations.
 
-The approved system filters are **ALL / EWR / SAM / SHORAD / SEA / OTHER**.
+The **FILTER: type** button cycles **ALL / EWR / SAM / SHORAD / SEA / OTHER**.
+The range button cycles **100 / 80 / 60 / 40 / 20 NM**, starting at 100.
+The selected range is applied before coordinate-page slicing so row coordinates
+remain aligned with the filtered list. It filters EMITTERS; HSD and F10 retain
+the overall 100 NM export ceiling. All values still require the original scan's
+LOS, emission and detection-range eligibility.
 Classification uses the whole group's DCS attributes and known unit families,
 never its mission-editor group name. Ships take SEA priority. Medium/long-range
 battery roles take SAM priority over SHORAD and EWR, so a battery's search radar
@@ -94,7 +99,7 @@ changes. No sticky mode, marker cleanup button or RWR controls are exposed.
 ## Server support for filters, height and F10 visibility
 
 Update **both** the VR PC and the server hook/embedded mission adapter using the
-steps below. The F10 switch, filtered coordinate pages, category metadata, height and 60 NM
+steps below. The F10 switch, filtered coordinate pages, category metadata, height and 100 NM
 export cap need this release's server adapter and hook. Until then the F10 switch is disabled with an update
 hint; the existing HSD and jammer controls remain usable. Restart the client
 relay after updating the server. The Python TLS bridge, firewall and mission

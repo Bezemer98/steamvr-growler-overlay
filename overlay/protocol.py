@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import socket
 import ssl
+import re
 from urllib.parse import quote, unquote
 
 
@@ -89,11 +90,11 @@ class BridgeClient:
         sequence = self._sequence
         if kind == "SET":
             line = f"REQ|{sequence}|SET|{quote(action, safe='')}|{quote(value, safe='')}\n"
-        elif kind == "MAP" and action in {"PAGE", "PAGE_EWR", "PAGE_SAM", "PAGE_SHORAD", "PAGE_SEA", "PAGE_OTHER"}:
+        elif kind == "MAP" and re.fullmatch(r"PAGE(?:_(?:EWR|SAM|SHORAD|SEA|OTHER))?(?:_R(?:20|40|60|80|100))?", action):
             if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 1000:
                 raise BridgeError("Invalid coordinate page")
             line = f"REQ|{sequence}|MAP|{action}|{int(value)}\n"
-        elif kind in ("STATUS", "TARGETS", "MAP"):
+        elif kind in ("STATUS", "TARGETS", "MAP") and not action and not value:
             line = f"REQ|{sequence}|{kind}\n"
         else:
             raise BridgeError("Unsupported request")

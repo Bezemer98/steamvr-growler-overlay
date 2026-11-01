@@ -16,6 +16,7 @@ class NetworkWorker(QThread):
     targets_received = Signal(list)
     map_received = Signal(dict)
     command_finished = Signal(str, str, bool, str)
+    waypoint_received = Signal(str, dict)
 
     def __init__(self, settings: dict) -> None:
         super().__init__()
@@ -26,6 +27,10 @@ class NetworkWorker(QThread):
         self._active_client: BridgeClient | None = None
         self._map_enabled = False
         self._map_request = (0, "ALL")
+        self._map_range = 100
+
+    def set_map_range(self, range_nm: int) -> None:
+        self._map_range = range_nm if type(range_nm) is int and range_nm in (20,40,60,80,100) else 100
 
     def set_map_enabled(self, enabled: bool) -> None:
         self._map_enabled = enabled
@@ -79,6 +84,7 @@ class NetworkWorker(QThread):
                 locations_unsupported = False
                 locations_supported = False
                 filters_supported = False
+                range_supported = False
                 while not self._stopping:
                     try:
                         action, value = self._commands.get_nowait()
@@ -88,10 +94,14 @@ class NetworkWorker(QThread):
                     if action:
                         try:
                             result = client.request("SET", action, value)
+                            if action == "waypoint":
+                                self.waypoint_received.emit(value, result if isinstance(result, dict) else {})
                             ok = bool(result.get("ok", False)) if isinstance(result, dict) else False
                             message = str(result.get("message", "")) if isinstance(result, dict) else "Invalid command response"
                             self.command_finished.emit(action, value, ok, message)
                         except BridgeError as exc:
+                            if action == "waypoint":
+                                self.waypoint_received.emit(value, {"ok":False,"message":str(exc)})
                             self.command_finished.emit(action, value, False, str(exc))
                             if "Rate limited" in str(exc):
                                 pass
@@ -104,6 +114,7 @@ class NetworkWorker(QThread):
                         if isinstance(state, dict):
                             locations_supported = state.get("transmitterLocations") is True
                             filters_supported = state.get("transmitterFilters") is True
+                            range_supported = state.get("transmitterRange") is True
                             self.status_received.emit(state)
                         next_status = now + 0.8
                     if now >= next_targets:
@@ -118,7 +129,10 @@ class NetworkWorker(QThread):
                                 snapshot = {"available": False, "page": page, "filter": category,
                                     "message": "Update server hook and mission adapter for transmitter coordinates"}
                             else:
-                                snapshot = client.request("MAP", "PAGE" if category=="ALL" else "PAGE_"+category, str(page)) if page else client.request("MAP")
+                                map_action = "PAGE" if category=="ALL" else "PAGE_"+category
+                                if range_supported:
+                                    map_action += "_R"+str(self._map_range)
+                                snapshot = client.request("MAP", map_action, str(page)) if page else client.request("MAP")
                             if isinstance(snapshot, dict):
                                 map_unsupported = snapshot.get("unsupported") is True
                                 self.map_received.emit(snapshot)

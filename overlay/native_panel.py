@@ -15,6 +15,7 @@ import threading
 import time
 
 from .settings import load_settings
+from .jet_transfer import JetTransfer
 
 
 VALUES = {
@@ -49,6 +50,7 @@ class NativePanelRelay:
         self._map_time = 0.0
         self._locations = {}
         self._locations_time = 0.0
+        self.jet = JetTransfer(worker, token)
         self._map_wanted_at = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -63,6 +65,7 @@ class NativePanelRelay:
             self.connected = connected
             self.message = detail
             if not connected:
+                self.jet.cancel()
                 self.status, self.targets = {}, []
                 self._map = {"available": False, "message": "Server disconnected"}
                 self._map_time = 0.0
@@ -72,6 +75,7 @@ class NativePanelRelay:
     def status_received(self, status):
         with self._lock:
             if status.get("unit") != self.status.get("unit") or not status.get("ready"):
+                self.jet.cancel()
                 self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
                 self._map_time = 0.0
                 self._locations = {}
@@ -85,7 +89,13 @@ class NativePanelRelay:
 
     def command_finished(self, action, value, ok, detail):
         with self._lock:
+            if action == "waypoint":
+                return
             self.message = detail or ("Command applied" if ok else "Command rejected")
+
+    def waypoint_received(self, name, snapshot):
+        with self._lock:
+            self.jet.snapshot(name, snapshot)
 
     def map_received(self, snapshot):
         with self._lock:
@@ -121,6 +131,9 @@ class NativePanelRelay:
                 category=req.get("map_filter", "ALL")
                 category=category if isinstance(category,str) and category in {"ALL","EWR","SAM","SHORAD","SEA","OTHER"} else "ALL"
                 self.worker.set_map_page(page,category)
+                range_nm=req.get("map_range",100)
+                range_nm=range_nm if type(range_nm) is int and range_nm in (20,40,60,80,100) else 100
+                self.worker.set_map_range(range_nm)
                 self.worker.set_map_enabled(True)
             if type(req.get("ui_ready")) is bool:
                 report = (req["ui_ready"], str(req.get("ui_error", ""))[:500])
@@ -132,7 +145,30 @@ class NativePanelRelay:
             fresh = self.connected and time.monotonic() - self._state_time <= 4.0
             ready = bool(fresh and self.status.get("ready"))
             accepted = None
-            if req.get("kind") == "set":
+            if req.get("kind") in ("jet_send", "jet_cancel"):
+                key = (address, session)
+                previous = self._commands.get(key, 0)
+                if seq > previous:
+                    self._commands[key] = seq
+                    self._commands.move_to_end(key)
+                    if len(self._commands) > 32:
+                        self._commands.popitem(last=False)
+                    if req["kind"] == "jet_cancel":
+                        self.jet.cancel()
+                        accepted = True
+                    else:
+                        names = req.get("value")
+                        known = {t.get("name") for t in self.targets}
+                        eligible = type(names) is list and all(isinstance(n,str) and n in known for n in names)
+                        limit=req.get("map_range",100)
+                        limit=limit if type(limit) is int and limit in (20,40,60,80,100) else 100
+                        accepted = bool(ready and self.status.get("waypointExport") is True and eligible and
+                            self.jet.start(names, req.get("waypoint_start"), self.status.get("unit"), limit))
+                        if not accepted and not self.jet.busy:
+                            self.jet.message = "Transfer rejected: update server or check slot, emitters and waypoint capacity"
+                else:
+                    accepted = False
+            elif req.get("kind") == "set":
                 # Never enqueue a repeated UDP command. Commands are sent once
                 # by DCS and cannot be replayed by a duplicate datagram.
                 key = (address, session)
@@ -158,8 +194,10 @@ class NativePanelRelay:
                         "ready": ready, "status": self.status if fresh else {},
                         "targets": self.targets if fresh else [], "message": self.message,
                         "accepted": accepted,
+                        "jet": self.jet.state(),
                         "locations": self._locations if fresh and self._locations.get("page") == req.get("map_page") and
                             self._locations.get("filter","ALL") == req.get("map_filter","ALL") and
+                            self._locations.get("rangeNm",100) == req.get("map_range",100) and
                             (not self._locations.get("available") or self._locations.get("unit") == self.status.get("unit")) and
                             time.monotonic()-self._locations_time <= 4.0 else
                             {"available": False, "message": "Waiting for transmitter coordinates"},
@@ -172,6 +210,9 @@ class NativePanelRelay:
             return encoded
 
     def poll(self):
+        with self._lock:
+            fresh=self.connected and time.monotonic()-self._state_time<=4.0 and self.status.get("ready")
+            self.jet.poll(fresh, self.status.get("unit"))
         if self._map_wanted_at and time.monotonic()-self._map_wanted_at > 1.0:
             self.worker.set_map_enabled(False)
             self._map_wanted_at = 0.0
@@ -188,6 +229,7 @@ class NativePanelRelay:
                     pass  # A closed DCS client must not stop the relay.
 
     def close(self):
+        self.jet.close()
         self._socket.close()
 
 
@@ -212,6 +254,7 @@ def run(settings, config):
     worker.targets_received.connect(relay.targets_received)
     worker.command_finished.connect(relay.command_finished)
     worker.map_received.connect(relay.map_received)
+    worker.waypoint_received.connect(relay.waypoint_received)
     timer = QTimer()
     timer.timeout.connect(relay.poll)
     timer.start(30)

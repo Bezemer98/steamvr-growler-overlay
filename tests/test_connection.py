@@ -41,6 +41,18 @@ class ConnectionTests(unittest.TestCase):
         thread.join(6)
         self.assertEqual(self.received[1],b'REQ|1|MAP|PAGE_EWR|3\n')
 
+    def test_range_filter_is_transmitted_with_the_coordinate_page(self):
+        port,thread=self.start_server()
+        client=BridgeClient('127.0.0.1',port,self.settings['token'],cert_sha256=self.settings['cert_sha256'])
+        self.addCleanup(client.close)
+        client.connect()
+        self.assertEqual(client.request('MAP','PAGE_SAM_R40','2'),{'ready':True})
+        thread.join(6)
+        self.assertEqual(self.received[1],b'REQ|1|MAP|PAGE_SAM_R40|2\n')
+        for action in ('PAGE_R0','PAGE_R120','PAGE_SAM_R41','PAGE_INVALID_R40'):
+            with self.assertRaises(BridgeError):
+                client.request('MAP',action,'2')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(self.temp.cleanup)

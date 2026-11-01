@@ -1,0 +1,81 @@
+from pathlib import Path
+import unittest
+from lupa.lua51 import LuaRuntime
+
+
+class JetUploadLuaTests(unittest.TestCase):
+    def setUp(self):
+        self.lua=LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute('''
+          now=100; waypoint=50; aircraftId=123; active=true; presses={}; reports={}; closed=0
+          heartbeat={token='key',job='job',active=true}
+          package.loaded.socket={gettime=function() now=now+.03; return now end,udp=function() return {
+            settimeout=function() end,setsockname=function() return true end,
+            sendto=function(self,data) reports[#reports+1]=data end,
+            receivefrom=function() heartbeat.active=active; return 'heartbeat','127.0.0.1',1 end,
+            close=function() closed=closed+1 end} end}
+          local original=loadfile
+          loadfile=function(path)
+            if path=='Scripts/JSON.lua' then return function() return {
+              encode=function(self,v) return v end,decode=function() return heartbeat end} end end
+            return original(path)
+          end
+          function LoGetSelfData() return {Name='FA-18C_hornet'} end
+          function LoGetPlayerPlaneId() return aircraftId end
+          function GetDevice(id) return {performClickableAction=function(self,cmd,value)
+            presses[#presses+1]={id,cmd,value}
+            if id==36 and cmd==3022 and value==1 then waypoint=(waypoint+1)%70 end
+          end} end
+          function DTC_FA18C_GetRightDDI() return {} end
+          function DTC_FA18C_GetCurrentWaypoint() return tostring(waypoint) end
+          function DTC_FA18C_CheckCondition_RightMFDSUPT() return true end
+          function DTC_FA18C_CheckCondition_IsLatLongNotDecimal() return false end
+          function DTC_FA18C_CheckCondition_IsPreciseNotSelected() return false end
+          function DTC_FA18C_CheckCondition_SequencesDeselected() return true end
+          request={token='key',job='job',points={
+            {slot=51,label='SA10',unitId=123,latitude=-12.999999999,longitude=-145.5,elevationFt=123},
+            {slot=52,label='SA6',unitId=123,latitude=40.1,longitude=44.2,elevationFt=456}}}
+        ''')
+        self.lua.globals().runner=self.lua.execute(Path('dcs/Growler_JetUpload.lua').read_text())
+        self.lua.execute('task=coroutine.create(function() runner(request) end)')
+
+    def finish(self):
+        self.lua.execute('''
+          for i=1,20000 do
+            if coroutine.status(task)=='dead' then break end
+            local ok,err=coroutine.resume(task); assert(ok,err)
+          end
+          assert(coroutine.status(task)=='dead','Uploader did not terminate')
+        ''')
+
+    def test_real_uploader_yields_enters_both_slots_and_releases_all_buttons(self):
+        self.finish()
+        self.assertEqual(self.lua.eval('waypoint'),52)
+        self.assertEqual(self.lua.eval('closed'),2)
+        reports=list(self.lua.globals().reports.values())
+        self.assertTrue(reports[-1]['done'])
+        self.assertIn('not read-back verified',reports[-1]['message'])
+        self.assertIn('WPT 51 SA10',reports[-1]['message'])
+        self.assertIn('WPT 52 SA6',reports[-1]['message'])
+        presses=list(self.lua.globals().presses.values())
+        self.assertTrue(presses)
+        for down,up in zip(presses[::2],presses[1::2]):
+            self.assertEqual((down[1],down[2],down[3]),(up[1],up[2],1))
+            self.assertEqual(up[3],0)
+
+    def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
+        self.lua.execute('aircraftId=124')
+        self.finish()
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertIn('Aircraft changed',list(self.lua.globals().reports.values())[-1]['message'])
+
+    def test_cancel_mid_press_releases_button_and_does_not_continue(self):
+        self.lua.execute('''
+          for i=1,100 do coroutine.resume(task); if #presses>0 then break end end
+          active=false
+        ''')
+        self.finish()
+        presses=list(self.lua.globals().presses.values())
+        self.assertEqual(len(presses),2)
+        self.assertEqual(presses[-1][3],0)
+        self.assertIn('cancelled',list(self.lua.globals().reports.values())[-1]['message'])

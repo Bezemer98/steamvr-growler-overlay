@@ -542,15 +542,49 @@ class NativePanelLuaTests(unittest.TestCase):
             {'name':'Distant','selected':False,'rangeNm':61,'category':'SEA'}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
         count=len(self.requests)
-        self.lua.execute("findButton('SEA').click()")
+        self.lua.execute("findButton('FILTER: ALL').click(); findButton('FILTER: EWR').click(); findButton('FILTER: SAM').click(); findButton('FILTER: SHORAD').click(); findButton('RANGE: 100 NM').click(); findButton('RANGE: 80 NM').click()")
         names=[w['_growlerEmitterTarget'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_growlerEmitterTarget']]
         self.assertEqual(names,['Boat'])
         self.assertEqual(len(self.requests),count)
-        self.lua.execute("findButton('ALL').click()")
+        self.lua.execute("findButton('FILTER: SEA').click(); findButton('FILTER: OTHER').click()")
         self.assertTrue(any(w['visible'] and 'SELECTED' in str(w['text']) and 'Radar' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("findButton('SEA').click(); now=now+.3; hook.onSimulationFrame()")
+        self.lua.execute("findButton('FILTER: ALL').click(); findButton('FILTER: EWR').click(); findButton('FILTER: SAM').click(); findButton('FILTER: SHORAD').click(); now=now+.3; hook.onSimulationFrame()")
         self.assertEqual(self.requests[-1]['map_filter'],'SEA')
         self.assertEqual(self.requests[-1]['map_page'],1)
+
+    def test_jet_selection_is_independent_of_auto_jamming_and_uses_reserved_slots(self):
+        self.update(status={'waypointExport':True,'targetingMode':'AUTO','unit':'Jet'},targets=[
+            {'name':'A','displayName':'SA-10','selected':False},
+            {'name':'B','displayName':'SA-6','selected':True}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        self.assertGreater(self.lua.eval("findButton('SEND TO JET').bounds.y"),self.lua.eval("findButton('Clear selection').bounds.y"))
+        self.lua.execute("findButton('SEND TO JET').click(); findButton('A').click(); findButton('B').click()")
+        self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
+        self.lua.execute("findButton('SEND 2 TO JET').click()")
+        request=self.requests[-1]
+        self.assertEqual(request['kind'],'jet_send')
+        self.assertEqual(list(request['value'].values()),['A','B'])
+        self.assertEqual(request['waypoint_start'],51)
+        self.assertEqual(request['map_range'],100)
+
+    def test_range_cycles_100_to_20_and_back_without_gameplay_commands(self):
+        self.update(status={'transmitterFilters':True},targets=[
+            {'name':'Near','rangeNm':20},{'name':'Far','rangeNm':100}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        count=len(self.requests)
+        for distance in [100,80,60,40,20]:
+            self.lua.execute(f"findButton('RANGE: {distance} NM').click()")
+            if distance==40:
+                visible=[w['_growlerEmitterTarget'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_growlerEmitterTarget']]
+                self.assertEqual(visible,['Near'])
+        self.assertIsNotNone(self.lua.eval("findButton('RANGE: 100 NM')"))
+        self.assertEqual(len(self.requests),count)
+
+    def test_clearing_jet_selection_does_not_clear_jamming_targets(self):
+        self.update(status={'waypointExport':True},targets=[{'name':'Site','selected':True}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SEND TO JET').click(); findButton('Site').click(); findButton('Clear jet selection').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('SEND 0 TO JET')"))
+        self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
 
     def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
         self.lua.execute('window.hotkey()')

@@ -1,0 +1,112 @@
+-- Called as a coroutine by the owner's installed DCS-DTC client Export.lua.
+-- Uses DCS-DTC's public runtime helpers, not a copied uploader implementation.
+-- Hornet control sequence reference: the-paid-actor/dcs-dtc FA18 Waypoints.cs.
+return function(request)
+  local socket=require('socket')
+  local json=assert(loadfile('Scripts/JSON.lua'))()
+  local output=assert(socket.udp()); output:settimeout(0)
+  local input=assert(socket.udp())
+  local bound=input:setsockname('127.0.0.1',44326)
+  input:settimeout(0)
+  local held,heartbeat,stopped=nil,0,false
+  local function report(message,done)
+    output:sendto(json:encode({token=request.token,job=request.job,message=message,done=done==true}),'127.0.0.1',44325)
+  end
+  local function check()
+    for _=1,16 do
+      local raw,ip=input:receivefrom()
+      if not raw then break end
+      local ok,data=pcall(function() return json:decode(raw) end)
+      if ip=='127.0.0.1' and ok and type(data)=='table' and data.token==request.token and data.job==request.job then
+        heartbeat=socket.gettime(); if data.active~=true then stopped=true end
+      end
+    end
+    assert(not stopped and socket.gettime()-heartbeat<2,'Transfer heartbeat lost or cancelled')
+    local aircraft=LoGetSelfData()
+    assert(aircraft and aircraft.Name=='FA-18C_hornet','F/A-18C cockpit required')
+    assert(LoGetPlayerPlaneId()==request.points[1].unitId,'Aircraft changed')
+  end
+  local function wait(seconds)
+    local untilTime=socket.gettime()+seconds
+    repeat check(); coroutine.yield() until socket.gettime()>=untilTime
+  end
+  local function press(device,command)
+    check(); held={device,command}
+    GetDevice(device):performClickableAction(command,1)
+    wait(.12)
+    GetDevice(device):performClickableAction(command,0); held=nil
+    wait(.16)
+  end
+  local function ddi(button) press(36,3010+button) end
+  local function ufc(command) press(25,command) end
+  local function digits(text)
+    for digit in text:gmatch('.') do ufc(3018+assert(tonumber(digit))) end
+  end
+  local function field(text) digits(text); ufc(3029); wait(.6) end
+  local function coordinate(value,isLongitude)
+    local whole=math.floor(math.abs(value)*60*10000+.5)
+    local degrees=math.floor(whole/600000)
+    local minutes=math.floor(whole/10000)%60
+    local fraction=whole%10000
+    ufc(3018+(isLongitude and (value<0 and 4 or 6) or (value<0 and 8 or 2)))
+    field(tostring(degrees)..string.format('%02d',minutes))
+    field(string.format('%04d',fraction))
+  end
+  local function condition(fn,button)
+    for _=1,5 do check(); if fn() then return end; ddi(button) end
+    assert(fn(),'Unexpected right DDI page; transfer stopped')
+  end
+  local ok,err
+  -- Lua 5.1 cannot yield across pcall. Run the yielding body as a nested
+  -- coroutine so errors can be caught and held buttons always released.
+  local body=coroutine.create(function()
+    assert(bound,'Another jet upload is using the local control port')
+    assert(type(DTC_FA18C_GetRightDDI)=='function','DCS-DTC Hornet functions unavailable')
+    local expires=socket.gettime()+5
+    repeat
+      for _=1,16 do
+        local raw,ip=input:receivefrom(); if not raw then break end
+        local good,data=pcall(function() return json:decode(raw) end)
+        if good and ip=='127.0.0.1' and type(data)=='table' and data.token==request.token and data.job==request.job and data.active==true then heartbeat=socket.gettime() end
+      end
+      coroutine.yield()
+    until heartbeat>0 or socket.gettime()>expires
+    check()
+    report('Entering Hornet waypoints through DCS-DTC...',false)
+    condition(DTC_FA18C_CheckCondition_RightMFDSUPT,18)
+    ddi(2); ddi(10); ddi(6) -- HSI, DATA, A/C
+    if DTC_FA18C_CheckCondition_IsLatLongNotDecimal() then ddi(15) end
+    ddi(7) -- WYPT
+    if DTC_FA18C_CheckCondition_IsPreciseNotSelected() then ddi(19) end
+    condition(DTC_FA18C_CheckCondition_SequencesDeselected,15)
+    for _,point in ipairs(request.points) do
+      local found=false
+      for _=1,70 do
+        check()
+        local number=DTC_FA18C_GetCurrentWaypoint()
+        assert(type(number)=='string','Waypoint page unreadable')
+        if tonumber(number)==point.slot then found=true; break end
+        ddi(12)
+      end
+      assert(found,'Cannot select waypoint slot')
+      report('Entering WPT '..point.slot..' - '..point.label,false)
+      ddi(5); ufc(3010); wait(.2) -- UFC, position
+      coordinate(point.latitude,false); coordinate(point.longitude,true)
+      ufc(3012); wait(.2); ufc(3010) -- elevation, feet
+      field(tostring(point.elevationFt))
+      assert(tonumber(DTC_FA18C_GetCurrentWaypoint())==point.slot,'Waypoint page changed')
+    end
+    ufc(3028)
+    local labels={}
+    for _,p in ipairs(request.points) do labels[#labels+1]='WPT '..p.slot..' '..p.label end
+    report('ENTERED (not read-back verified): '..table.concat(labels,', '),true)
+  end)
+  repeat
+    ok,err=coroutine.resume(body)
+    if not ok or coroutine.status(body)=='dead' then break end
+    coroutine.yield()
+  until false
+  if held then pcall(function() GetDevice(held[1]):performClickableAction(held[2],0) end) end
+  if not ok then report('Transfer stopped; check partial waypoint: '..tostring(err):sub(1,180),true) end
+  input:close(); output:close()
+end

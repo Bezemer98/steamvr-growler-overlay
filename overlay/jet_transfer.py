@@ -1,0 +1,171 @@
+"""Bounded Hornet uploads through the installed DCS-DTC Lua runtime."""
+from __future__ import annotations
+
+import json
+import math
+import queue
+import re
+import secrets
+import socket
+import threading
+import time
+
+
+class JetTransfer:
+    def __init__(self, worker, token):
+        self.worker, self.token = worker, token
+        self.busy = False
+        self.message = "DCS-DTC client scripts required for SEND TO JET"
+        self.records = []
+        self._socket = None
+        self._events = queue.Queue()
+        self._job = ""
+        self._phase = "idle"
+        self._last_heartbeat = 0.0
+
+    def state(self):
+        return {"busy": self.busy, "message": self.message,
+                "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
+
+    def start(self, names, start, unit, range_nm):
+        if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 59:
+            return False
+        if len(names) > 60-start or len(set(n for n in names if isinstance(n, str))) != len(names):
+            return False
+        if any(not isinstance(n, str) or not n or len(n) > 256 for n in names) or not unit:
+            return False
+        self.busy = True
+        self._job = secrets.token_hex(16)
+        self._names, self._start, self._unit, self._range = names[:], start, unit, range_nm
+        self._phase, self.records = "gather", []
+        self._deadline = time.monotonic()+15
+        self._gathered_at = None
+        self.message = "Checking fresh emitter coordinates..."
+        if not self.worker.submit("waypoint", names[0]):
+            self.fail("Waypoint request unavailable")
+            return False
+        return True
+
+    def fail(self, message):
+        self.message = message
+        self.busy = False
+        self._phase = "idle"
+
+    def snapshot(self, name, data):
+        if not self.busy or self._phase != "gather" or name != self._names[len(self.records)]:
+            return
+        try:
+            if not data.get("ok") or data.get("unit") != self._unit or data.get("name") != name:
+                raise ValueError(data.get("message") or "Aircraft or emitter changed")
+            lat, lon, alt = (data[k] for k in ("latitude", "longitude", "elevationFt"))
+            if any(type(v) not in (int, float) or not math.isfinite(v) for v in (lat, lon, alt)):
+                raise ValueError("Invalid emitter coordinates")
+            unit_id = data.get("unitId")
+            distance = data.get("rangeNm")
+            if (not -90 <= lat <= 90 or not -180 <= lon <= 180 or not 0 <= alt <= 25000
+                    or type(unit_id) is not int or type(distance) not in (int, float)
+                    or not math.isfinite(distance) or not 0 <= distance <= self._range):
+                raise ValueError("Emitter outside transfer limits")
+            if self.records and unit_id != self.records[0]["unitId"]:
+                raise ValueError("Aircraft changed")
+            label = re.sub(r"[^A-Z0-9]", "", str(data.get("displayName", "EMITTER")).upper())[:12] or "EMITTER"
+            self.records.append(dict(slot=self._start+len(self.records), label=label,
+                                     latitude=lat, longitude=lon, elevationFt=int(alt), unitId=unit_id))
+            if self._gathered_at is None:
+                self._gathered_at = time.monotonic()
+            if len(self.records) < len(self._names):
+                if not self.worker.submit("waypoint", self._names[len(self.records)]):
+                    raise ValueError("Waypoint request unavailable")
+                return
+            if time.monotonic()-self._gathered_at > 4:
+                raise ValueError("Coordinates expired while gathering; select fewer emitters and send again")
+            self._launch()
+        except (ValueError, KeyError, TypeError) as exc:
+            self.fail(str(exc))
+
+    def _launch(self):
+        # The server has just revalidated every emitter. No UI coordinate strings
+        # or caller-provided Lua are accepted by this interface.
+        if self._socket is None:
+            self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                self._socket.bind(("127.0.0.1", 44325))
+                self._socket.setblocking(False)
+            except OSError:
+                self._socket.close()
+                self._socket = None
+                self.fail("Local waypoint result port 44325 unavailable")
+                return
+        payload = {"token": self.token, "job": self._job, "points": self.records}
+        # Decimal byte escapes are safe Lua 5.1 string literals, including quotes
+        # and backslashes. Encoding is not shell execution.
+        literal = '"'+''.join('\\%03d' % b for b in json.dumps(payload, separators=(",", ":")).encode())+'"'
+        source = ("local j=assert(loadfile('Scripts/JSON.lua'))(); "
+                  "local run=assert(loadfile(lfs.writedir()..'Scripts/GrowlerNativePanel/Growler_JetUpload.lua'))(); "
+                  "run(j:decode("+literal+"))")
+        self._phase = "upload"
+        self._deadline = time.monotonic()+15
+        self._acknowledged = False
+        self.message = "Connecting to DCS-DTC; leave right DDI/UFC controls alone"
+        job = self._job
+        def upload():
+            try:
+                with socket.create_connection(("127.0.0.1", 43001), timeout=1) as connection:
+                    connection.sendall(source.encode("ascii"))
+                    connection.shutdown(socket.SHUT_WR)
+            except OSError:
+                self._events.put((job, "DCS-DTC unavailable: install its client scripts and restart DCS"))
+        threading.Thread(target=upload, daemon=True).start()
+
+    def cancel(self):
+        if self.busy:
+            if self._phase == "upload" and self._socket:
+                self._heartbeat(False)
+            self.fail("Transfer stopped; a waypoint may be partly entered. Check the jet.")
+
+    def _heartbeat(self, active):
+        try:
+            self._socket.sendto(json.dumps({"token": self.token, "job": self._job, "active": active}).encode(),
+                                ("127.0.0.1", 44326))
+        except OSError:
+            pass
+
+    def poll(self, ready, unit):
+        if self.busy and (not ready or unit != self._unit):
+            self.cancel()
+        while not self._events.empty():
+            job, error = self._events.get_nowait()
+            if job == self._job and self.busy:
+                self.fail(error)
+        if self._socket:
+            for _ in range(16):
+                try:
+                    raw, address = self._socket.recvfrom(4097)
+                except (BlockingIOError, ConnectionResetError):
+                    break
+                try:
+                    data = json.loads(raw)
+                    if (address[0] != "127.0.0.1" or len(raw) > 4096 or type(data) is not dict
+                            or data.get("token") != self.token or data.get("job") != self._job or not self.busy):
+                        continue
+                    self.message = str(data.get("message", ""))[:500]
+                    if not self._acknowledged:
+                        self._acknowledged = True
+                        self._deadline = time.monotonic()+240
+                    if data.get("done") is True:
+                        self.busy = False
+                        self._phase = "idle"
+                except (ValueError, TypeError):
+                    continue
+        now = time.monotonic()
+        if self.busy and self._phase == "upload" and now-self._last_heartbeat > .2:
+            self._heartbeat(True)
+            self._last_heartbeat = now
+        if self.busy and now > self._deadline:
+            self.cancel()
+            self.message = "Transfer timed out; outcome unverified. Check waypoints in the jet."
+
+    def close(self):
+        self.cancel()
+        if self._socket:
+            self._socket.close()

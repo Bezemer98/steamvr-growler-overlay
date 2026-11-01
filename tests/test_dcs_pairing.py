@@ -332,3 +332,11 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.globals.calls[len(self.globals.calls)],'Alpha:2:EWR')
         self.lua.execute('now=now+1.1')
         self.assertIn('Invalid%20coordinate%20page',self.globals.send(client,'REQ|2|MAP|PAGE_INVALID|1'))
+
+    def test_range_page_accepts_only_20_nm_steps(self):
+        self.lua.execute("sandbox.GROWLER_AEA_VR_API.map=function(player,page,filter,limit) calls[#calls+1]=player..':'..page..':'..filter..':'..limit; return '{}' end")
+        client=self.pair(2,'a'*32,'c'*32)
+        self.assertIn('RES|1|OK|',self.globals.send(client,'REQ|1|MAP|PAGE_SAM_R40|2'))
+        self.assertEqual(self.globals.calls[len(self.globals.calls)],'Alpha:2:SAM:40')
+        self.lua.execute('now=now+1.1')
+        self.assertIn('Invalid%20coordinate%20page',self.globals.send(client,'REQ|2|MAP|PAGE_R120|1'))

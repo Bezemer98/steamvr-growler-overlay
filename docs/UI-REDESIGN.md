@@ -7,8 +7,10 @@ preserved. All existing named actions and values remain accessible.
 - **OPERATE:** emission readiness, transmission/stop, power, offensive/defensive
   pod strategy and band selection.
 - **EMITTERS:** a guided manual-selection flow, named emitter rows with range,
-  six system filters, explicit selected state, coordinates and height in FT MSL, selection
-  count, page count, clear selection and a single SHOW ON F10 toggle.
+  a cycling FILTER button, 100–20 NM range in 20 NM steps, explicit selected
+  state, coordinates and height in FT MSL, selection count, page count, clear
+  selection, SEND TO JET below it and a single SHOW ON F10 toggle. Jet selection
+  is separate from jammer picks; see [waypoint transfers](FA18-SEND-TO-JET.md).
 - **CONFIGURE:** loadout and coverage directions.
 - **DISPLAY:** status display, message detail and reset.
 - **HSD:** the default, larger tactical grid, direct manual target picks,

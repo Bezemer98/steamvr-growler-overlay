@@ -1,0 +1,100 @@
+import json
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from overlay.jet_transfer import JetTransfer
+
+
+class JetTransferTests(unittest.TestCase):
+    def setUp(self):
+        self.worker = Mock()
+        self.worker.submit.return_value = True
+        self.jet = JetTransfer(self.worker, 'a'*64)
+
+    def snapshot(self, name='Site', **extra):
+        result = dict(ok=True, name=name, displayName='SA-10', unit='Hornet', unitId=123,
+                      latitude=-12.9999999, longitude=-145.5, elevationFt=123, rangeNm=30)
+        result.update(extra)
+        return result
+
+    def test_batch_revalidates_each_emitter_and_assigns_slots_without_jammer_commands(self):
+        self.assertTrue(self.jet.start(['Site','Second'], 51, 'Hornet', 100))
+        with patch.object(self.jet, '_launch') as launch:
+            self.jet.snapshot('Site', self.snapshot())
+            launch.assert_not_called()
+            self.jet.snapshot('Second', self.snapshot('Second', displayName='SA-6'))
+            launch.assert_called_once()
+        self.assertEqual([(p['slot'],p['label']) for p in self.jet.records], [(51,'SA10'),(52,'SA6')])
+        self.assertEqual(self.worker.submit.call_args_list[0].args, ('waypoint','Site'))
+        self.assertEqual(self.worker.submit.call_args_list[1].args, ('waypoint','Second'))
+
+    def test_unknown_disappeared_out_of_range_and_changed_aircraft_abort(self):
+        for change in [dict(ok=False),dict(unit='Other'),dict(unitId=None),dict(latitude=float('nan')),
+                       dict(longitude=181),dict(rangeNm=81),dict(elevationFt=-5)]:
+            with self.subTest(change=change):
+                self.assertTrue(self.jet.start(['Site'],51,'Hornet',80))
+                with patch.object(self.jet,'_launch') as launch:
+                    self.jet.snapshot('Site',self.snapshot(**change))
+                    launch.assert_not_called()
+                self.assertFalse(self.jet.busy)
+
+    def test_capacity_duplicates_and_non_string_selection_are_rejected(self):
+        for names,start in [(['A','B'],59),(['A','A'],51),([{}],51),([],51),(['A'],True),(['A'],50)]:
+            self.assertFalse(self.jet.start(names,start,'Hornet',100))
+        self.worker.submit.assert_not_called()
+
+    def test_cancel_and_late_snapshot_never_launch(self):
+        self.jet.start(['Site'],51,'Hornet',100)
+        self.jet.cancel()
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Site',self.snapshot())
+            launch.assert_not_called()
+
+    def test_gathered_coordinates_cannot_expire_into_upload(self):
+        self.jet.start(['Site','Second'],51,'Hornet',100)
+        self.jet.snapshot('Site',self.snapshot())
+        self.jet._gathered_at=time.monotonic()-5
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Second',self.snapshot('Second'))
+            launch.assert_not_called()
+        self.assertIn('expired',self.jet.message)
+
+    def test_dtc_tcp_submission_is_local_and_generated_payload_is_data(self):
+        self.jet.start(['Site'],51,'Hornet',100)
+        udp=Mock()
+        with patch('overlay.jet_transfer.socket.socket',return_value=udp), \
+             patch('overlay.jet_transfer.threading.Thread') as thread:
+            self.jet.snapshot('Site',self.snapshot())
+            upload=thread.call_args.kwargs['target']
+        connection=Mock()
+        connection.__enter__=Mock(return_value=connection)
+        connection.__exit__=Mock(return_value=False)
+        with patch('overlay.jet_transfer.socket.create_connection',return_value=connection) as connect:
+            upload()
+        connect.assert_called_once_with(('127.0.0.1',43001),timeout=1)
+        source=connection.sendall.call_args.args[0].decode()
+        self.assertIn('Growler_JetUpload.lua',source)
+        self.assertNotIn('Site',source)  # emitter group strings are not executable Lua
+        udp.bind.assert_called_once_with(('127.0.0.1',44325))
+
+    def test_untrusted_progress_and_wrong_jobs_are_ignored(self):
+        self.jet.start(['Site'],51,'Hornet',100)
+        self.jet._socket=Mock()
+        self.jet._socket.recvfrom.side_effect=[
+            (json.dumps(dict(token='wrong',job=self.jet._job,done=True)).encode(),('127.0.0.1',1)),
+            (json.dumps(dict(token='a'*64,job='old',done=True)).encode(),('127.0.0.1',1)),
+            BlockingIOError]
+        self.jet.poll(True,'Hornet')
+        self.assertTrue(self.jet.busy)
+
+    def test_lost_slot_sends_stop_and_never_reports_verified(self):
+        self.jet.start(['Site'],51,'Hornet',100)
+        self.jet._socket=Mock()
+        self.jet._socket.recvfrom.side_effect=BlockingIOError
+        self.jet._phase='upload'
+        self.jet.poll(True,'Other')
+        self.assertFalse(self.jet.busy)
+        control=json.loads(self.jet._socket.sendto.call_args.args[0])
+        self.assertFalse(control['active'])
+        self.assertIn('partly',self.jet.message)

@@ -253,15 +253,18 @@ local function handleRequest(client, state, line, now)
   elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
     local page=0
     local filter="ALL"
+    local rangeNm=100
     if #fields==5 then
       page=tonumber(percentDecode(fields[5]))
       local action=percentDecode(fields[4])
+      local ranged,limit=action:match("^(PAGE_?%u*)_R(%d+)$")
+      if ranged then action=ranged; rangeNm=tonumber(limit) end
       filter=action=="PAGE" and "ALL" or action:match("^PAGE_(%u+)$")
-      if not ({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] or not page or page%1~=0 or page<1 or page>1000 then
+      if not ({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] or not ({[20]=true,[40]=true,[60]=true,[80]=true,[100]=true})[rangeNm] or not page or page%1~=0 or page<1 or page>1000 then
         return response(client,sequence,false,"Invalid coordinate page")
       end
     end
-    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)) or "") .. ") or "
+    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or "") .. ") or "
       .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
   elseif kind == "SET" and #fields == 5 then
     local action = percentDecode(fields[4])

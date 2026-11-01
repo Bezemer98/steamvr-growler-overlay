@@ -28,6 +28,7 @@ foreach ($entry in @(
   @{Source='dcs\Growler_NativePanel.lua'; Target=(Join-Path $hooksFolder 'Growler_NativePanel.lua')},
   @{Source='dcs\Growler_NativePanel.dlg'; Target=(Join-Path $panelFolder 'Growler_NativePanel.dlg')},
   @{Source='dcs\Growler_NativeTheme.lua'; Target=(Join-Path $panelFolder 'Growler_NativeTheme.lua')},
+  @{Source='dcs\Growler_JetUpload.lua'; Target=(Join-Path $panelFolder 'Growler_JetUpload.lua')},
   @{Source='dcs\Growler_MapRenderer.lua'; Target=(Join-Path $panelFolder 'Growler_MapRenderer.lua')},
   @{Source='dcs\Growler_MapPixel.png'; Target=(Join-Path $panelFolder 'Growler_MapPixel.png')},
   @{Source='dcs\Growler_TacticalMap.lua'; Target=(Join-Path $panelFolder 'Growler_TacticalMap.lua')}

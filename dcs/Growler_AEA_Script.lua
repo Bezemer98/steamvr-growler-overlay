@@ -1985,7 +1985,7 @@ local function vrUiGroups(unit,st)
       end)
       if ok then range=value end
     end
-    if range and range==range and range>=0 and range<=60 then
+    if range and range==range and range>=0 and range<=100 then
       gm.uiCategory=vrSystemCategory(gm)
       gm.uiHarmCodes=vrHarmCodes(gm)
       gm.uiDisplayName=vrSystemDesignation(gm.bestUnit)
@@ -2057,7 +2057,20 @@ local function vrCommand(playerName,action,value)
   value=tostring(value or "")
   local now=timer.getTime()
 
-  if action=="xmit" and value=="ON" then
+  if action=="waypoint" then
+    -- Read-only snapshot, reusing all existing emitter eligibility checks.
+    local gm=vrUiGroups(unit,st)[value]
+    if not gm then return vrResult(false,"Emitter is no longer eligible") end
+    local ok,point=pcall(function() return gm.bestUnit:getPoint() end)
+    if not ok or type(point)~="table" then return vrResult(false,"Emitter position unavailable") end
+    local converted,lat,lon=pcall(function() return coord.LOtoLL(point) end)
+    local idOk,unitId=pcall(function() return unit:getID() end)
+    if not converted or type(lat)~="number" or type(lon)~="number" or type(point.y)~="number" or not idOk then
+      return vrResult(false,"Waypoint coordinate conversion unavailable")
+    end
+    return vrJson({ok=true,name=value,displayName=gm.uiDisplayName,latitude=lat,longitude=lon,
+      elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=gm.minRangeNm})
+  elseif action=="xmit" and value=="ON" then
     if st.lockoutUntil and now<st.lockoutUntil then return vrResult(false,"Jammer cooling down") end
     st.xmit=true
   elseif action=="xmit" and value=="OFF" then
@@ -2137,6 +2150,7 @@ local function vrStatus(playerName)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
+    transmitterRange=true,waypointExport=true,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
     messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
@@ -2147,7 +2161,7 @@ local function vrStatus(playerName)
   local targetMap=vrUiGroups(unit,st)
   status.targetLabels={}
   for name,gm in pairs(targetMap) do status.targetLabels[name]=gm.uiDisplayName end
-  -- Active reports can remain beyond the Emitters page's 60 NM view limit.
+  -- Active reports can remain beyond the UI export's 100 NM view limit.
   if next(st.assigned or {}) then
     for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
       if st.assigned[name] then status.targetLabels[name]=vrSystemDesignation(gm.bestUnit) end
@@ -2185,7 +2199,7 @@ local function vrMapPoint(object)
   return result
 end
 
-local function vrMap(playerName,page,filter)
+local function vrMap(playerName,page,filter,rangeNm)
   local unit,st=vrFindPlayer(playerName)
   if not unit then return vrJson({available=false,message="No active Growler slot"}) end
   local own=vrMapPoint(unit)
@@ -2200,6 +2214,10 @@ local function vrMap(playerName,page,filter)
   -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
   -- position feed or gameplay calculations are added to the UI adapter.
   local eligible=vrUiGroups(unit,st)
+  rangeNm=({[20]=true,[40]=true,[60]=true,[80]=true,[100]=true})[rangeNm] and rangeNm or 100
+  if page and page>0 then
+    for name,gm in pairs(eligible) do if (gm.minRangeNm or 1e9)>rangeNm then eligible[name]=nil end end
+  end
   page=type(page)=="number" and page%1==0 and page>=1 and page<=1000 and page or 0
   filter=({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] and filter or "ALL"
   if page and page>0 and filter~="ALL" then
@@ -2207,7 +2225,7 @@ local function vrMap(playerName,page,filter)
   end
   local list=sortedGroupsForMenu(eligible,st)
   local result={version=1,available=true,unit=st.unitName,time=timer.getTime(),
-                ownship=own,contacts={},total=#list,omitted=#list,page=page,filter=filter}
+                ownship=own,contacts={},total=#list,omitted=#list,page=page,filter=filter,rangeNm=rangeNm}
   local first=page>0 and (page-1)*8+1 or 1
   local last=page>0 and math.min(#list,first+7) or #list
   for index=first,last do
