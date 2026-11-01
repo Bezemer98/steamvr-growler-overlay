@@ -12,6 +12,8 @@ import time
 
 
 class JetTransfer:
+    MAX_TRANSFER_RANGE_NM = 100
+
     def __init__(self, worker, token):
         self.worker, self.token = worker, token
         self.busy = False
@@ -33,6 +35,8 @@ class JetTransfer:
                 "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
 
     def start(self, names, start, unit, range_nm):
+        # range_nm is the caller's display filter, not a transfer boundary.
+        # Selected contacts are revalidated against the mission's 100 NM set.
         if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 58:
             return False
         if len(names) > 59-start or len(set(n for n in names if isinstance(n, str))) != len(names):
@@ -41,7 +45,7 @@ class JetTransfer:
             return False
         self.busy = True
         self._job = secrets.token_hex(16)
-        self._names, self._start, self._unit, self._range = names[:], start, unit, range_nm
+        self._names, self._start, self._unit = names[:], start, unit
         self._phase, self.records = "gather", []
         self._deadline = time.monotonic()+15
         self._gathered_at = None
@@ -62,15 +66,28 @@ class JetTransfer:
         try:
             if not data.get("ok") or data.get("unit") != self._unit or data.get("name") != name:
                 raise ValueError(data.get("message") or "Aircraft or emitter changed")
-            lat, lon, alt = (data[k] for k in ("latitude", "longitude", "elevationFt"))
-            if any(type(v) not in (int, float) or not math.isfinite(v) for v in (lat, lon, alt)):
-                raise ValueError("Invalid emitter coordinates")
+            lat, lon, alt = (data.get(k) for k in ("latitude", "longitude", "elevationFt"))
+            for label,value in (("latitude",lat),("longitude",lon),("elevation",alt)):
+                if type(value) not in (int,float) or not math.isfinite(value):
+                    raise ValueError(f"Emitter {label} missing or invalid")
+            if not -90 <= lat <= 90:
+                raise ValueError(f"Emitter latitude {lat:g} outside -90 to 90 degrees")
+            if not -180 <= lon <= 180:
+                raise ValueError(f"Emitter longitude {lon:g} outside -180 to 180 degrees")
+            if not 0 <= alt <= 25000:
+                raise ValueError(f"Emitter elevation {alt:g} FT MSL outside supported 0-25000 FT")
             unit_id = data.get("unitId")
+            # Lua numbers may be serialized as 123.0. Accept whole numeric IDs
+            # while rejecting booleans, strings, fractions and missing values.
+            if (type(unit_id) not in (int,float) or not math.isfinite(unit_id)
+                    or not 1 <= unit_id <= 1e12 or int(unit_id) != unit_id):
+                raise ValueError("Aircraft ID missing or invalid; update the server mission script")
+            unit_id = int(unit_id)
             distance = data.get("rangeNm")
-            if (not -90 <= lat <= 90 or not -180 <= lon <= 180 or not 0 <= alt <= 25000
-                    or type(unit_id) is not int or type(distance) not in (int, float)
-                    or not math.isfinite(distance) or not 0 <= distance <= self._range):
-                raise ValueError("Emitter outside transfer limits")
+            if type(distance) not in (int,float) or not math.isfinite(distance) or distance < 0:
+                raise ValueError("Emitter range missing or invalid; update the server mission script")
+            if distance > self.MAX_TRANSFER_RANGE_NM:
+                raise ValueError(f"Emitter at {distance:.1f} NM exceeds the {self.MAX_TRANSFER_RANGE_NM} NM transfer limit")
             if self.records and unit_id != self.records[0]["unitId"]:
                 raise ValueError("Aircraft changed")
             label = re.sub(r"[^A-Z0-9]", "", str(data.get("displayName", "EMITTER")).upper())[:12] or "EMITTER"

@@ -132,8 +132,10 @@ This work changes source files only; nothing was installed on either PC.
 - **FILTER: type** cycles ALL → EWR → SAM → SHORAD → SEA → OTHER → ALL.
 - **RANGE** cycles 100 → 80 → 60 → 40 → 20 → 100 NM.
 - Changing either resets list pagination without changing jammer picks or jet
-  selections. Hidden selections remain counted. A selected emitter outside the
-  current range is rejected at send time; increase the range or deselect it.
+  selections. Hidden selections remain counted and may still be sent if the
+  server confirms current eligibility within 100 NM. The range button filters
+  visibility only; a fresh position just beyond a selected 60 NM view does not
+  create a separate transfer cutoff.
 - The adapter caps UI exports at 100 NM and retains enemy radar-type,
   live/active-unit, radar-emission and LOS checks. Discovery is independent of
   effective jamming range, so the old roughly 55–60 NM list cutoff is removed.
@@ -151,6 +153,9 @@ snapshot for each selected group. The mission rechecks current eligibility and
 returns representative-emitter latitude, longitude, FT MSL elevation and aircraft
 unit ID. Expired, disappeared, out-of-range or invalid contacts fail the batch.
 Elevation entry currently supports 0–25,000 FT MSL; other elevations are rejected.
+Validation reports the specific failed field (range, elevation, coordinates or
+aircraft identity). The old generic **Emitter outside transfer limits** message
+was ambiguous. Whole numeric Lua aircraft IDs such as `123.0` are accepted.
 
 The relay sends a bounded JSON waypoint request to this project's loopback TCP
 listener **44327**. The bundled export component authenticates the local key,

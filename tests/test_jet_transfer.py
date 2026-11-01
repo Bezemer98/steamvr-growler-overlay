@@ -32,13 +32,49 @@ class JetTransferTests(unittest.TestCase):
 
     def test_unknown_disappeared_out_of_range_and_changed_aircraft_abort(self):
         for change in [dict(ok=False),dict(unit='Other'),dict(unitId=None),dict(latitude=float('nan')),
-                       dict(longitude=181),dict(rangeNm=81),dict(elevationFt=-5)]:
+                       dict(longitude=181),dict(rangeNm=101),dict(elevationFt=-5)]:
             with self.subTest(change=change):
                 self.assertTrue(self.jet.start(['Site'],51,'Hornet',80))
                 with patch.object(self.jet,'_launch') as launch:
                     self.jet.snapshot('Site',self.snapshot(**change))
                     launch.assert_not_called()
                 self.assertFalse(self.jet.busy)
+
+    def test_display_range_does_not_reject_fresh_position_at_60_nm_boundary(self):
+        self.assertTrue(self.jet.start(['Site'],51,'Hornet',60))
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Site',self.snapshot(rangeNm=60.04))
+            launch.assert_called_once()
+        self.assertEqual(self.jet.records[0]['slot'],51)
+
+    def test_hidden_selected_contact_can_transfer_within_server_limit(self):
+        self.assertTrue(self.jet.start(['Site'],51,'Hornet',20))
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Site',self.snapshot(rangeNm=100))
+            launch.assert_called_once()
+
+    def test_whole_valued_lua_aircraft_id_is_normalized(self):
+        self.assertTrue(self.jet.start(['Site'],51,'Hornet',100))
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Site',self.snapshot(unitId=123.0))
+            launch.assert_called_once()
+        self.assertIs(type(self.jet.records[0]['unitId']),int)
+
+    def test_invalid_fields_have_specific_error_messages(self):
+        for change,expected in [({'rangeNm':100.01},'100 NM transfer limit'),
+                                ({'rangeNm':None},'range missing or invalid'),
+                                ({'elevationFt':-3},'elevation -3 FT MSL'),
+                                ({'unitId':123.5},'Aircraft ID'),
+                                ({'unitId':True},'Aircraft ID'),
+                                ({'latitude':None},'latitude missing or invalid')]:
+            with self.subTest(change=change):
+                self.assertTrue(self.jet.start(['Site'],51,'Hornet',60))
+                with patch.object(self.jet,'_launch') as launch:
+                    self.jet.snapshot('Site',self.snapshot(**change))
+                    launch.assert_not_called()
+                self.assertFalse(self.jet.busy)
+                self.assertIn(expected,self.jet.message)
+                self.assertNotIn('outside transfer limits',self.jet.message)
 
     def test_capacity_duplicates_and_non_string_selection_are_rejected(self):
         for names,start in [(['A'],59),(['A','B'],58),([str(i) for i in range(9)],51),(['A','A'],51),([{}],51),([],51),(['A'],True),(['A'],50)]:
