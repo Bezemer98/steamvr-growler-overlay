@@ -41,7 +41,14 @@ function background.new(parent, anchor, makeLayer)
     view:setVisible(false)
     view:removeMouseCallbacks()
     view:setEnabled(false)
-    parent:insertWidget(view,parent:getWidgetIndex(anchor)+1)
+    -- Window has getWidgetCount/getWidget; getWidgetIndex belongs to Panel.
+    -- Use the actual child list, including any children created by the dialog.
+    local anchorIndex
+    for index=0,parent:getWidgetCount()-1 do
+      if parent:getWidget(index)==anchor then anchorIndex=index; break end
+    end
+    assert(anchorIndex,'HSD background anchor missing')
+    parent:insertWidget(view,anchorIndex+1)
     view:setBounds(rounded(scene.x*scale),rounded(scene.y*scale),
       rounded(scene.width*scale),rounded(scene.height*scale))
     local terrain=require('terrain')

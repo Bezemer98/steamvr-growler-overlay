@@ -61,6 +61,20 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertFalse(self.lua.eval('nativeMap.visible'))
         self.assertFalse(self.lua.eval("findButton('BRT +').visible"))
 
+    def test_window_api_without_panel_index_method_keeps_map_below_overlays(self):
+        self.assertIsNone(self.lua.eval('window.getWidgetIndex'))
+        self.lua.execute("findButton('BLACK').click(); findButton('CON -').click()")
+        children=list(self.lua.globals().widgets.values())
+        map_index=next(i for i,w in enumerate(children) if w['kind']=='GUIMapView')
+        masks=[i for i,w in enumerate(children) if w['opacity'] is not None]
+        target_index=next(i for i,w in enumerate(children) if w['_growlerMapTarget']=='Site')
+        self.assertLess(map_index,min(masks))
+        self.assertLess(max(masks),target_index)
+        # Recreating a map must enumerate the updated list, not reuse a stale index.
+        self.lua.execute("findButton('MAP VIEW').click(); findButton('BLACK').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('created'),2)
+
     def test_projection_matches_zoom_resize_and_expanded_center(self):
         self.lua.execute("findButton('BLACK').click()")
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/246)

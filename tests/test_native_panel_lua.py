@@ -46,7 +46,8 @@ class NativePanelLuaTests(unittest.TestCase):
             function w:setAngle(a) self.angle=a end
             function w:setPivotPoint(x,y) self.pivot={x,y} end
             function w:setOpacity(value) self.opacity=value end
-            function w:getWidgetIndex(item) for i,v in ipairs(widgets) do if v==item then return i-1 end end end
+            function w:getWidgetCount() return #widgets end
+            function w:getWidget(index) return widgets[index+1] end
             function w:getSize() return self.width,self.height end
             function w:setSize(width,height)
               self.width=width; self.height=height

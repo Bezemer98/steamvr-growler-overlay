@@ -12,6 +12,41 @@ from lupa.lua51 import LuaRuntime
 
 
 class InstalledDcsDialogTests(unittest.TestCase):
+    def test_actual_window_supports_map_child_enumeration_and_indexed_insertion(self):
+        root=Path(os.environ.get('GROWLER_DCS_ROOT', r'C:\Program Files\Eagle Dynamics\DCS World Server'))
+        binding=root/'dxgui/bind/Window.lua'
+        if not binding.exists():
+            self.skipTest('Set GROWLER_DCS_ROOT to check the installed DCS Window')
+        lua=LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().windowPath=str(binding).replace('\\','/')
+        lua.execute('''
+          children={}; registry={}
+          package.loaded.Factory={setBaseClass=function(m,b) setmetatable(m,{__index=b}) end}
+          package.loaded.Widget={widgets=registry}
+          package.loaded.LayoutFactory={}
+          package.loaded.dxgui={
+            WindowGetWidgetCount=function() return #children end,
+            WindowGetWidget=function(_,index) return children[index+1] end,
+            WindowInsertWidget=function(_,ptr,index) table.insert(children,index and index+1 or #children+1,ptr) end
+          }
+          assert(loadfile(windowPath))()
+          local api=package.loaded.Window
+          local window=setmetatable({widget='root'},{__index=api})
+          local anchor={widget='anchor'}; registry.anchor=anchor
+          local overlay={widget='overlay'}; registry.overlay=overlay
+          local map={widget='map'}; registry.map=map
+          window:insertWidget(anchor); window:insertWidget(overlay)
+          assert(window.getWidgetIndex==nil, 'Panel method is not part of Window')
+          local anchorIndex
+          for i=0,window:getWidgetCount()-1 do
+            if window:getWidget(i)==anchor then anchorIndex=i; break end
+          end
+          window:insertWidget(map,assert(anchorIndex)+1)
+          assert(window:getWidget(0)==anchor)
+          assert(window:getWidget(1)==map)
+          assert(window:getWidget(2)==overlay)
+        ''')
+
     def test_actual_loader_accepts_bounds_and_rejects_old_nested_shape(self):
         root = Path(os.environ.get('GROWLER_DCS_ROOT', r'C:\Program Files\Eagle Dynamics\DCS World Server'))
         loader = root / 'dxgui' / 'loader'
