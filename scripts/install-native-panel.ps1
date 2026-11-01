@@ -38,6 +38,7 @@ foreach ($entry in @(
   @{Source='dcs\vendor\dcs-dtc\LICENSE'; Target=(Join-Path $vendorFolder 'LICENSE')},
   @{Source='dcs\vendor\dcs-dtc\NOTICE.md'; Target=(Join-Path $vendorFolder 'NOTICE.md')},
   @{Source='dcs\Growler_MapRenderer.lua'; Target=(Join-Path $panelFolder 'Growler_MapRenderer.lua')},
+  @{Source='dcs\Growler_MapBackground.lua'; Target=(Join-Path $panelFolder 'Growler_MapBackground.lua')},
   @{Source='dcs\Growler_MapPixel.png'; Target=(Join-Path $panelFolder 'Growler_MapPixel.png')},
   @{Source='dcs\Growler_TacticalMap.lua'; Target=(Join-Path $panelFolder 'Growler_TacticalMap.lua')}
 )) {

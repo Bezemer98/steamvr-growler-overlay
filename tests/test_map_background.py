@@ -1,0 +1,152 @@
+"""Native map prototype: alignment, isolation, display transfer and lifecycle."""
+import unittest
+
+import test_native_panel_lua as native_panel
+
+
+def enable_map(fixture):
+    fixture.lua.execute('''
+      created=0; terrainInit=0
+      package.loaded.terrain.GetTerrainConfig=function(key)
+        return key=='SW_bound' and {-1000,0,-1000} or {1000,0,1000}
+      end
+      package.loaded.GUIMapView={new=function()
+        created=created+1
+        local w=makeWidget('native-map'); w.kind='GUIMapView'; nativeMap=w
+        function w:removeMouseCallbacks() self.mouseRemoved=true end
+        function w:setMapBounds(...) self.mapBounds={...} end
+        function w:loadClassifier(c) self.classifier=c end
+        function w:showLayer(name,value) self.layers=self.layers or {}; self.layers[name]=value end
+        function w:initEDTerrainGraphics() terrainInit=terrainInit+1 end
+        function w:setMapMode(mode) self.mode=mode end
+        function w:setCamera(n,e) self.n=n; self.e=e end
+        function w:setScale(s) self.scale=s end
+        function w:getScale() return self.scale end
+        function w:widgetToWindow(x,y) return x+self.bounds.x,y+self.bounds.y end
+        function w:getMapPoint(x,y)
+          -- Deliberately make engine scale a height, not a width. The adapter
+          -- must measure its projection instead of relying on scale semantics.
+          local mpp=self.scale/self.bounds.h
+          return self.n-(y-self.bounds.y-self.bounds.h/2)*mpp,
+            self.e+(x-self.bounds.x-self.bounds.w/2)*mpp
+        end
+        return w
+      end}
+    ''')
+
+
+class MapBackgroundTests(unittest.TestCase):
+    def setUp(self):
+        # Import through the module rather than exposing an extra collected test class.
+        self.fixture=native_panel.NativePanelLuaTests()
+        self.fixture.setUp()
+        self.lua=self.fixture.lua
+        enable_map(self.fixture)
+        self.snapshot={'available':True,'ownship':{'northM':10000,'eastM':20000,'headingDeg':90},
+                       'contacts':[{'name':'Site','northM':28520,'eastM':29260,'selected':True}]}
+        self.fixture.update(tactical=self.snapshot,targets=[{'name':'Site','selected':True}])
+        self.lua.execute('window.hotkey()')
+
+    def test_black_is_default_and_map_toggle_never_sends_a_command(self):
+        self.assertEqual(self.lua.eval('created'),0)
+        count=len(self.fixture.requests)
+        self.lua.execute("findButton('BLACK').click()")
+        self.assertEqual(len(self.fixture.requests),count)
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertFalse(self.lua.eval('nativeMap.enabled'))
+        self.assertTrue(self.lua.eval('nativeMap.mouseRemoved'))
+        self.assertFalse(self.lua.eval("nativeMap.layers['USER OBJECTS']"))
+        self.assertEqual(self.lua.eval('created'),1)
+        self.lua.execute("findButton('MAP VIEW').click()")
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.assertFalse(self.lua.eval("findButton('BRT +').visible"))
+
+    def test_projection_matches_zoom_resize_and_expanded_center(self):
+        self.lua.execute("findButton('BLACK').click()")
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/246)
+        self.assertEqual(self.lua.eval('nativeMap.n'),10000)
+        self.lua.execute("findButton('+').click()")
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/246)
+        self.lua.execute('window:setSize(990,720)')
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/246/1.5)
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
+        self.assertEqual(self.lua.eval('nativeMap.n'),28520)
+        self.assertEqual(self.lua.eval('nativeMap.e'),29260)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/246/1.5)
+        self.lua.execute("findButton('RETURN').click()")
+        self.assertEqual(self.lua.eval('nativeMap.n'),10000)
+        # Tactical picking continues through the original command path.
+        self.lua.execute("findMapTarget('Site').click()")
+        self.assertEqual(self.fixture.requests[-1]['action'],'target')
+
+    def test_motion_uses_current_center_and_display_settings_survive_black(self):
+        self.lua.execute("findButton('BLACK').click(); findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")
+        self.assertTrue(any(w['text']=='BRT 60' for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['text']=='CON 90' for _,w in self.lua.globals().widgets.items()))
+        self.snapshot['ownship']['northM']=12000
+        self.snapshot['ownship']['eastM']=21000
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.assertEqual(self.lua.eval('nativeMap.n'),12000)
+        self.assertEqual(self.lua.eval('nativeMap.e'),21000)
+
+    def test_display_adjustments_only_cover_map_and_reset(self):
+        self.lua.execute("findButton('BLACK').click(); findButton('BRT -').click(); findButton('CON -').click()")
+        count=len(self.fixture.requests)
+        masks=[w for _,w in self.lua.globals().widgets.items() if w['opacity'] is not None]
+        self.assertEqual(sorted(round(w['opacity'],2) for w in masks),[0.1,0.4])
+        indexes={w['text']:i for i,w in self.lua.globals().widgets.items() if w['kind']=='GUIMapView' or w['_growlerMapTarget']}
+        self.assertLess(indexes['native-map'],indexes['1'])
+        for _ in range(20):
+            self.lua.execute("findButton('CON -').click(); findButton('BRT +').click()")
+        self.assertTrue(any(w['text']=='CON 0' for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['text']=='BRT 100' for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('CHART').click()")
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
+        self.lua.execute("findButton('RESET').click()")
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'map')
+        self.assertTrue(any(w['text']=='BRT 70' for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['text']=='CON 100' for _,w in self.lua.globals().widgets.items()))
+        self.assertEqual(len(self.fixture.requests),count)
+
+    def test_failure_falls_back_to_black_and_explicit_retry_recovers(self):
+        self.lua.execute("package.loaded.GUIMapView.new=function() error('API absent') end; findButton('BLACK').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('BLACK')"))
+        self.assertTrue(any('API absent' in str(w['tooltip']) for _,w in self.lua.globals().widgets.items()))
+        enable_map(self.fixture)
+        self.lua.execute("findButton('BLACK').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+
+    def test_bad_projection_falls_back_without_losing_tactical_picking(self):
+        self.lua.execute('''
+          local new=package.loaded.GUIMapView.new
+          package.loaded.GUIMapView.new=function()
+            local w=new(); function w:getMapPoint() return 0,0 end; return w
+          end
+          findButton('BLACK').click()
+        ''')
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.assertIsNotNone(self.lua.eval("findButton('BLACK')"))
+        self.lua.execute("findMapTarget('Site').click()")
+        self.assertEqual(self.fixture.requests[-1]['action'],'target')
+
+    def test_hide_transfer_stale_and_mission_stop_hide_or_release_native_map(self):
+        self.lua.execute("findButton('BLACK').click(); findButton('EMITTERS').click()")
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.lua.execute("findButton('HSD').click(); window.hotkey()")
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.lua.execute('window.hotkey(); now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot,jet={'busy':True})
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot,jet={'busy':False})
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.lua.execute('now=now+3; hook.onSimulationFrame()')
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.lua.execute('hook.onSimulationStop()')
+        self.assertTrue(self.lua.eval('nativeMap.destroyed'))
+        self.lua.execute('hook.onSimulationStart(); now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.lua.execute('window.hotkey()')
+        self.assertEqual(self.lua.eval('created'),2)
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'map')

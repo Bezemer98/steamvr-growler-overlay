@@ -14,7 +14,7 @@ A picked target is a request, not proof that it is being jammed.
 
 1. The overlay requests manual targeting for your occupied aircraft and waits
    for **MANUAL PICK** confirmation. Automatic target selection is not offered.
-   **ENABLE MANUAL** can request it again if needed; this control never selects
+   **PICK MANUALLY** on EMITTERS can request it again if needed; this control never selects
    AUTO. Transmit/start stays disabled until manual mode is confirmed.
 2. Click a numbered emitter to pick or release its group. Its name, actual
    aircraft-relative range and grid bearing appear below the HSD. A pending
@@ -64,6 +64,44 @@ or geodetic true bearings. Each group uses one representative emitter from the
 existing scoring scan. This can differ from the nearest unit in the group, whose
 range appears in the emitter list. Only the existing eligible-emitter set is
 exported; there is no coalition-wide contact feed.
+
+## Moving-map prototype
+
+The HSD button previously used for MANUAL PICK now switches **BLACK / MAP VIEW**.
+BLACK is the default. MAP VIEW creates an independent native DCS `GUIMapView`
+behind the tactical symbols. It follows ownship or the Expand transmitter,
+shares the existing zoom/FIT scale, and stays grid-north-up. The existing roughly
+1.1-second position feed determines movement; this prototype adds no prediction.
+
+With MAP VIEW selected, bezel-style controls appear along the plot edges:
+
+- Left: **BRT + / BRT -**, 0–100% background brightness in 10% steps.
+- Right: **CON + / CON -**, 0–100% native background contrast in 10% steps.
+- Bottom left: **CHART / ELEV / SAT**, cycling DCS's map modes.
+- Bottom right: **RESET**, restoring BRT 70, CON 100 and CHART.
+
+Display adjustments affect only the background, leaving tactical-symbol colors
+and brightness intact. Brightness dims toward black; contrast reduction blends
+toward mid-grey. This is not a contrast boost or gamma adjustment. Settings last
+for the DCS session; switching to BLACK and back keeps them.
+
+If native initialization or projection calibration fails, HSD returns to BLACK,
+shows a diagnostic and keeps tactical picking usable. Clicking BLACK retries
+MAP VIEW. Details are logged under `GrowlerMapBackground` in `dcs.log`.
+The map is hidden outside HSD, when the panel is hidden, during waypoint
+transfers, and when positions are unavailable. Mission changes release its
+native instance. The feature does not select or reload global terrain.
+
+This is an experimental client-only implementation. Update the VR PC with
+`scripts/install-native-panel.ps1` while DCS is closed, then restart DCS and the
+relay. No server update is needed if the current tactical-position feed already
+works. The installer and VR client package include `Growler_MapBackground.lua`.
+
+Automated checks use a simulated native map projection. A VR-PC flight must
+still verify actual terrain drawing, alignment against known airfields/coasts,
+mouse picking, BRT/CON overlays, all three styles, panel resizing, F10 switching,
+pause/resume and mission reload. These checks cannot establish engine/VR support
+without running the DCS client.
 
 ## Operate and Emitters
 

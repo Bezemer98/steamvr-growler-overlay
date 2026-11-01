@@ -63,7 +63,7 @@ function theme.skin(kind, role, selected)
     elseif isCard then
       data.bkg=background(colors.surface,colors.surface)
     elseif role=='plot' then
-      data.bkg=background('0x0b1219ff',colors.border)
+      data.bkg=background('0x000000ff',colors.border)
     elseif role=='status' or role=='good' or role=='warning' then
       data.bkg=background(colors.surface,colors.surface)
     end

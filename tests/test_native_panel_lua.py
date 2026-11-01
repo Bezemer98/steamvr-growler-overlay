@@ -17,11 +17,13 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().themePath = str(Path('dcs/Growler_NativeTheme.lua').resolve()).replace('\\','/')
         self.lua.globals().rendererPath = str(Path('dcs/Growler_MapRenderer.lua').resolve()).replace('\\','/')
         self.lua.globals().mapPath = str(Path('dcs/Growler_TacticalMap.lua').resolve()).replace('\\','/')
+        self.lua.globals().backgroundPath = str(Path('dcs/Growler_MapBackground.lua').resolve()).replace('\\','/')
         self.lua.execute('''
           local realLoadfile=loadfile
           loadfile=function(path,...)
             if path:find('Growler_NativeTheme.lua',1,true) then return realLoadfile(themePath) end
             if path:find('Growler_MapRenderer.lua',1,true) then return realLoadfile(rendererPath) end
+            if path:find('Growler_MapBackground.lua',1,true) then return realLoadfile(backgroundPath) end
             if path=='MissionEditor/data/NewMap/Classifier.lua' then return function() return {layers={}} end end
             if path:find('Growler_TacticalMap.lua',1,true) then return realLoadfile(mapPath) end
             return realLoadfile(path,...)
@@ -43,6 +45,7 @@ class NativePanelLuaTests(unittest.TestCase):
             function w:setBounds(x,y,width,height) self.bounds={x=x,y=y,w=width,h=height} end
             function w:setAngle(a) self.angle=a end
             function w:setPivotPoint(x,y) self.pivot={x,y} end
+            function w:setOpacity(value) self.opacity=value end
             function w:getWidgetIndex(item) for i,v in ipairs(widgets) do if v==item then return i-1 end end end
             function w:getSize() return self.width,self.height end
             function w:setSize(width,height)
@@ -52,7 +55,10 @@ class NativePanelLuaTests(unittest.TestCase):
             function w:addSizeCallback(cb) self.sizeCallback=cb end
             function w:setResizable(value) self.resizable=value end
             function w:setHasCursor(value) self.hasCursor=value end
-            function w:insertWidget(item) widgets[#widgets+1]=item end
+            function w:insertWidget(item,index) table.insert(widgets,index and index+1 or #widgets+1,item) end
+            function w:removeWidget(item)
+              for i,v in ipairs(widgets) do if v==item then table.remove(widgets,i); return end end
+            end
             function w:addChangeCallback(cb) self.click=cb end
             function w:addHotKeyCallback(key,cb) self.hotkey=cb; self.key=key end
             function w:addCloseCallback(cb) self.close=cb end
@@ -391,7 +397,7 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findButton('ENABLE MANUAL').click(); findMapTarget('Site').click()")
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('PICK MANUALLY').click(); findButton('HSD').click(); findMapTarget('Site').click()")
         self.assertEqual(self.requests[-1]['action'],'targeting')
         self.assertEqual(self.requests[-1]['value'],'MANUAL')
         self.assertFalse(any(r.get('action')=='target' for r in self.requests))
@@ -417,7 +423,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(status={'targetingMode':'MANUAL'})
         count=len(self.requests)
-        self.lua.execute("findButton('MANUAL PICK').click()")
+        self.lua.execute("findButton('BLACK').click()")
         self.assertEqual(len(self.requests),count)
         self.assertTrue(self.lua.eval("findButton('TRANSMIT').enabled"))
 

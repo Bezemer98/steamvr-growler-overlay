@@ -35,7 +35,7 @@ exit $LASTEXITCODE
             self.assertTrue(after.startswith(existing))
             self.assertEqual(after.count(b'-- BEGIN GROWLER WAYPOINT EXPORT'),1)
             panel=scripts/'GrowlerNativePanel'
-            for name in ('Growler_JetExport.lua','Growler_JetUpload.lua','vendor/dcs-dtc/HornetWaypointHelpers.lua',
+            for name in ('Growler_MapBackground.lua','Growler_JetExport.lua','Growler_JetUpload.lua','vendor/dcs-dtc/HornetWaypointHelpers.lua',
                          'vendor/dcs-dtc/NOTICE.md','vendor/dcs-dtc/LICENSE'):
                 self.assertTrue((panel/name).is_file(),name)
             key=(panel/'local.key').read_text()

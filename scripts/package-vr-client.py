@@ -17,7 +17,7 @@ def main():
                  "dcs/Growler_NativeTheme.lua",
                  "dcs/Growler_JetUpload.lua",
                  "dcs/Growler_JetExport.lua",
-                 "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapPixel.png",
+                 "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapBackground.lua", "dcs/Growler_MapPixel.png",
                  "scripts/install-native-panel.ps1"):
         files.append((root / name, name))
     for path in sorted((root / "dcs/vendor/dcs-dtc").glob("*")):

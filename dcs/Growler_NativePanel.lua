@@ -18,7 +18,7 @@ local function boot()
   local running, paused, shown, ready = false, false, false, false
   local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel, missionVersionLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
-  local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer
+  local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer, mapBackground
   local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
@@ -86,6 +86,7 @@ local function boot()
   local function setPage(name)
     page = name
     if mapOverlay then mapOverlay:hide() end
+    if mapBackground then mapBackground:hide() end
     for _, entry in ipairs(groups) do
       local visible=shown and not hsd.jetBusy and not entry.transfer and (entry.page == nil or entry.page == page)
       if entry.transfer then visible=shown and hsd.jetBusy==true end
@@ -93,6 +94,7 @@ local function boot()
       if entry.hideOnHsd then visible=visible and page~='MAP' end
       if entry.empty then visible=visible and #(hsd.filtered or targets)==0 end
       if entry.mapMarker or entry.mapDynamic then visible=false end
+      if entry.mapAdjust then visible=visible and hsd.mapView==true end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
@@ -207,6 +209,7 @@ local function boot()
     if not tactical or not hsd.mapNote then return end
     if hsd.jetBusy then
       if mapOverlay then mapOverlay:hide() end
+      if mapBackground then mapBackground:hide() end
       for _,button in ipairs(mapButtons) do button:setVisible(false) end
       return
     end
@@ -238,10 +241,22 @@ local function boot()
       hsd.expandButton:setTooltipText(scene.expanded and ('Return from '..tostring(scene.focused and scene.focused.displayName or 'transmitter')) or
         (hsd.expandMode and 'Choose an entity to expand. Manual jammer picks stay unchanged.' or 'Press Expand, then choose an entity. Manual jammer picks stay unchanged.'))
     end
-    local manual=state.targetingMode=='MANUAL'
-    hsd.modeButton:setText(manual and 'MANUAL PICK' or 'ENABLE MANUAL')
-    hsd.modeButton:setEnabled(ready and not paused)
-    style(hsd.modeButton,'button',manual)
+    if mapBackground then
+      mapBackground:hide()
+      if hsd.mapView then
+        local drawn,err=mapBackground:draw(scene,currentScale)
+        if not drawn then hsd.mapView=false; hsd.backgroundError='MAP unavailable: '..err end
+      end
+      hsd.viewButton:setText(hsd.mapView and 'MAP VIEW' or 'BLACK')
+      style(hsd.viewButton,'button',hsd.mapView==true)
+      hsd.viewButton:setTooltipText(hsd.backgroundError or 'Switch BLACK / MAP VIEW. Manual targeting remains in EMITTERS.')
+      for _,entry in ipairs(groups) do
+        if entry.mapAdjust then entry.item:setVisible(hsd.mapView==true) end
+      end
+      hsd.brightnessLabel:setText('BRT '..mapBackground.brightness)
+      hsd.contrastLabel:setText('CON '..mapBackground.contrast)
+      hsd.mapStyle:setText(({map='CHART',altitude='ELEV',satellite='SAT'})[mapBackground.mode])
+    end
     if mapOverlay then
       local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
       if not drawn then
@@ -251,8 +266,8 @@ local function boot()
         mapError=message
       else mapError=nil end
     end
-    hsd.mapNote:setText(mapError or (hsd.expandMode and not scene.expanded and 'Select an entity to expand. Jammer picks stay unchanged.' or scene.message))
-    hsd.mapNote:setVisible(not scene.available or mapError~=nil or (hsd.expandMode==true and not scene.expanded))
+    hsd.mapNote:setText(mapError or hsd.backgroundError or (hsd.expandMode and not scene.expanded and 'Select an entity to expand. Jammer picks stay unchanged.' or scene.message))
+    hsd.mapNote:setVisible(not scene.available or mapError~=nil or hsd.backgroundError~=nil or (hsd.expandMode==true and not scene.expanded))
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
@@ -581,9 +596,11 @@ local function boot()
     local zoomIn=widget('Button','+',172,130,36,28,'MAP')
     mapFitButton=widget('Button','FIT',216,130,88,28,'MAP')
     hsd.expandButton=widget('Button','EXPAND x4',312,130,136,28,'MAP')
-    hsd.modeButton=widget('Button','MANUAL PICK',456,130,184,28,'MAP')
-    hsd.modeButton:addChangeCallback(function()
-      if state.targetingMode~='MANUAL' then command('targeting','MANUAL') end
+    hsd.viewButton=widget('Button','BLACK',456,130,184,28,'MAP')
+    hsd.viewButton:addChangeCallback(function()
+      hsd.mapView=not hsd.mapView; hsd.backgroundError=nil
+      if hsd.mapView then mapBackground:retry() end
+      renderMap()
     end)
     hsd.expandButton:addChangeCallback(function()
       if not ready or paused or hsd.jetBusy or not hsd.scene or not hsd.scene.available then return end
@@ -596,6 +613,11 @@ local function boot()
     mapFitButton:addChangeCallback(function() hsd.expandMode=false; hsd.expandName=nil; hsd.rangeIndex=tactical.fit(mapData); renderMap() end)
     local canvas=widget('Static','',tactical.x,tactical.y,tactical.width,tactical.height,'MAP','plot')
     canvas._mapLayer=true
+    mapBackground=assert(loadfile(base..'Growler_MapBackground.lua'))().new(window,canvas,function()
+      local item=widget('Static','',tactical.x,tactical.y,tactical.width,tactical.height,'MAP')
+      item._mapLayer=true; byWidget[item].mapDynamic=true; byWidget[item].skin=nil
+      return item
+    end)
     mapRenderer=assert(loadfile(base..'Growler_MapRenderer.lua'))()
     mapOverlay=mapRenderer.new(function()
       local item=widget('Static','',tactical.x,tactical.y,1,1,'MAP','muted')
@@ -620,6 +642,37 @@ local function boot()
     end
     hsd.mapNote=widget('Static','Waiting for HSD positions',30,tactical.y+70,600,40,'MAP','muted')
     hsd.mapNote._mapLayer=true; byWidget[hsd.mapNote].mapDynamic=true
+
+    -- Bezel-style display controls live above tactical widgets, at the edges.
+    local function bezel(kind,text,x,y,w,h)
+      local item=widget(kind,text,x,y,w,h,'MAP','mini')
+      item._mapLayer=true; byWidget[item].mapAdjust=true
+      return item
+    end
+    hsd.brightnessLabel=bezel('Static','BRT 70',26,240,56,22)
+    hsd.contrastLabel=bezel('Static','CON 100',578,240,56,22)
+    local function adjustment(text,x,y,field,delta)
+      local item=bezel('Button',text,x,y,56,28)
+      item:setTooltipText(field=='brightness' and 'Background brightness, 0-100%' or 'Background contrast, 0-100% of native contrast')
+      item:addChangeCallback(function()
+        mapBackground[field]=math.max(0,math.min(100,mapBackground[field]+delta))
+        renderMap()
+      end)
+    end
+    adjustment('BRT +',26,268,'brightness',10); adjustment('BRT -',26,302,'brightness',-10)
+    adjustment('CON +',578,268,'contrast',10); adjustment('CON -',578,302,'contrast',-10)
+    hsd.mapStyle=bezel('Button','CHART',26,642,80,28)
+    hsd.mapStyle:setTooltipText('Cycle chart / elevation / satellite background')
+    hsd.mapStyle:addChangeCallback(function()
+      mapBackground.mode=({map='altitude',altitude='satellite',satellite='map'})[mapBackground.mode]
+      renderMap()
+    end)
+    local mapReset=bezel('Button','RESET',554,642,80,28)
+    mapReset:setTooltipText('Restore background brightness, contrast and chart style')
+    mapReset:addChangeCallback(function()
+      mapBackground.brightness=70; mapBackground.contrast=100; mapBackground.mode='map'
+      renderMap()
+    end)
 
     row('CONFIGURE',206,'INSTALLED PODS','loadout','loadout',{
       {'1x ALQ-99','1xALQ99'},{'2x ALQ-99','2xALQ99'},{'3x ALQ-99','3xALQ99'},
@@ -674,6 +727,7 @@ local function boot()
       local message = tostring(err):sub(1,500)
       if message ~= uiError then log.write('GrowlerNativePanel',log.ERROR,'GUI creation failed: '..message) end
       uiError = message
+      if mapBackground then mapBackground:reset(); mapBackground=nil end
       if window then pcall(function() window:destroy() end) end
       window=nil; controls={}; targetButtons={}; groups={}; byWidget={}; tabs={}; mapButtons={}; mapOverlay=nil; mapError=nil
     end
@@ -682,6 +736,8 @@ local function boot()
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onSimulationStop()
+    if mapBackground then mapBackground:reset() end
+    hsd.backgroundError=nil
     if hsd.jetBusy then send('jet_cancel') end
     hsd.jetMode=false; hsd.jetBusy=false; hsd.jetSelection={}
     mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}
