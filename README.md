@@ -6,6 +6,11 @@ For sharing updates between the server and VR PC, see the
 [Git workflow](docs/git-workflow.md). VR-PC dependencies are installed with
 `uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt`.
 
+For server updates, double-click **`update-dcs-server.bat`**. It pulls the latest
+code and backs up/replaces this project's server hook. To update an embedded
+mission script too, run `update-dcs-server.bat -Mission "C:\path\mission.miz"`.
+See the [server updater instructions](docs/git-workflow.md#server-updater).
+
 The default client uses a **native DCS GUI panel and DCS's own mouse**. Press
 **Ctrl+Shift+J inside DCS** to show/hide it. Its connection relay has no desktop
 window and does not capture the mouse or disable DCS devices. See
