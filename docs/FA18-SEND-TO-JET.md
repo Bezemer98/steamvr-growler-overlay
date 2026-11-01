@@ -125,12 +125,20 @@ installer does not replace or repair third-party aircraft files.
 
 The previous client compared the mission's `Unit:getID()` directly with
 `LoGetPlayerPlaneId()` from Export.lua. Those identifiers belong to different
-contexts and can differ for the same aircraft. The updated relay includes the
-server-confirmed mission unit name in each waypoint record. The export component
-matches it against the occupied aircraft's `UnitName`, then captures the local
-runtime ID and checks that it stays unchanged throughout the button sequence.
-Missing names, a different unit, respawns and model changes stop the transfer.
-The mission ID still detects aircraft changes while gathering coordinates.
+contexts and can differ for the same aircraft. Multiplayer diagnostics also
+confirmed that both export lookups can return the pilot name in `UnitName`,
+while the mission reports the Mission Editor unit name. Requiring those two
+names to be equal prevented entry before any cockpit buttons were pressed.
+
+The updated relay includes the mission unit name and paired pilot name from
+authenticated server status in each waypoint record. The widget cannot supply
+or override the pilot name. The export component accepts an exact match with
+either name, then captures the local runtime ID, model and export name and
+checks that they stay unchanged throughout the button sequence. Missing names,
+an unrelated pilot/unit, respawns and model changes stop the transfer. The relay
+also cancels if the paired pilot changes. The mission ID still detects aircraft
+changes while gathering coordinates. The Hornet right-DDI/UFC sequence is
+unchanged; live coordinate-entry acceptance remains outstanding.
 
 Update the **VR PC checkout**, close DCS and the Growler relay, and rerun:
 
@@ -147,11 +155,12 @@ mission adapter can remain **v1.1**. The footer omits Lua source paths, while th
 full underlying error is retained locally in `dcs.log` under `GrowlerJetExport`.
 
 If entry stops with **Occupied aircraft does not match paired unit**, the
-Hornet/EA-18G model check passed, but the server and export names disagree.
-Their equivalence still needs live validation. The updated client writes one
+Hornet/EA-18G model check passed, but the export name matches neither the paired
+mission unit nor the paired pilot. Confirm the relay and installed Lua are both
+updated. The updated client writes one
 **Identity diagnostic v1:** JSON record per attempted transfer to the VR PC's
 `Saved Games\DCS.openbeta\Logs\dcs.log`, before the name check and cockpit entry.
-It records the requested mission unit name/ID, export model/runtime ID, and the
+It records the requested mission unit name/ID and paired pilot, export model/runtime ID, and the
 unit/group names returned by `LoGetSelfData()` and the occupied object's
 `LoGetObjectById()` lookup. Missing values are `false`; a blocked or unavailable
 object lookup is identified explicitly. The log excludes the authentication key
@@ -216,7 +225,7 @@ instead of depending on whatever DCS-DTC version a pilot has installed.
 Local UDP **44325** carries authenticated progress/results; **44326** carries
 per-transfer authenticated heartbeat/cancel. They bind to loopback only. Before
 every button action the companion checks the Hornet type, paired mission unit
-name, unchanged export runtime ID and live heartbeat. It releases a held button
+or pilot name, unchanged export identity and live heartbeat. It releases a held button
 on cancellation/error. The server
 and GUI accept structured requests rather than arbitrary device commands.
 

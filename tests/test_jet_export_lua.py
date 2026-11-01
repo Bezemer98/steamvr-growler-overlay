@@ -55,6 +55,9 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
 
     def point(self, **extra):
         result=dict(slot=51,label='SA10',unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=100)
+        player=self.lua.globals().request.points[1].playerName
+        if player is not None:
+            result['playerName']=player
         result.update(extra)
         return result
 
@@ -114,7 +117,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.submit(); self.tick()
         self.assertEqual(len(self.lua.globals().presses),0)
         self.assertEqual(self.identity_records(),[dict(
-            requestedUnitName='Hornet',requestedMissionId=123,exportRuntimeId=16777242,
+            requestedUnitName='Hornet',requestedMissionId=123,requestedPlayerName=False,exportRuntimeId=16777242,
             exportModel='EA-18G',selfUnitName='Pilot "Alpha"',selfGroupName=False,
             objectUnitName='Hornet',objectGroupName='Flight 1',objectLookup='ok')])
         self.assertIn('does not match paired unit',self.last_message())
@@ -153,6 +156,9 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
                              ([self.point(slot=58),self.point(slot=59)],{}),([self.point(latitude=91)],{}),
                              ([self.point(unitName=None)],{}),([self.point(unitName='')],{}),
                              ([self.point(unitName='x'*257)],{}),
+                             ([self.point(playerName=False)],{}),([self.point(playerName='')],{}),
+                             ([self.point(playerName='x'*257)],{}),
+                             ([self.point(playerName='Pilot Alpha'),self.point(slot=52,playerName='Pilot Bravo')],{}),
                              ([self.point(),self.point(slot=52,unitName='Other Hornet')],{}),
                              ([self.point(),self.point(slot=53)],{}),([self.point(label="os.execute('x')")],{}),
                              ([self.point()],{'token':'wrong'})]:
@@ -185,7 +191,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         result=json.loads(list(self.lua.globals().reports.values())[-1])
         self.assertEqual(result['probe'],'b'*32)
         self.assertTrue(result['available'])
-        self.assertEqual(result['identityMode'],'unitName-runtime')
+        self.assertEqual(result['identityMode'],'unit-or-pilot-runtime')
         self.assertEqual(len(self.lua.globals().presses),0)
         logs='\n'.join(self.lua.globals().logs.values())
         self.assertIn('Bundled waypoint export loaded',logs)

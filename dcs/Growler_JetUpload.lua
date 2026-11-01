@@ -11,7 +11,7 @@ return function(request,cancelled)
   local bound=input:setsockname('127.0.0.1',44326)
   input:settimeout(0)
   local held,heartbeat,stopped=nil,0,false
-  local runtimeId,initialModel,wrote,identityLogged
+  local runtimeId,initialModel,initialExportName,wrote,identityLogged
   local function report(message,done)
     output:sendto(json:encode({token=request.token,job=request.job,message=message,done=done==true}),'127.0.0.1',44325)
   end
@@ -46,6 +46,7 @@ return function(request,cancelled)
       if log and log.write then pcall(function()
         log.write('GrowlerJetExport',log.INFO,'Identity diagnostic v1: '..json:encode({
           requestedUnitName=request.points[1].unitName,requestedMissionId=request.points[1].unitId,
+          requestedPlayerName=request.points[1].playerName or false,
           exportRuntimeId=currentId or false,exportModel=model or false,
           selfUnitName=unitName or false,selfGroupName=aircraft and aircraft.GroupName or false,
           objectUnitName=own and own.UnitName or false,objectGroupName=own and own.GroupName or false,
@@ -56,11 +57,15 @@ return function(request,cancelled)
     assert(currentId and currentId>0 and currentId<=1e12 and currentId%1==0,'Aircraft runtime identity unavailable')
     if (type(unitName)~='string' or unitName=='') and own then unitName=own.UnitName end
     assert(type(unitName)=='string' and unitName~='','Aircraft unit name unavailable')
-    assert(unitName==request.points[1].unitName,'Occupied aircraft does not match paired unit')
-    -- Mission getID() and export runtime IDs are different identifiers. Match
-    -- the shared mission UnitName, then detect respawn/slot changes locally.
-    if not runtimeId then runtimeId=currentId; initialModel=model end
-    assert(currentId==runtimeId and model==initialModel,'Aircraft changed during transfer')
+    -- In multiplayer Export.UnitName may be the pilot name rather than the
+    -- mission unit name. Both expected values come from authenticated status.
+    local expected=request.points[1]
+    local pilotMatch=type(expected.playerName)=='string' and expected.playerName~='' and unitName==expected.playerName
+    assert(unitName==expected.unitName or pilotMatch,'Occupied aircraft does not match paired unit')
+    -- Mission IDs are not export runtime IDs. Keep the local identity fixed
+    -- throughout entry, including respawns that retain the same pilot name.
+    if not runtimeId then runtimeId=currentId; initialModel=model; initialExportName=unitName end
+    assert(currentId==runtimeId and model==initialModel and unitName==initialExportName,'Aircraft changed during transfer')
   end
   local function wait(seconds)
     local untilTime=socket.gettime()+seconds

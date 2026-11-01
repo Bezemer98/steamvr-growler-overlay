@@ -39,11 +39,12 @@ local function boot()
       if type(p)~='table' or not number(p.slot,51,58) or p.slot%1~=0
          or not number(p.unitId,1,1e12) or p.unitId%1~=0
          or type(p.unitName)~='string' or #p.unitName<1 or #p.unitName>256
+         or (p.playerName~=nil and (type(p.playerName)~='string' or #p.playerName<1 or #p.playerName>256))
          or not number(p.latitude,-90,90) or not number(p.longitude,-180,180)
          or not number(p.elevationFt,0,25000) or p.elevationFt%1~=0
          or type(p.label)~='string' or #p.label<1 or #p.label>12 or not p.label:match('^[A-Z0-9]+$') then return false end
       if i>1 and (p.slot~=data.points[i-1].slot+1 or p.unitId~=data.points[1].unitId
-         or p.unitName~=data.points[1].unitName) then return false end
+         or p.unitName~=data.points[1].unitName or p.playerName~=data.points[1].playerName) then return false end
     end
     return true
   end
@@ -53,7 +54,7 @@ local function boot()
   local function accept(data)
     if type(data)=='table' and data.token==token and data.kind=='status' and type(data.job)=='string'
        and #data.job==32 and data.job:match('^[a-f0-9]+$') then
-      output:sendto(json:encode({token=token,probe=data.job,available=true,identityMode='unitName-runtime',
+      output:sendto(json:encode({token=token,probe=data.job,available=true,identityMode='unit-or-pilot-runtime',
         message='Waypoint export connected'}),'127.0.0.1',44325)
       return
     end

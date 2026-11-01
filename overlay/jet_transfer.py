@@ -34,7 +34,7 @@ class JetTransfer:
                 "message": self.message or self.health_message,
                 "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
 
-    def start(self, names, start, unit, range_nm):
+    def start(self, names, start, unit, range_nm, player=None):
         # range_nm is the caller's display filter, not a transfer boundary.
         # Selected contacts are revalidated against the mission's 100 NM set.
         if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 58:
@@ -44,9 +44,12 @@ class JetTransfer:
         if (any(not isinstance(n, str) or not n or len(n) > 256 for n in names)
                 or not isinstance(unit,str) or not unit or len(unit.encode('utf-8'))>256):
             return False
+        if player is not None and (not isinstance(player,str) or not player or len(player.encode('utf-8'))>256):
+            return False
         self.busy = True
         self._job = secrets.token_hex(16)
         self._names, self._start, self._unit = names[:], start, unit
+        self._player = player
         self._phase, self.records = "gather", []
         self._deadline = time.monotonic()+15
         self._gathered_at = None
@@ -98,6 +101,8 @@ class JetTransfer:
             self.records.append(dict(slot=self._start+len(self.records), label=label,
                                      latitude=lat, longitude=lon, elevationFt=int(alt), unitId=unit_id,
                                      unitName=self._unit))
+            if self._player is not None:
+                self.records[-1]['playerName'] = self._player
             if self._gathered_at is None:
                 self._gathered_at = time.monotonic()
             if len(self.records) < len(self._names):
@@ -173,8 +178,8 @@ class JetTransfer:
         except OSError:
             pass
 
-    def poll(self, ready, unit):
-        if self.busy and (not ready or unit != self._unit):
+    def poll(self, ready, unit, player=None):
+        if self.busy and (not ready or unit != self._unit or (self._player is not None and player != self._player)):
             self.cancel()
         while not self._events.empty():
             job, error = self._events.get_nowait()
@@ -195,7 +200,7 @@ class JetTransfer:
                             or data.get("token") != self.token):
                         continue
                     if self._probe_nonce and data.get("probe") == self._probe_nonce:
-                        compatible = data.get("identityMode") == "unitName-runtime"
+                        compatible = data.get("identityMode") == "unit-or-pilot-runtime"
                         self._health_time = time.monotonic() if data.get("available") is True and compatible else 0.0
                         self.health_message = (str(data.get("message","Waypoint export not available"))[:200] if compatible else
                             "Waypoint export outdated; rerun the client installer and restart DCS")

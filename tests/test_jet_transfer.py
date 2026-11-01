@@ -127,7 +127,7 @@ class JetTransferTests(unittest.TestCase):
         self.jet.poll(True,'Hornet')
         self.assertFalse(self.jet.state()['available'])
         self.jet._socket.recvfrom.side_effect=[
-            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,identityMode='unitName-runtime',message='Waypoint export connected')).encode(),('127.0.0.1',1)),
+            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,identityMode='unit-or-pilot-runtime',message='Waypoint export connected')).encode(),('127.0.0.1',1)),
             BlockingIOError]
         self.jet.poll(True,'Hornet')
         self.assertTrue(self.jet.state()['available'])
@@ -146,6 +146,24 @@ class JetTransferTests(unittest.TestCase):
         self.assertFalse(self.jet.state()['available'])
         self.assertIn('outdated',self.jet.state()['message'])
         self.assertIn('restart DCS',self.jet.state()['message'])
+
+    def test_authenticated_pilot_is_forwarded_and_pilot_change_cancels_gathering(self):
+        self.assertTrue(self.jet.start(['Site','Second'],51,'Hornet',100,'Pilot Alpha'))
+        self.jet.snapshot('Site',self.snapshot())
+        self.assertEqual(self.jet.records[0]['playerName'],'Pilot Alpha')
+        self.jet.poll(True,'Hornet','Pilot Alpha')
+        self.assertTrue(self.jet.busy)
+        self.jet.poll(True,'Hornet','Pilot Bravo')
+        self.assertFalse(self.jet.busy)
+        with patch.object(self.jet,'_launch') as launch:
+            self.jet.snapshot('Second',self.snapshot('Second'))
+            launch.assert_not_called()
+
+    def test_invalid_pilot_metadata_cannot_start_transfer(self):
+        for player in ('',False,123,'x'*257):
+            with self.subTest(player=player):
+                self.assertFalse(self.jet.start(['Site'],51,'Hornet',100,player))
+        self.worker.submit.assert_not_called()
 
     def test_cancel_and_late_snapshot_never_launch(self):
         self.jet.start(['Site'],51,'Hornet',100)

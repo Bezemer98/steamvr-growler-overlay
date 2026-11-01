@@ -96,6 +96,35 @@ class JetUploadLuaTests(unittest.TestCase):
         self.assertIn('ENTERED',self.last_message())
         self.assertTrue(len(self.lua.globals().presses))
 
+    def test_multiplayer_export_pilot_name_matches_authenticated_pilot(self):
+        self.lua.execute('''
+          aircraftModel='EA-18G'; aircraftId=16777242; aircraftUnitName='Pilot Alpha'
+          for _,point in ipairs(request.points) do point.playerName='Pilot Alpha' end
+        ''')
+        self.begin_transfer(); self.complete_transfer()
+        self.assertIn('ENTERED',self.last_message())
+
+    def test_other_pilot_name_is_rejected_before_cockpit_entry(self):
+        self.lua.execute('''
+          aircraftUnitName='Pilot Bravo'
+          for _,point in ipairs(request.points) do point.playerName='Pilot Alpha' end
+        ''')
+        self.begin_transfer(); self.complete_transfer()
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertIn('does not match paired unit',self.last_message())
+
+    def test_respawn_with_same_pilot_name_still_stops_and_releases_button(self):
+        self.lua.execute('''
+          aircraftUnitName='Pilot Alpha'
+          for _,point in ipairs(request.points) do point.playerName='Pilot Alpha' end
+        ''')
+        self.begin_transfer(); self.advance_to_first_press()
+        self.lua.execute('aircraftId=16777243')
+        self.complete_transfer()
+        self.assertEqual(len(self.lua.globals().presses),2)
+        self.assertEqual(list(self.lua.globals().presses.values())[-1][3],0)
+        self.assertIn('Aircraft changed during transfer',self.last_message())
+
     def test_runtime_id_change_mid_press_stops_and_releases_button(self):
         self.begin_transfer(); self.advance_to_first_press()
         self.lua.execute('aircraftId=124')

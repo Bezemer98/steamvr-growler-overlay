@@ -40,6 +40,15 @@ class NativeRelayTests(unittest.TestCase):
         self.assertEqual(state['targets'][0]['name'], 'SA-10 Group')
         self.worker.submit.assert_not_called()
 
+    def test_jet_pilot_identity_comes_from_server_status_not_widget_request(self):
+        self.relay.status_received(dict(ready=True,unit='Hornet',player='Pilot Alpha',waypointExport=True))
+        reply=self.call(kind='jet_send',value=['SA-10 Group'],waypoint_start=51,player='Forged pilot')
+        self.assertTrue(reply['accepted'])
+        with patch.object(self.relay.jet,'_launch'):
+            self.relay.jet.snapshot('SA-10 Group',dict(ok=True,name='SA-10 Group',unit='Hornet',unitId=123,
+                latitude=40,longitude=44,elevationFt=100,rangeNm=50))
+        self.assertEqual(self.relay.jet.records[0]['playerName'],'Pilot Alpha')
+
     def test_gui_health_is_reported_separately_from_server_connection(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

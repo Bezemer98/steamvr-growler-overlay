@@ -163,7 +163,8 @@ class NativePanelRelay:
                         limit=req.get("map_range",100)
                         limit=limit if type(limit) is int and limit in (20,40,60,80,100) else 100
                         accepted = bool(ready and self.status.get("waypointExport") is True and eligible and
-                            self.jet.start(names, req.get("waypoint_start"), self.status.get("unit"), limit))
+                            self.jet.start(names, req.get("waypoint_start"), self.status.get("unit"), limit,
+                                           self.status.get("player")))
                         if not accepted and not self.jet.busy:
                             self.jet.message = "Transfer rejected: update server or check slot, emitters and waypoint capacity"
                 else:
@@ -212,7 +213,7 @@ class NativePanelRelay:
     def poll(self):
         with self._lock:
             fresh=self.connected and time.monotonic()-self._state_time<=4.0 and self.status.get("ready")
-            self.jet.poll(fresh, self.status.get("unit"))
+            self.jet.poll(fresh, self.status.get("unit"), self.status.get("player"))
         if self._map_wanted_at and time.monotonic()-self._map_wanted_at > 1.0:
             self.worker.set_map_enabled(False)
             self._map_wanted_at = 0.0
