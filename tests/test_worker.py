@@ -89,4 +89,3 @@ class WorkerBatchTests(unittest.TestCase):
                          [('targeting','MANUAL')]+[('waypoint',f'Site {i}') for i in range(8)])
         self.assertTrue(all(b[0]-a[0]>=.15 for a,b in zip(commands,commands[1:])))
         self.assertEqual(len(uploaded),8)
-
