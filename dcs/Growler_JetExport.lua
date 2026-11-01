@@ -24,7 +24,7 @@ local function boot()
   end
   local function valid(data)
     if type(data)~='table' or data.token~=token or type(data.job)~='string' or #data.job~=32
-       or not data.job:match('^[a-f0-9]+$') or type(data.points)~='table' or #data.points<1 or #data.points>9 then return false end
+       or not data.job:match('^[a-f0-9]+$') or type(data.points)~='table' or #data.points<1 or #data.points>8 then return false end
     local function number(n,low,high)
       return type(n)=='number' and n==n and n>=low and n<=high
     end
@@ -35,7 +35,7 @@ local function boot()
     end
     if count~=#data.points then return false end
     for i,p in ipairs(data.points) do
-      if type(p)~='table' or not number(p.slot,51,59) or p.slot%1~=0
+      if type(p)~='table' or not number(p.slot,51,58) or p.slot%1~=0
          or not number(p.unitId,1,1e12) or p.unitId%1~=0
          or not number(p.latitude,-90,90) or not number(p.longitude,-180,180)
          or not number(p.elevationFt,0,25000) or p.elevationFt%1~=0

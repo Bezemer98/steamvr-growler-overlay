@@ -7,11 +7,12 @@ Jamming controls and picks stay in the native VR panel.
 
 1. On **EMITTERS**, press **SEND TO JET**, directly below Clear selection.
 2. Choose the first destination with **WPT 51** before selecting rows. It cycles
-   51–59. These are reserved by this workflow, not guaranteed empty in a mission.
+   51–58. These are reserved by this workflow, not guaranteed empty in a mission.
+   **WPT 59 is reserved for bullseye and cannot be a transfer destination.**
 3. Select the emitters/SAM groups you want. Rows say **TO JET**; this works with
    AUTO jamming and TX OFF and does not change jammer selections.
 4. Press **SEND n TO JET**. Consecutive destination slots are overwritten, ending
-   no later than 59. With WPT 51, at most nine emitters may be selected. Names
+   no later than 58. With WPT 51, at most eight emitters may be selected. Names
    are ordered by group identity for a stable mapping.
 5. Leave the **right DDI and UFC** controls alone while entry runs. The uploader
    navigates the right DDI to HSI/DATA/WYPT and enters coordinates and elevation.

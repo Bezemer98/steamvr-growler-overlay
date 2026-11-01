@@ -28,9 +28,9 @@ class JetTransfer:
                 "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
 
     def start(self, names, start, unit, range_nm):
-        if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 59:
+        if self.busy or type(names) is not list or not names or type(start) is not int or not 51 <= start <= 58:
             return False
-        if len(names) > 60-start or len(set(n for n in names if isinstance(n, str))) != len(names):
+        if len(names) > 59-start or len(set(n for n in names if isinstance(n, str))) != len(names):
             return False
         if any(not isinstance(n, str) or not n or len(n) > 256 for n in names) or not unit:
             return False

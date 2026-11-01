@@ -95,13 +95,19 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertEqual(presses[-1][3],0)
 
     def test_invalid_data_cannot_start_a_cockpit_write(self):
-        for points,extra in [([],{}),([self.point(slot=50)],{}),([self.point(latitude=91)],{}),
+        for points,extra in [([],{}),([self.point(slot=50)],{}),([self.point(slot=59)],{}),
+                             ([self.point(slot=58),self.point(slot=59)],{}),([self.point(latitude=91)],{}),
                              ([self.point(),self.point(slot=53)],{}),([self.point(label="os.execute('x')")],{}),
                              ([self.point()],{'token':'wrong'})]:
             self.submit(points,**extra)
             self.tick(2)
         self.lua.globals().inbox[1]="os.execute('unexpected')"
         self.tick(2)
+        self.assertEqual(len(self.lua.globals().presses),0)
+
+    def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
+        self.submit([self.point(slot=58),self.point(slot=59)])
+        self.tick(10)
         self.assertEqual(len(self.lua.globals().presses),0)
 
     def test_duplicate_upload_id_does_not_repeat_waypoint_entry(self):

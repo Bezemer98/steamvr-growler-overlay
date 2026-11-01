@@ -40,9 +40,15 @@ class JetTransferTests(unittest.TestCase):
                 self.assertFalse(self.jet.busy)
 
     def test_capacity_duplicates_and_non_string_selection_are_rejected(self):
-        for names,start in [(['A','B'],59),(['A','A'],51),([{}],51),([],51),(['A'],True),(['A'],50)]:
+        for names,start in [(['A'],59),(['A','B'],58),([str(i) for i in range(9)],51),(['A','A'],51),([{}],51),([],51),(['A'],True),(['A'],50)]:
             self.assertFalse(self.jet.start(names,start,'Hornet',100))
         self.worker.submit.assert_not_called()
+
+    def test_final_allowed_waypoint_is_58(self):
+        self.assertTrue(self.jet.start(['Site'],58,'Hornet',100))
+        with patch.object(self.jet,'_launch'):
+            self.jet.snapshot('Site',self.snapshot())
+        self.assertEqual(self.jet.records[0]['slot'],58)
 
     def test_cancel_and_late_snapshot_never_launch(self):
         self.jet.start(['Site'],51,'Hornet',100)

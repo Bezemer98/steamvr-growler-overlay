@@ -16,7 +16,7 @@ For individual in-flight transfers, this is a better first fit than a cartridge 
 
 1. Inspect an emitter in HSD or EMITTERS. Inspection is independent of manual jammer target selection, so transfer is available in AUTO or MANUAL mode and with transmission OFF.
 2. Press **SEND TO JET**. The panel shows the emitter designation, coordinates, FT MSL elevation, snapshot age and destination waypoint, for example `SA-10 → WPT 51`.
-3. Choose a waypoint in a configured EW range. Proposed initial range: **51–59**, configurable because these slots may already contain mission data. They are reserved by agreement, not inherently empty in DCS.
+3. Choose a waypoint in the EW range **51–58**. Waypoint 59 is reserved for bullseye and excluded. These slots may already contain mission data; they are reserved by agreement, not inherently empty in DCS.
 4. For the first version, open the supported HSI waypoint-entry page on the AMPCD. The bridge verifies the expected display and UFC prompts. If it cannot recognize the required state, show a specific preparation instruction and send no button presses.
 5. Press **TRANSFER** in that preview. During the sequence the panel shows **ENTERING WPT 51 — leave AMPCD/UFC controls alone**, with **CANCEL** available.
 6. After coordinate and elevation readback succeeds, show **WPT 51 VERIFIED**, emitter identity and snapshot time. The pilot uses normal Hornet waypoint selection/designation afterward.

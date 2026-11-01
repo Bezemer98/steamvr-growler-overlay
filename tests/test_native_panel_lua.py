@@ -586,6 +586,18 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertIsNotNone(self.lua.eval("findButton('SEND 0 TO JET')"))
         self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
 
+    def test_jet_slot_selector_wraps_at_58_and_caps_batch_before_bullseye(self):
+        self.update(status={'waypointExport':True},targets=[{'name':'A'},{'name':'B'}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SEND TO JET').click()")
+        for slot in range(51,59):
+            self.lua.execute(f"findButton('WPT {slot}').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('WPT 51')"))
+        for slot in range(51,58):
+            self.lua.execute(f"findButton('WPT {slot}').click()")
+        self.lua.execute("findButton('A').click(); findButton('B').click(); findButton('SEND 1 TO JET').click()")
+        self.assertEqual(self.requests[-1]['waypoint_start'],58)
+        self.assertEqual(list(self.requests[-1]['value'].values()),['A'])
+
     def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
         self.lua.execute('window.hotkey()')
         self.assertLess(self.lua.eval("findButton('1:1').bounds.y"),30)

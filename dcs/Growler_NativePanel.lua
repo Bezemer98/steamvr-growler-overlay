@@ -349,7 +349,7 @@ local function boot()
     for _ in pairs(hsd.jetSelection) do jetCount=jetCount+1 end
     selectionLabel:setText(string.format('%d shown / %d eligible  |  %d %s  |  %d / %d',
       #visibleTargets,#targets,hsd.jetMode and jetCount or selectedCount,hsd.jetMode and 'to jet' or 'jam picks',targetPage,math.max(1,math.ceil(#visibleTargets/8))))
-    selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-59 (overwrites). Jamming selections unchanged.') or
+    selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-58 (overwrites). WPT 59 reserved for bullseye.') or
       (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Automatic jamming active. SEND TO JET uses separate selections.'))
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
     hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
@@ -501,7 +501,7 @@ local function boot()
             if hsd.jetSelection[target.name] then hsd.jetSelection[target.name]=nil
             else
               local count=0; for _ in pairs(hsd.jetSelection) do count=count+1 end
-              if count<60-hsd.jetStart then hsd.jetSelection[target.name]=true end
+              if count<59-hsd.jetStart then hsd.jetSelection[target.name]=true end
             end
           else pickTarget(target.name) end
           render()
@@ -525,7 +525,7 @@ local function boot()
     hsd.jetSlot=widget('Button','WPT 51',20,706,144,34,'EMITTERS')
     hsd.jetSlot:addChangeCallback(function()
       if not ready or paused or hsd.jetBusy or next(hsd.jetSelection) then return end
-      hsd.jetStart=hsd.jetStart==59 and 51 or hsd.jetStart+1; render()
+      hsd.jetStart=hsd.jetStart==58 and 51 or hsd.jetStart+1; render()
     end)
     hsd.jetButton=widget('Button','SEND TO JET',172,706,316,34,'EMITTERS','primary')
     hsd.jetButton:addChangeCallback(function()

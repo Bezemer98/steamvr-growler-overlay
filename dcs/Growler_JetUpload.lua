@@ -64,6 +64,10 @@ return function(request,cancelled)
   -- coroutine so errors can be caught and held buttons always released.
   local body=coroutine.create(function()
     assert(bound,'Another jet upload is using the local control port')
+    for _,point in ipairs(request.points) do
+      assert(type(point.slot)=='number' and point.slot%1==0 and point.slot>=51 and point.slot<=58,
+        'Waypoint destination must be 51-58; 59 is reserved for bullseye')
+    end
     assert(type(dtc.DTC_FA18C_GetRightDDI)=='function','Bundled Hornet functions unavailable')
     local expires=socket.gettime()+5
     repeat

@@ -127,8 +127,9 @@ adapter's UI export ceiling is 100 NM; the original gameplay model is unchanged.
 
 **SEND TO JET**, below Clear selection, starts independent waypoint selection.
 Select emitter rows, then press **SEND n TO JET**. The WPT button chooses the
-first reserved destination from 51–59 before selection; the batch overwrites
-consecutive slots through 59. The updated native installer bundles the necessary
+first reserved destination from 51–58 before selection; the batch overwrites
+consecutive slots through 58. Waypoint 59 is reserved for bullseye and excluded
+from transfers. The updated native installer bundles the necessary
 Hornet waypoint helpers; no separate DCS-DTC app or script install is needed.
 The updated server hook/mission adapter is also required.
 See [waypoint transfer setup and limits](FA18-SEND-TO-JET.md).

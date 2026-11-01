@@ -75,6 +75,12 @@ class JetUploadLuaTests(unittest.TestCase):
         self.assertEqual(len(self.lua.globals().presses),0)
         self.assertIn('Aircraft changed',list(self.lua.globals().reports.values())[-1]['message'])
 
+    def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
+        self.lua.execute('request.points[1].slot=58; request.points[2].slot=59')
+        self.finish()
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertIn('reserved for bullseye',list(self.lua.globals().reports.values())[-1]['message'])
+
     def test_cancel_mid_press_releases_button_and_does_not_continue(self):
         self.lua.execute('''
           for i=1,100 do coroutine.resume(task); if #presses>0 then break end end
