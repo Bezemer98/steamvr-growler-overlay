@@ -661,7 +661,7 @@ local function boot()
     end
     adjustment('BRT +',26,268,'brightness',10); adjustment('BRT -',26,302,'brightness',-10)
     adjustment('CON +',578,268,'contrast',10); adjustment('CON -',578,302,'contrast',-10)
-    hsd.mapStyle=bezel('Button','CHART',26,642,80,28)
+    hsd.mapStyle=bezel('Button','ELEV',26,642,80,28)
     hsd.mapStyle:setTooltipText('Cycle chart / elevation / satellite background')
     hsd.mapStyle:addChangeCallback(function()
       mapBackground.mode=({map='altitude',altitude='satellite',satellite='map'})[mapBackground.mode]
@@ -670,7 +670,7 @@ local function boot()
     local mapReset=bezel('Button','RESET',554,642,80,28)
     mapReset:setTooltipText('Restore background brightness, contrast and chart style')
     mapReset:addChangeCallback(function()
-      mapBackground.brightness=70; mapBackground.contrast=100; mapBackground.mode='map'
+      mapBackground.brightness=70; mapBackground.contrast=100; mapBackground.mode='altitude'
       renderMap()
     end)
 

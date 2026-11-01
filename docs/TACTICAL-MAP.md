@@ -75,7 +75,7 @@ exported; there is no coalition-wide contact feed.
 ## Moving-map prototype
 
 The HSD button previously used for MANUAL PICK now switches **BLACK / MAP VIEW**.
-BLACK is the default. MAP VIEW creates an independent native DCS `GUIMapView`
+BLACK is the default. MAP VIEW defaults to **ELEV** and creates an independent native DCS `GUIMapView`
 behind the tactical symbols. It follows ownship or the Expand transmitter,
 shares the existing zoom/FIT scale, and stays grid-north-up. The existing roughly
 1.1-second position feed determines movement; this prototype adds no prediction.
@@ -85,7 +85,7 @@ With MAP VIEW selected, bezel-style controls appear along the plot edges:
 - Left: **BRT + / BRT -**, 0–100% background brightness in 10% steps.
 - Right: **CON + / CON -**, 0–100% native background contrast in 10% steps.
 - Bottom left: **CHART / ELEV / SAT**, cycling DCS's map modes.
-- Bottom right: **RESET**, restoring BRT 70, CON 100 and CHART.
+- Bottom right: **RESET**, restoring BRT 70, CON 100 and ELEV.
 
 Display adjustments affect only the background, leaving tactical-symbol colors
 and brightness intact. Brightness dims toward black; contrast reduction blends

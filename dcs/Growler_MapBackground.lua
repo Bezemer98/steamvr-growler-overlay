@@ -12,7 +12,7 @@ local function fill(color)
 end
 
 function background.new(parent, anchor, makeLayer)
-  local self={brightness=70,contrast=100,mode='map'}
+  local self={brightness=70,contrast=100,mode='altitude'}
   local grey, dim=makeLayer(),makeLayer()
   grey:setSkin(fill('0x808080ff')); dim:setSkin(fill('0x000000ff'))
   grey:setEnabled(false); dim:setEnabled(false)
