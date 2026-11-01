@@ -574,6 +574,24 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(any('SA-10' in label['text'] for label in scene['labels'].values()))
         self.assertFalse(any('sam123' in label['text'] for label in scene['labels'].values()))
 
+    def test_reported_jammer_effect_lines_match_colors_and_clear_with_transmit_off(self):
+        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
+                  'contacts':[{'name':name,'northM':18520,'eastM':i*9250,'selected':True}
+                              for i,name in enumerate(('Green','Red','Amber'))]}
+        reports=self.lua.table_from(['Green 000'+chr(176)+' 10nm JAMMED 8s',
+            'Red 027'+chr(176)+' 11nm BURNTHROUGH','Amber 045'+chr(176)+' 14nm REACQ 3s'])
+        self.update(tactical=snapshot,status={'xmit':True,'jammedSams':reports})
+        self.lua.execute('window.hotkey()')
+        expected={'jammed':'0x50dfb0ff','burnthrough':'0xff9ca4ff','beam_eccm':'0xffcc75ff'}
+        for role,color in expected.items():
+            lines=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_mapLineRole']==role]
+            self.assertTrue(lines,role)
+            self.assertTrue(all(w['skin']['skinData']['states']['released'][1]['picture']['color']==color for w in lines))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(tactical=snapshot,status={'xmit':False,'jammedSams':reports})
+        self.assertFalse(any(w['visible'] and w['_mapLineRole'] in (*expected,'beam_eccmdim')
+                             for _,w in self.lua.globals().widgets.items()))
+
     def test_coordinate_minutes_round_carry_and_southern_western_hemispheres(self):
         self.lua.execute("package.loaded.terrain.convertMetersToLatLon=function() return -12.9999999,-145.5 end; location=assert(loadfile(rendererPath))().location({northM=0,eastM=0})")
         self.assertEqual(self.lua.globals().location,"S 13"+chr(176)+"00.000'  W 145"+chr(176)+"30.000'")

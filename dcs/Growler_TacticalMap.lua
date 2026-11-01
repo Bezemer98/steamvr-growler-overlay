@@ -82,7 +82,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
   local ownLines={}
   local function line(x1,y1,x2,y2,role)
     local target=role=='own' and ownLines or scene.lines
-    target[#target+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid',width=(role=='own' or role=='eccm' or role=='eccmdim') and 2 or 1}
+    target[#target+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid',
+      width=(role=='own' or role=='eccm' or role=='eccmdim' or role=='jammed'
+        or role=='burnthrough' or role=='beam_eccm' or role=='beam_eccmdim') and 2 or 1}
   end
   local function label(text,x,y,role,width)
     scene.labels[#scene.labels+1]={text=text,x=x,y=y,role=role or 'muted',width=width}
@@ -244,8 +246,30 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
     end
   end
 
+  -- Connect every reported jammer effect, not just the inspected contact.
+  -- End at the true plot point even when the clickable symbol is displaced.
+  if not ownOutside then
+    local phase=math.floor((finite(animationTime) and animationTime or 0)*4)%3
+    for _,marker in ipairs(scene.markers) do
+      local effect=marker.jamming.state
+      if effect=='jammed' or effect=='burnthrough' then
+        line(ox,oy,marker.plotX,marker.plotY,effect)
+      elseif effect=='eccm' then
+        -- Same three-step indeterminate animation as the target's loading dots.
+        local dx,dy=marker.plotX-ox,marker.plotY-oy
+        for segment=0,2 do
+          local a,b=segment/3+.025,(segment+1)/3-.025
+          line(ox+dx*a,oy+dy*a,ox+dx*b,oy+dy*b,
+            segment==phase and 'beam_eccm' or 'beam_eccmdim')
+        end
+      end
+    end
+  end
   if focused then
-    if not ownOutside then line(ox,oy,focused.plotX,focused.plotY,'focus') end
+    local effect=focused.jamming.state
+    if not ownOutside and effect~='jammed' and effect~='burnthrough' and effect~='eccm' then
+      line(ox,oy,focused.plotX,focused.plotY,'focus')
+    end
     scene.detail=string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.displayName,
       focused.rangeNm,focused.bearingDeg,focused.selected and 'PICKED' or 'ELIGIBLE',focused.offscale and ' / OFF SCALE' or '')..'  |  '..focused.jamming.label
   else

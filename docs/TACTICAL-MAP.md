@@ -44,6 +44,13 @@ is reported; they are indeterminate, not a jam probability or progress estimate.
 Without a current report, the symbol stays neutral. Transmission off or missing
 pilot state clears these effect colors. A `P` next to a name and a cyan outline
 indicate a confirmed manual pick; the inspected symbol has a white outline.
+Ownship-to-target lines mirror each current reported effect: solid green for
+JAMMED, solid red for BURNTHROUGH, and three animated amber segments for
+ECCM/REACQ. Lines end at true plot positions, including the clipped position of
+off-scale targets, rather than displaced click boxes. A manual pick alone does
+not create an effect line. Effect lines clear with their reports or TX OFF;
+the cyan inspection line remains for a focused target with no current effect.
+When ownship is outside an expanded view, effect lines are omitted.
 Ownship has a thicker arrow/heading line drawn above the grid and target lines,
 with a separate single-line YOU label. The vector shows heading, not velocity. An aircraft outside the expanded area is explicitly
 reported as **OWN AIRCRAFT OUTSIDE EXPAND**; it is never drawn at the expansion

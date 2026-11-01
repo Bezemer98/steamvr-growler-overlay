@@ -133,6 +133,41 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(report.label,'JAMMED')
         self.assertEqual(report.seconds,8)  # Internal timing remains available; labels have no countdown.
 
+    def test_effect_lines_connect_all_reported_targets_to_true_plot_points(self):
+        contacts=[dict(name=name,northM=18520,eastM=9250,selected=True,
+                       jamming=self.lua.table_from(dict(state=effect,label=effect)))
+                  for name,effect in [('A','jammed'),('B','burnthrough'),('C','unknown')]]
+        scene=self.map.scene(self.snapshot(contacts),50,'A')
+        beams=[l for l in scene.lines.values() if l.role in ('jammed','burnthrough')]
+        self.assertEqual({l.role for l in beams},{'jammed','burnthrough'})
+        self.assertEqual(len(beams),2)
+        self.assertFalse(any(l.role=='focus' for l in scene.lines.values()))
+        for beam in beams:
+            self.assertEqual((beam.x1,beam.y1),(310,264))
+            self.assertEqual((beam.x2,beam.y2),(scene.markers[1].plotX,scene.markers[1].plotY))
+            self.assertEqual(beam.width,2)
+        self.assertTrue(any(m.x!=m.plotX or m.y!=m.plotY for m in scene.markers.values()))
+
+    def test_eccm_beams_animate_and_maximum_contact_scene_fits_renderer_pool(self):
+        contacts=[dict(name=f'Site {i:02}',northM=18520,eastM=9250,selected=True,
+                       jamming=self.lua.table_from(dict(state='eccm',label='ECCM / REACQ'))) for i in range(12)]
+        snapshot=self.snapshot(contacts)
+        first=self.map.scene(snapshot,50,None,None,0)
+        second=self.map.scene(snapshot,50,None,None,.25)
+        beams=lambda s:[l.role for l in s.lines.values() if l.role in ('beam_eccm','beam_eccmdim')]
+        self.assertEqual(len(beams(first)),36)
+        self.assertEqual(beams(first).count('beam_eccm'),12)
+        self.assertNotEqual(beams(first),beams(second))
+        self.assertLessEqual(len(first.lines),320)
+        self.assertTrue(all(l.role=='own' for l in list(first.lines.values())[-4:]))
+
+    def test_effect_lines_do_not_invent_ownship_at_expanded_center(self):
+        snapshot=self.snapshot([dict(name='Far',northM=185200,eastM=0,
+                                     jamming=self.lua.table_from(dict(state='jammed',label='JAMMED')))])
+        scene=self.map.scene(snapshot,25,None,'Far')
+        self.assertTrue(scene.ownOutside)
+        self.assertFalse(any(l.role=='jammed' for l in scene.lines.values()))
+
 
 class MissionMapAdapterTests(unittest.TestCase):
     def setUp(self):
