@@ -325,7 +325,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Site'))
         self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'1*')
         self.assertFalse(self.lua.eval("findMapTarget('Site').enabled"))
-        self.assertFalse(self.lua.eval("findButton('EXPAND x4').enabled"))
+        self.assertTrue(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         # An old map snapshot must not override the fresher STATUS target selection.
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],
@@ -338,15 +338,18 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(self.requests[-1]['value'],'Site')
         self.assertEqual(len([r for r in self.requests if r.get('action')=='target']),2)
 
-    def test_hsd_expands_selected_transmitter_and_returns_without_commands(self):
+    def test_hsd_expand_mode_chooses_entities_without_changing_manual_picks(self):
         snapshot={'available':True,'unit':'Growler','ownship':{'northM':0,'eastM':0},
-                  'contacts':[{'name':'Anchor','northM':100000,'eastM':10000,'selected':True},
-                              {'name':'Neighbor','northM':100300,'eastM':10400,'selected':False}]}
-        targets=[{'name':'Anchor','selected':True},{'name':'Neighbor','selected':False}]
+                  'contacts':[{'name':'Anchor','northM':100000,'eastM':10000,'selected':False},
+                              {'name':'Neighbor','northM':100300,'eastM':10400,'selected':True}]}
+        targets=[{'name':'Anchor','selected':False},{'name':'Neighbor','selected':True}]
         self.update(tactical=snapshot,targets=targets,status={'unit':'Growler'})
         self.lua.execute('window.hotkey()')
         count=len(self.requests)
         self.lua.execute("findButton('EXPAND x4').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('CANCEL EXPAND')"))
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute("findMapTarget('Anchor').click()")
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
         self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
@@ -360,14 +363,28 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
         count=len(self.requests)
         self.lua.execute("findMapTarget('Neighbor').click()")
-        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
+        self.assertEqual(len(self.requests),count)
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
-        bounds=self.lua.eval("findMapTarget('Anchor').bounds")
+        bounds=self.lua.eval("findMapTarget('Neighbor').bounds")
         self.assertEqual((bounds['x']+13,bounds['y']+13),(330,430))
         count=len(self.requests)
         self.lua.execute("findButton('RETURN').click()")
         self.assertTrue(any(w['visible'] and '50 NM'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertTrue(any(w['visible'] and 'YOU'==w['text'] for _,w in self.lua.globals().widgets.items()))
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute("findMapTarget('Neighbor').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
+
+    def test_hsd_expand_can_be_cancelled_without_a_pick_and_works_in_auto_mode(self):
+        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
+                  'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
+        self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],status={'targetingMode':'AUTO'})
+        self.lua.execute('window.hotkey()')
+        count=len(self.requests)
+        self.lua.execute("findButton('EXPAND x4').click(); findButton('CANCEL EXPAND').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('EXPAND x4')"))
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
+        self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         self.assertEqual(len(self.requests),count)
 
     def test_hsd_manual_mode_and_pause_gates_target_commands(self):
@@ -401,10 +418,10 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':100000,'eastM':10000,'selected':True}]}
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':True}],status={'unit':'First'})
-        self.lua.execute("window.hotkey(); findButton('EXPAND x4').click(); now=now+.3; hook.onSimulationFrame()")
+        self.lua.execute("window.hotkey(); findButton('EXPAND x4').click(); findMapTarget('Site').click(); now=now+.3; hook.onSimulationFrame()")
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':True}],status={'unit':'Second'})
         self.assertIsNotNone(self.lua.eval("findButton('EXPAND x4')"))
-        self.lua.execute("findButton('EXPAND x4').click(); now=now+.3; hook.onSimulationFrame()")
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click(); now=now+.3; hook.onSimulationFrame()")
         self.update(tactical={'available':False,'message':'Waiting for fresh positions'})
         self.assertFalse(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.assertFalse(any(w['visible'] and w['_growlerMapTarget'] for _,w in self.lua.globals().widgets.items()))
@@ -440,7 +457,7 @@ class NativePanelLuaTests(unittest.TestCase):
             {'name':'Type52','northM':100200,'eastM':350,'selected':True},
             {'name':'Type71','northM':100000,'eastM':200,'selected':True}]}
         self.update(tactical=snapshot,status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findMapTarget('Type71').click(); findButton('+').click(); findButton('+').click(); findButton('EXPAND x4').click()")
+        self.lua.execute("window.hotkey(); findButton('+').click(); findButton('+').click(); findButton('EXPAND x4').click(); findMapTarget('Type71').click()")
         for width in [396,528,660,792,990,1188]:
             self.lua.execute(f'window:setSize({width},window.height)')
             labels={w['text']:w for _,w in self.lua.globals().widgets.items()
@@ -567,6 +584,76 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(list(request['value'].values()),['A','B'])
         self.assertEqual(request['waypoint_start'],51)
         self.assertEqual(request['map_range'],100)
+
+    def start_visible_transfer(self):
+        self.update(status={'waypointExport':True,'unit':'Jet'},targets=[{'name':'Site','selected':True}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SEND TO JET').click(); findButton('Site').click(); findButton('SEND 1 TO JET').click()")
+
+    def transfer_warning_visible(self):
+        return any(w['visible'] and w['text']=='DATA TRANSFER IN PROGRESS'
+                   for _,w in self.lua.globals().widgets.items())
+
+    def test_transfer_overlay_blocks_panel_controls_shows_progress_and_restores_page(self):
+        self.start_visible_transfer()
+        self.assertTrue(self.transfer_warning_visible())
+        buttons={w['text'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['kind']=='Button'}
+        self.assertEqual(buttons,{'','CANCEL TRANSFER'})
+        count=len(self.requests)
+        self.lua.execute("findButton('TRANSMIT').click(); findButton('Site').click()")
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status={'waypointExport':True,'unit':'Jet'},targets=[{'name':'Site','selected':True}],
+                    jet={'busy':True,'available':True,'message':'Entering WPT 51 - SA10'})
+        self.assertTrue(self.transfer_warning_visible())
+        self.assertTrue(any(w['visible'] and w['text']=='Entering WPT 51 - SA10' for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status={'waypointExport':True,'unit':'Jet'},targets=[{'name':'Site','selected':True}],
+                    jet={'busy':False,'available':True,'message':'ENTERED (not read-back verified)'})
+        self.assertFalse(self.transfer_warning_visible())
+        self.assertTrue(self.lua.eval("findButton('SEND 1 TO JET').visible"))
+        self.assertTrue(self.lua.eval("findButton('SEND 1 TO JET').enabled"))
+
+    def test_transfer_cancel_keeps_warning_until_reply_and_can_be_hidden_and_reopened(self):
+        self.start_visible_transfer()
+        self.lua.execute("findButton('CANCEL TRANSFER').click()")
+        self.assertEqual(self.requests[-1]['kind'],'jet_cancel')
+        self.assertTrue(self.transfer_warning_visible())
+        self.assertFalse(self.lua.eval("findButton('CANCEL TRANSFER').enabled"))
+        count=len(self.requests)
+        self.lua.execute("findButton('CANCEL TRANSFER').click(); window.hotkey()")
+        self.assertEqual(len(self.requests),count)
+        self.assertFalse(self.transfer_warning_visible())
+        self.lua.execute('window.hotkey()')
+        self.assertTrue(self.transfer_warning_visible())
+        self.assertFalse(self.lua.eval("findButton('EMITTERS').visible"))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status={'waypointExport':True,'unit':'Jet'},jet={'busy':False,'message':'Transfer stopped'})
+        self.assertFalse(self.transfer_warning_visible())
+
+    def test_transfer_warning_survives_stale_reply_and_link_loss_without_map_leaking_through(self):
+        self.start_visible_transfer()
+        self.lua.execute("response.jet.busy=false; incoming={'old reply'}; hook.onSimulationFrame(); findButton('HSD').click()")
+        self.assertTrue(self.transfer_warning_visible())
+        self.assertFalse(any(w['visible'] and w['_growlerMapTarget'] for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute('now=now+3; hook.onSimulationFrame()')
+        self.assertEqual(self.requests[-1]['kind'],'jet_cancel')
+        self.assertTrue(self.transfer_warning_visible())
+        count=len([r for r in self.requests if r['kind']=='jet_cancel'])
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.assertEqual(len([r for r in self.requests if r['kind']=='jet_cancel']),count)
+        self.lua.execute('hook.onSimulationStop()')
+        self.assertFalse(self.transfer_warning_visible())
+
+    def test_transfer_warning_and_cancel_scale_with_panel(self):
+        self.start_visible_transfer()
+        self.lua.execute('window:setSize(990,window.height)')
+        warning=next(w for _,w in self.lua.globals().widgets.items() if w['text']=='DATA TRANSFER IN PROGRESS')
+        cancel=self.lua.eval("findButton('CANCEL TRANSFER')")
+        self.assertTrue(warning['visible'])
+        for item in (warning,cancel):
+            b=item['bounds']
+            self.assertLessEqual(b['x']+b['w'],990)
+            self.assertLessEqual(b['y']+b['h'],1080)
 
     def test_range_cycles_100_to_20_and_back_without_gameplay_commands(self):
         self.update(status={'transmitterFilters':True},targets=[

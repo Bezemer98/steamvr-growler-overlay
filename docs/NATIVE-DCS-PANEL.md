@@ -60,8 +60,10 @@ that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
-The panel opens on HSD. Pick targets there in MANUAL PICK mode; EXPAND x4
-centers on the picked transmitter and RETURN restores the aircraft view. The
+The panel opens on HSD. Pick targets there in MANUAL PICK mode. For a closer
+view, press EXPAND x4, then choose an entity. Expand selections do not change
+manual jammer picks; clicking another entity moves the expanded view. RETURN
+restores the aircraft view and normal manual picking. The
 compact header and live jam reports remain visible on every tab.
 Use OPERATE for power and pod strategy. **SELECT EMITTERS**
 requests manual targeting and opens EMITTERS; rows become clickable after the
@@ -69,6 +71,12 @@ server confirms manual mode. Empty lists, selection counts and page navigation
 explain the targeting state. CONFIGURE contains pod loadout and coverage; band selection is in OPERATE.
 DISPLAY contains messages, in-game status presentation and reset. EMITTERS has
 the single SHOW ON F10 visibility toggle, without RWR or sticky controls.
+
+During Send to Jet, a full-panel warning says **DO NOT TOUCH COCKPIT OR PANEL
+BUTTONS**, shows transfer progress and hides the normal controls. **CANCEL
+TRANSFER** stays available; the warning remains until the relay confirms the
+transfer has stopped or finished. Closing and reopening the panel retains the
+warning while entry is running. This warning does not lock cockpit input.
 Resetting jammer settings requires a second click within five seconds.
 See [UI layout previews](UI-REDESIGN.md).
 The [HSD guide](TACTICAL-MAP.md) covers direct target picking and transmitter-

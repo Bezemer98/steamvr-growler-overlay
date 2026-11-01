@@ -87,7 +87,8 @@ local function boot()
     page = name
     if mapOverlay then mapOverlay:hide() end
     for _, entry in ipairs(groups) do
-      local visible=shown and (entry.page == nil or entry.page == page)
+      local visible=shown and not hsd.jetBusy and not entry.transfer and (entry.page == nil or entry.page == page)
+      if entry.transfer then visible=shown and hsd.jetBusy==true end
       if entry.targetIndex then visible=visible and (hsd.filtered or targets)[(targetPage-1)*8+entry.targetIndex]~=nil end
       if entry.hideOnHsd then visible=visible and page~='MAP' end
       if entry.empty then visible=visible and #(hsd.filtered or targets)==0 end
@@ -148,7 +149,7 @@ local function boot()
   end
 
   local function command(action, value)
-    if ready and not paused then
+    if ready and not paused and not hsd.jetBusy then
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
         if socket.gettime()>resetArmedUntil then
@@ -203,6 +204,11 @@ local function boot()
 
   renderMap=function()
     if not tactical or not hsd.mapNote then return end
+    if hsd.jetBusy then
+      if mapOverlay then mapOverlay:hide() end
+      for _,button in ipairs(mapButtons) do button:setVisible(false) end
+      return
+    end
     if not shown or page~='MAP' then return end
     for _,button in ipairs(mapButtons) do button:setVisible(false) end
     local selected=false
@@ -224,12 +230,12 @@ local function boot()
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
     mapRangeLabel:setText(string.format('%g NM',scene.rangeNm or tactical.ranges[hsd.rangeIndex]))
-    hsd.expandButton:setText(scene.expanded and 'RETURN' or 'EXPAND x4')
-    hsd.expandButton:setEnabled(scene.available and (scene.expanded or (scene.focused and scene.focused.selected==true and not hsd.pending[scene.focused.name])) or false)
-    style(hsd.expandButton,'button',scene.expanded)
+    hsd.expandButton:setText(scene.expanded and 'RETURN' or hsd.expandMode and 'CANCEL EXPAND' or 'EXPAND x4')
+    hsd.expandButton:setEnabled(ready and not paused and scene.available==true)
+    style(hsd.expandButton,'button',hsd.expandMode==true)
     if hsd.expandButton.setTooltipText then
       hsd.expandButton:setTooltipText(scene.expanded and ('Return from '..tostring(scene.focused and scene.focused.displayName or 'transmitter')) or
-        (scene.focused and ('Expand around selected '..scene.focused.displayName) or 'Select a transmitter first'))
+        (hsd.expandMode and 'Choose an entity to expand. Manual jammer picks stay unchanged.' or 'Press Expand, then choose an entity. Manual jammer picks stay unchanged.'))
     end
     local manual=state.targetingMode=='MANUAL'
     hsd.modeButton:setText(manual and 'MANUAL PICK' or 'AUTO TARGET')
@@ -244,8 +250,8 @@ local function boot()
         mapError=message
       else mapError=nil end
     end
-    hsd.mapNote:setText(mapError or scene.message)
-    hsd.mapNote:setVisible(not scene.available or mapError~=nil)
+    hsd.mapNote:setText(mapError or (hsd.expandMode and not scene.expanded and 'Select an entity to expand. Jammer picks stay unchanged.' or scene.message))
+    hsd.mapNote:setVisible(not scene.available or mapError~=nil or (hsd.expandMode==true and not scene.expanded))
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
@@ -258,7 +264,7 @@ local function boot()
       button._growlerMapTarget=marker.name
       button:setText(tostring(i)..(pending and '*' or marker.offscale and '>' or ''))
       button:setVisible(true)
-      button:setEnabled(ready and not paused and not pending)
+      button:setEnabled(ready and not paused and (hsd.expandMode or not pending))
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
       if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.displayName,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
     end
@@ -266,6 +272,11 @@ local function boot()
 
   local function render()
     if not uiReady then return end
+    local transferring=hsd.jetBusy==true
+    if hsd.transferShown~=transferring then
+      hsd.transferShown=transferring
+      setPage(page)
+    end
     if socket.gettime()>resetArmedUntil then resetArmedUntil=0 end
     for name,pending in pairs(hsd.pending) do
       local found=false
@@ -419,6 +430,14 @@ local function boot()
       end
     end
     renderMap()
+    if hsd.transferStatus then
+      hsd.transferStatus:setText(hsd.jetCancelPending and 'Stopping transfer; wait for confirmation...' or hsd.jetMessage or 'Preparing waypoint transfer...')
+      hsd.transferCancel:setEnabled(not hsd.jetCancelPending)
+      for _,entry in ipairs(groups) do
+        if entry.transfer then entry.item:setVisible(shown and transferring)
+        elseif transferring then entry.item:setVisible(false) end
+      end
+    end
   end
 
   local function create()
@@ -541,7 +560,10 @@ local function boot()
       else
         local names={}; for name in pairs(hsd.jetSelection) do names[#names+1]=name end
         table.sort(names)
-        if #names>0 then send('jet_send','',names); hsd.jetBusy=true; hsd.jetRequest=sequence end
+        if #names>0 then
+          send('jet_send','',names); hsd.jetBusy=true; hsd.jetRequest=sequence
+          hsd.jetCancelPending=false; hsd.jetMessage='Preparing waypoint transfer...'
+        end
       end
       render()
     end)
@@ -560,15 +582,14 @@ local function boot()
     hsd.modeButton=widget('Button','AUTO TARGET',456,130,184,28,'MAP')
     hsd.modeButton:addChangeCallback(function() command('targeting',state.targetingMode=='MANUAL' and 'AUTO' or 'MANUAL') end)
     hsd.expandButton:addChangeCallback(function()
-      if hsd.expandName then hsd.expandName=nil
-      elseif hsd.scene and hsd.scene.focused and hsd.scene.focused.selected and hsd.scene.available and not hsd.pending[hsd.scene.focused.name] then
-        hsd.focus=hsd.scene.focused.name; hsd.expandName=hsd.focus
-      end
+      if not ready or paused or hsd.jetBusy or not hsd.scene or not hsd.scene.available then return end
+      if hsd.expandMode or hsd.expandName then hsd.expandMode=false; hsd.expandName=nil
+      else hsd.expandMode=true end
       renderMap()
     end)
     zoomOut:addChangeCallback(function() hsd.rangeIndex=math.min(#tactical.ranges,hsd.rangeIndex+1); renderMap() end)
     zoomIn:addChangeCallback(function() hsd.rangeIndex=math.max(1,hsd.rangeIndex-1); renderMap() end)
-    mapFitButton:addChangeCallback(function() hsd.expandName=nil; hsd.rangeIndex=tactical.fit(mapData); renderMap() end)
+    mapFitButton:addChangeCallback(function() hsd.expandMode=false; hsd.expandName=nil; hsd.rangeIndex=tactical.fit(mapData); renderMap() end)
     local canvas=widget('Static','',tactical.x,tactical.y,tactical.width,tactical.height,'MAP','plot')
     canvas._mapLayer=true
     mapRenderer=assert(loadfile(base..'Growler_MapRenderer.lua'))()
@@ -584,9 +605,10 @@ local function boot()
       button._mapLayer=true; byWidget[button].mapMarker=true
       button:addChangeCallback(function()
         local marker=mapMarkers[index]
-        if marker and ready and not paused and not hsd.pending[marker.name] then
+        if marker and ready and not paused and not hsd.jetBusy and (hsd.expandMode or not hsd.pending[marker.name]) then
           hsd.focus=marker.name
-          if state.targetingMode=='MANUAL' then pickTarget(marker.name) end
+          if hsd.expandMode then hsd.expandName=marker.name
+          elseif state.targetingMode=='MANUAL' then pickTarget(marker.name) end
           renderMap()
         end
       end)
@@ -609,6 +631,24 @@ local function boot()
     row('DISPLAY',206,'IN-GAME STATUS DISPLAY','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
     row('DISPLAY',280,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})
     row('DISPLAY',354,'RESTORE JAMMER SETTINGS','reset_defaults','',{{'RESET JAMMER SETTINGS','',role='danger'}})
+
+    local function transferWidget(kind,text,x,y,width,height,role)
+      local item=widget(kind,text,x,y,width,height,nil,role)
+      byWidget[item].transfer=true
+      item:setVisible(false)
+      return item
+    end
+    transferWidget('Button','',10,0,640,700,'button') -- Opaque surface consumes clicks over the panel.
+    transferWidget('Static','DATA TRANSFER IN PROGRESS',40,220,580,44,'warning')
+    transferWidget('Static','DO NOT TOUCH COCKPIT OR PANEL BUTTONS',40,278,580,60,'section')
+    transferWidget('Static','The right DDI and UFC are entering waypoints.\nWait until the transfer finishes.',40,352,580,62,'body')
+    hsd.transferStatus=transferWidget('Static','Preparing waypoint transfer...',40,432,580,72,'muted')
+    hsd.transferCancel=transferWidget('Button','CANCEL TRANSFER',180,542,300,42,'danger')
+    hsd.transferCancel:addChangeCallback(function()
+      if hsd.jetBusy and not hsd.jetCancelPending then
+        send('jet_cancel'); hsd.jetCancelPending=true; render()
+      end
+    end)
 
     window:addHotKeyCallback('Ctrl+Shift+J', function()
       if running then setShown(not shown) end
@@ -640,13 +680,13 @@ local function boot()
   function hook.onSimulationStop()
     if hsd.jetBusy then send('jet_cancel') end
     hsd.jetMode=false; hsd.jetBusy=false; hsd.jetSelection={}
-    mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.pending={}
+    mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
   function hook.onSimulationPause()
-    if hsd.jetBusy then send('jet_cancel') end
+    if hsd.jetBusy then send('jet_cancel'); hsd.jetCancelPending=true end
     paused=true; render()
   end
   function hook.onSimulationResume() paused=false; render() end
@@ -670,9 +710,10 @@ local function boot()
             end
           end
           ready=data.ready==true; linkUp=data.connected==true or ready
-          if state.unit~=data.status.unit or data.ready~=true then hsd.focus=nil; hsd.expandName=nil; hsd.pending={}; hsd.jetMode=false; hsd.jetSelection={} end
-          if data.jet then
+          if state.unit~=data.status.unit or data.ready~=true then hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}; hsd.jetMode=false; hsd.jetSelection={} end
+          if data.jet and (not hsd.jetRequest or data.id>=hsd.jetRequest) then
             hsd.jetBusy=data.jet.busy==true
+            if not hsd.jetBusy then hsd.jetCancelPending=false end
             hsd.jetAvailable=data.jet.available
             if data.jet.message then hsd.jetMessage=data.jet.message end
             if messageLabel and messageLabel.setTooltipText then messageLabel:setTooltipText(hsd.jetMessage or '') end
@@ -681,7 +722,7 @@ local function boot()
           hsd.locations=type(data.locations)=='table' and data.locations or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
           if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
-          if mapData.available~=true then hsd.expandName=nil; hsd.focus=nil end
+          if mapData.available~=true then hsd.expandName=nil; hsd.expandMode=false; hsd.focus=nil end
           if tostring(data.message or '')~=(hsd.lastMessage or '') then
             hsd.lastMessage=tostring(data.message or ''); hsd.notice=hsd.lastMessage; hsd.noticeUntil=now+5
           end
@@ -695,6 +736,7 @@ local function boot()
       end
     end
     if now-lastReply > 2 then
+      if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
       ready=false; linkUp=false; state={}; targets={}; mapData={available=false,message='Relay unavailable; tactical positions hidden'}
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')

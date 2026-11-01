@@ -19,7 +19,14 @@ Jamming controls and picks stay in the native VR panel.
    It leaves that page and the last entered waypoint selected. It does not
    designate a target or modify weapon settings.
 
-**Cancel jet** stops the transfer. A stopped transfer may leave a partly entered
+While transfer runs, a full-panel overlay shows **DATA TRANSFER IN PROGRESS**,
+**DO NOT TOUCH COCKPIT OR PANEL BUTTONS**, and the current progress. Normal panel
+controls are hidden. The warning also covers HSD and remains when the panel is
+hidden and reopened. Cockpit input itself is not locked.
+
+**CANCEL TRANSFER** on the overlay requests cancellation and keeps the warning
+visible until the relay confirms entry has stopped. Outside a running transfer,
+**Cancel jet** exits emitter selection mode. A stopped transfer may leave a partly entered
 waypoint. Pause, slot changes and loss of the relay also stop it. Inspect the
 affected slots before sending again. No upload is retried automatically.
 

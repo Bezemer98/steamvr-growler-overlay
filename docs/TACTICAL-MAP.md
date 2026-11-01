@@ -18,17 +18,20 @@ A picked target is a request, not proof that it is being jammed.
    aircraft-relative range and grid bearing appear below the HSD. A pending
    command shows `*` and temporarily disables that target to avoid double toggles.
    Clicking while AUTO is active inspects the target without changing selection.
-3. With the transmitter picked, press **EXPAND x4**. The expansion center is
-   **that transmitter**, following its current position, rather than your aircraft
-   or an anonymous cluster. The displayed outer-ring range becomes one quarter
-   of the normal range: 50 NM becomes 12.5 NM.
-4. Pick neighboring contacts directly in the expanded view. Overlapping symbols
+3. Press **EXPAND x4**, then click the entity you want to expand around. Expand
+   has its own selection mode, available in AUTO and MANUAL. The entity does not
+   need to be picked for jamming. This click leaves all manual jammer picks
+   unchanged. Before choosing an entity, **CANCEL EXPAND** exits the mode.
+   The displayed outer-ring range becomes one quarter of the normal range:
+   50 NM becomes 12.5 NM, centered on the chosen entity's current position.
+4. While Expand is active, clicking another entity moves the expansion center
+   without picking or releasing jammer targets. Overlapping symbols
    are separated into distinct hit boxes, with leader lines and small crosses at
    their true plot positions. Names carry the corresponding symbol number.
-   The expansion stays anchored to the original transmitter while inspecting or
-   picking its neighbors. If it disappears from the exported contacts, HSD returns
-   to the aircraft-centered view.
-5. **RETURN** restores the aircraft-centered view. **FIT** exits expansion and
+   If the expanded entity disappears from the exported contacts, HSD returns
+   to the aircraft-centered view and waits for another Expand selection.
+5. **RETURN** exits Expand mode and restores the aircraft-centered view and
+   normal manual target picking. **FIT** also exits expansion and
    fits all picked contacts. **+ / -** changes range. Target selection does not
    automatically change the range or recenter the view.
 
@@ -177,7 +180,9 @@ one command is sent, `*` clears after confirmation and selection matches EMITTER
 Check that a double click does not immediately toggle back. Check pause, cooldown,
 slot changes, stale positions and disconnects.
 
-Pick a transmitter, expand, and compare the plot center with its position. Verify red/green/ECCM symbol states match the live script reports. Verify
+Press Expand, choose an entity, and compare the plot center with its position.
+Verify manual jammer picks stay unchanged when expanding or changing the center.
+Verify red/green/ECCM symbol states match the live script reports. Verify
 nearby targets have separate hit boxes and leader lines preserve their real
 positions. Move the aircraft and, if possible, the transmitter: the expanded view
 follows the transmitter while range/bearing still reference the aircraft. Check
