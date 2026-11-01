@@ -54,7 +54,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         lua.execute('LuaExportStart()')
 
     def point(self, **extra):
-        result=dict(slot=51,label='SA10',unitId=123,latitude=40.1,longitude=44.2,elevationFt=100)
+        result=dict(slot=51,label='SA10',unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=100)
         result.update(extra)
         return result
 
@@ -65,6 +65,16 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
 
     def tick(self, count=2000):
         self.lua.execute(f'for i=1,{count} do LuaExportBeforeNextFrame() end')
+
+    def begin_transfer(self):
+        self.submit()
+
+    def complete_transfer(self):
+        self.tick()
+
+    def advance_to_first_press(self):
+        self.lua.execute('for i=1,100 do LuaExportBeforeNextFrame(); if #presses>0 then break end end')
+        self.assertEqual(len(self.lua.globals().presses),1)
 
     # Parent cases use the standalone runner fixture. Here use the complete
     # export path instead, including its real request validator and JSON parser.
@@ -83,10 +93,10 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertTrue(self.lua.eval('listenerClosed'))
 
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
-        self.lua.execute('aircraftId=124')
+        self.lua.execute("aircraftUnitName='Other Hornet'")
         self.submit(); self.tick(50)
         self.assertEqual(len(self.lua.globals().presses),0)
-        self.assertIn('Aircraft changed',json.loads(list(self.lua.globals().reports.values())[-1])['message'])
+        self.assertIn('does not match paired unit',json.loads(list(self.lua.globals().reports.values())[-1])['message'])
 
     def test_cancel_mid_press_releases_button_and_does_not_continue(self):
         self.submit()
@@ -98,6 +108,9 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
     def test_invalid_data_cannot_start_a_cockpit_write(self):
         for points,extra in [([],{}),([self.point(slot=50)],{}),([self.point(slot=59)],{}),
                              ([self.point(slot=58),self.point(slot=59)],{}),([self.point(latitude=91)],{}),
+                             ([self.point(unitName=None)],{}),([self.point(unitName='')],{}),
+                             ([self.point(unitName='x'*257)],{}),
+                             ([self.point(),self.point(slot=52,unitName='Other Hornet')],{}),
                              ([self.point(),self.point(slot=53)],{}),([self.point(label="os.execute('x')")],{}),
                              ([self.point()],{'token':'wrong'})]:
             self.submit(points,**extra)
@@ -105,6 +118,12 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.lua.globals().inbox[1]="os.execute('unexpected')"
         self.tick(2)
         self.assertEqual(len(self.lua.globals().presses),0)
+
+    def test_old_relay_request_returns_update_message_without_cockpit_write(self):
+        old=self.point(); del old['unitName']
+        self.submit([old]); self.tick(2)
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertIn('update client files and restart the relay',self.last_message())
 
     def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
         self.submit([self.point(slot=58),self.point(slot=59)])
@@ -123,6 +142,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         result=json.loads(list(self.lua.globals().reports.values())[-1])
         self.assertEqual(result['probe'],'b'*32)
         self.assertTrue(result['available'])
+        self.assertEqual(result['identityMode'],'unitName-runtime')
         self.assertEqual(len(self.lua.globals().presses),0)
         logs='\n'.join(self.lua.globals().logs.values())
         self.assertIn('Bundled waypoint export loaded',logs)

@@ -41,7 +41,8 @@ class JetTransfer:
             return False
         if len(names) > 59-start or len(set(n for n in names if isinstance(n, str))) != len(names):
             return False
-        if any(not isinstance(n, str) or not n or len(n) > 256 for n in names) or not unit:
+        if (any(not isinstance(n, str) or not n or len(n) > 256 for n in names)
+                or not isinstance(unit,str) or not unit or len(unit.encode('utf-8'))>256):
             return False
         self.busy = True
         self._job = secrets.token_hex(16)
@@ -95,7 +96,8 @@ class JetTransfer:
                 raise ValueError("Aircraft changed")
             label = re.sub(r"[^A-Z0-9]", "", str(data.get("displayName", "EMITTER")).upper())[:12] or "EMITTER"
             self.records.append(dict(slot=self._start+len(self.records), label=label,
-                                     latitude=lat, longitude=lon, elevationFt=int(alt), unitId=unit_id))
+                                     latitude=lat, longitude=lon, elevationFt=int(alt), unitId=unit_id,
+                                     unitName=self._unit))
             if self._gathered_at is None:
                 self._gathered_at = time.monotonic()
             if len(self.records) < len(self._names):
@@ -193,8 +195,10 @@ class JetTransfer:
                             or data.get("token") != self.token):
                         continue
                     if self._probe_nonce and data.get("probe") == self._probe_nonce:
-                        self._health_time = time.monotonic() if data.get("available") is True else 0.0
-                        self.health_message = str(data.get("message","Waypoint export not available"))[:200]
+                        compatible = data.get("identityMode") == "unitName-runtime"
+                        self._health_time = time.monotonic() if data.get("available") is True and compatible else 0.0
+                        self.health_message = (str(data.get("message","Waypoint export not available"))[:200] if compatible else
+                            "Waypoint export outdated; rerun the client installer and restart DCS")
                         continue
                     if data.get("job") != self._job or not self.busy:
                         continue

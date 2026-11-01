@@ -27,6 +27,7 @@ class JetTransferTests(unittest.TestCase):
             self.jet.snapshot('Second', self.snapshot('Second', displayName='SA-6'))
             launch.assert_called_once()
         self.assertEqual([(p['slot'],p['label']) for p in self.jet.records], [(51,'SA10'),(52,'SA6')])
+        self.assertEqual([p['unitName'] for p in self.jet.records],['Hornet','Hornet'])
         self.assertEqual(self.worker.submit.call_args_list[0].args, ('waypoint','Site'))
         self.assertEqual(self.worker.submit.call_args_list[1].args, ('waypoint','Second'))
 
@@ -126,13 +127,25 @@ class JetTransferTests(unittest.TestCase):
         self.jet.poll(True,'Hornet')
         self.assertFalse(self.jet.state()['available'])
         self.jet._socket.recvfrom.side_effect=[
-            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,message='Waypoint export connected')).encode(),('127.0.0.1',1)),
+            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,identityMode='unitName-runtime',message='Waypoint export connected')).encode(),('127.0.0.1',1)),
             BlockingIOError]
         self.jet.poll(True,'Hornet')
         self.assertTrue(self.jet.state()['available'])
         self.assertEqual(self.jet.state()['message'],'Waypoint export connected')
         self.jet._health_time=time.monotonic()-9
         self.assertFalse(self.jet.state()['available'])
+
+    def test_old_export_component_requires_client_update(self):
+        self.jet._socket=Mock()
+        self.jet._probe_nonce='c'*32
+        self.jet._health_time=time.monotonic()
+        self.jet._socket.recvfrom.side_effect=[
+            (json.dumps(dict(token='a'*64,probe='c'*32,available=True,message='Waypoint export connected')).encode(),('127.0.0.1',1)),
+            BlockingIOError]
+        self.jet.poll(True,'Hornet')
+        self.assertFalse(self.jet.state()['available'])
+        self.assertIn('outdated',self.jet.state()['message'])
+        self.assertIn('restart DCS',self.jet.state()['message'])
 
     def test_cancel_and_late_snapshot_never_launch(self):
         self.jet.start(['Site'],51,'Hornet',100)

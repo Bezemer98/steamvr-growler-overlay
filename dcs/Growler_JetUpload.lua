@@ -11,6 +11,7 @@ return function(request,cancelled)
   local bound=input:setsockname('127.0.0.1',44326)
   input:settimeout(0)
   local held,heartbeat,stopped=nil,0,false
+  local runtimeId,initialModel,wrote
   local function report(message,done)
     output:sendto(json:encode({token=request.token,job=request.job,message=message,done=done==true}),'127.0.0.1',44325)
   end
@@ -29,7 +30,19 @@ return function(request,cancelled)
     -- CJS EA-18G uses the Hornet cockpit devices and subsystem commands.
     local model=aircraft and aircraft.Name
     assert(model=='FA-18C_hornet' or model=='EA-18G','F/A-18C or CJS EA-18G cockpit required')
-    assert(tonumber(LoGetPlayerPlaneId())==request.points[1].unitId,'Aircraft changed')
+    local currentId=tonumber(LoGetPlayerPlaneId())
+    assert(currentId and currentId>0 and currentId<=1e12 and currentId%1==0,'Aircraft runtime identity unavailable')
+    local unitName=aircraft.UnitName
+    if (type(unitName)~='string' or unitName=='') and type(LoGetObjectById)=='function' then
+      local ok,own=pcall(LoGetObjectById,currentId)
+      if ok and type(own)=='table' then unitName=own.UnitName end
+    end
+    assert(type(unitName)=='string' and unitName~='','Aircraft unit name unavailable')
+    assert(unitName==request.points[1].unitName,'Occupied aircraft does not match paired unit')
+    -- Mission getID() and export runtime IDs are different identifiers. Match
+    -- the shared mission UnitName, then detect respawn/slot changes locally.
+    if not runtimeId then runtimeId=currentId; initialModel=model end
+    assert(currentId==runtimeId and model==initialModel,'Aircraft changed during transfer')
   end
   local function wait(seconds)
     local untilTime=socket.gettime()+seconds
@@ -37,6 +50,7 @@ return function(request,cancelled)
   end
   local function press(device,command)
     check(); held={device,command}
+    wrote=true
     GetDevice(device):performClickableAction(command,1)
     wait(.12)
     GetDevice(device):performClickableAction(command,0); held=nil
@@ -117,6 +131,10 @@ return function(request,cancelled)
     coroutine.yield()
   until false
   if held then pcall(function() GetDevice(held[1]):performClickableAction(held[2],0) end) end
-  if not ok then report('Transfer stopped; check partial waypoint: '..tostring(err):sub(1,180),true) end
+  if not ok then
+    local detail=tostring(err):match('^.-:%d+:%s*(.*)$') or tostring(err)
+    if log and log.write then log.write('GrowlerJetExport',log.ERROR,tostring(err)) end
+    report((wrote and 'Transfer stopped; check waypoint: ' or 'Transfer not started: ')..detail:sub(1,160),true)
+  end
   input:close(); output:close()
 end

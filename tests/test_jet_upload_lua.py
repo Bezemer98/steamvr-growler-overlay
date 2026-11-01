@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import unittest
 from lupa.lua51 import LuaRuntime
 
@@ -8,7 +9,7 @@ class JetUploadLuaTests(unittest.TestCase):
         self.lua=LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().helpersPath=str(Path('dcs/vendor/dcs-dtc/HornetWaypointHelpers.lua').resolve()).replace('\\','/')
         self.lua.execute('''
-          now=100; waypoint=50; aircraftId=123; aircraftModel='FA-18C_hornet'; active=true; presses={}; reports={}; closed=0
+          now=100; waypoint=50; aircraftId=123; aircraftUnitName='Hornet'; aircraftModel='FA-18C_hornet'; active=true; presses={}; reports={}; closed=0
           heartbeat={token='key',job='job',active=true}
           package.loaded.socket={gettime=function() now=now+.03; return now end,udp=function() return {
             settimeout=function() end,setsockname=function() return true end,
@@ -23,7 +24,7 @@ class JetUploadLuaTests(unittest.TestCase):
               encode=function(self,v) return v end,decode=function() return heartbeat end} end end
             return original(path)
           end
-          function LoGetSelfData() return {Name=aircraftModel} end
+          function LoGetSelfData() return {Name=aircraftModel,UnitName=aircraftUnitName} end
           function LoGetPlayerPlaneId() return aircraftId end
           function GetDevice(id) return {performClickableAction=function(self,cmd,value)
             presses[#presses+1]={id,cmd,value}
@@ -39,8 +40,8 @@ class JetUploadLuaTests(unittest.TestCase):
               ..sep..'_1__id:17'..n..'D'..n
           end
           request={token='key',job='job',points={
-            {slot=51,label='SA10',unitId=123,latitude=-12.999999999,longitude=-145.5,elevationFt=123},
-            {slot=52,label='SA6',unitId=123,latitude=40.1,longitude=44.2,elevationFt=456}}}
+            {slot=51,label='SA10',unitId=123,unitName='Hornet',latitude=-12.999999999,longitude=-145.5,elevationFt=123},
+            {slot=52,label='SA6',unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=456}}}
         ''')
         self.lua.globals().runner=self.lua.execute(Path('dcs/Growler_JetUpload.lua').read_text())
         self.lua.execute('task=coroutine.create(function() runner(request) end)')
@@ -70,10 +71,57 @@ class JetUploadLuaTests(unittest.TestCase):
             self.assertEqual(up[3],0)
 
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
-        self.lua.execute('aircraftId=124')
+        self.lua.execute("aircraftUnitName='Other Hornet'")
         self.finish()
         self.assertEqual(len(self.lua.globals().presses),0)
-        self.assertIn('Aircraft changed',list(self.lua.globals().reports.values())[-1]['message'])
+        self.assertIn('does not match paired unit',list(self.lua.globals().reports.values())[-1]['message'])
+
+    def begin_transfer(self):
+        pass  # The standalone coroutine was created in setUp.
+
+    def complete_transfer(self):
+        self.finish()
+
+    def advance_to_first_press(self):
+        self.lua.execute('for i=1,100 do coroutine.resume(task); if #presses>0 then break end end')
+        self.assertEqual(len(self.lua.globals().presses),1)
+
+    def last_message(self):
+        value=list(self.lua.globals().reports.values())[-1]
+        return (json.loads(value) if isinstance(value,str) else value)['message']
+
+    def test_mission_id_and_export_runtime_id_may_differ_for_same_unit(self):
+        self.lua.execute("aircraftId='16777242'")
+        self.begin_transfer(); self.complete_transfer()
+        self.assertIn('ENTERED',self.last_message())
+        self.assertTrue(len(self.lua.globals().presses))
+
+    def test_runtime_id_change_mid_press_stops_and_releases_button(self):
+        self.begin_transfer(); self.advance_to_first_press()
+        self.lua.execute('aircraftId=124')
+        self.complete_transfer()
+        presses=list(self.lua.globals().presses.values())
+        self.assertEqual(len(presses),2)
+        self.assertEqual(presses[-1][3],0)
+        self.assertEqual(self.last_message(),'Transfer stopped; check waypoint: Aircraft changed during transfer')
+
+    def test_missing_unit_name_stops_before_write_with_short_status(self):
+        self.lua.execute('aircraftUnitName=nil')
+        self.begin_transfer(); self.complete_transfer()
+        self.assertEqual(len(self.lua.globals().presses),0)
+        self.assertEqual(self.last_message(),'Transfer not started: Aircraft unit name unavailable')
+
+    def test_own_export_object_can_supply_missing_selfdata_unit_name(self):
+        self.lua.execute("aircraftUnitName=nil; aircraftId=16777242; function LoGetObjectById(id) assert(id==16777242); return {UnitName='Hornet'} end")
+        self.begin_transfer(); self.complete_transfer()
+        self.assertIn('ENTERED',self.last_message())
+
+    def test_model_change_to_other_allowed_model_stops_mid_press(self):
+        self.begin_transfer(); self.advance_to_first_press()
+        self.lua.execute("aircraftModel='EA-18G'")
+        self.complete_transfer()
+        self.assertEqual(len(self.lua.globals().presses),2)
+        self.assertIn('Aircraft changed during transfer',self.last_message())
 
     def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
         self.lua.execute('request.points[1].slot=58; request.points[2].slot=59')

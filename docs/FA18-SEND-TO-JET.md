@@ -121,6 +121,31 @@ subsystems and waypoint sequence. Missing third-party cockpit files are asset
 errors in the aircraft mod installation; the Growler
 installer does not replace or repair third-party aircraft files.
 
+### Fixing “Aircraft changed” at the start of a transfer
+
+The previous client compared the mission's `Unit:getID()` directly with
+`LoGetPlayerPlaneId()` from Export.lua. Those identifiers belong to different
+contexts and can differ for the same aircraft. The updated relay includes the
+server-confirmed mission unit name in each waypoint record. The export component
+matches it against the occupied aircraft's `UnitName`, then captures the local
+runtime ID and checks that it stays unchanged throughout the button sequence.
+Missing names, a different unit, respawns and model changes stop the transfer.
+The mission ID still detects aircraft changes while gathering coordinates.
+
+Update the **VR PC checkout**, close DCS and the Growler relay, and rerun:
+
+```powershell
+git pull --ff-only
+.\scripts\install-native-panel.ps1 -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta"
+```
+
+Restart DCS and the relay from that updated checkout. Both the relay Python code
+and the installed `Growler_JetExport.lua` / `Growler_JetUpload.lua` must be updated.
+An old export component now produces an **outdated** message instead of reporting
+ready. This fix needs **no relay-server or mission-script update**; the loaded
+mission adapter can remain **v1.1**. The footer omits Lua source paths, while the
+full underlying error is retained locally in `dcs.log` under `GrowlerJetExport`.
+
 On the **server**, update both `dcs/Growler_AEA_Hook.lua` and the mission's
 embedded `dcs/Growler_AEA_Script.lua`, using the existing
 [server update procedure](TACTICAL-MAP.md#server). Restart/reload as documented.
@@ -177,8 +202,9 @@ instead of depending on whatever DCS-DTC version a pilot has installed.
 
 Local UDP **44325** carries authenticated progress/results; **44326** carries
 per-transfer authenticated heartbeat/cancel. They bind to loopback only. Before
-every button action the companion checks the Hornet type, occupied aircraft ID
-and live heartbeat. It releases a held button on cancellation/error. The server
+every button action the companion checks the Hornet type, paired mission unit
+name, unchanged export runtime ID and live heartbeat. It releases a held button
+on cancellation/error. The server
 and GUI accept structured requests rather than arbitrary device commands.
 
 Moving emitters are snapshots. They require a new explicit send. Updating a
