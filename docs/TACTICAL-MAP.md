@@ -12,14 +12,16 @@ A picked target is a request, not proof that it is being jammed.
 
 ## Pick and expand a transmitter
 
-1. Press **AUTO TARGET** to request manual targeting. Wait for **MANUAL PICK**;
-   mode and target highlights change only after the server confirms them.
+1. The overlay requests manual targeting for your occupied aircraft and waits
+   for **MANUAL PICK** confirmation. Automatic target selection is not offered.
+   **ENABLE MANUAL** can request it again if needed; this control never selects
+   AUTO. Transmit/start stays disabled until manual mode is confirmed.
 2. Click a numbered emitter to pick or release its group. Its name, actual
    aircraft-relative range and grid bearing appear below the HSD. A pending
    command shows `*` and temporarily disables that target to avoid double toggles.
-   Clicking while AUTO is active inspects the target without changing selection.
+   Clicking while manual setup is pending inspects the target without picking it.
 3. Press **EXPAND x4**, then click the entity you want to expand around. Expand
-   has its own selection mode, available in AUTO and MANUAL. The entity does not
+   has its own selection mode, also available while manual setup is pending. The entity does not
    need to be picked for jamming. This click leaves all manual jammer picks
    unchanged. Before choosing an entity, **CANCEL EXPAND** exits the mode.
    The displayed outer-ring range becomes one quarter of the normal range:
@@ -175,7 +177,7 @@ message: native map drawing is isolated so the other pages stay usable.
 ## Acceptance
 
 On the VR PC, show HSD with Ctrl+Shift+J. Confirm the header and jam feed remain
-visible while changing tabs. Switch AUTO/MANUAL, click a known target, and verify
+visible while changing tabs. Confirm manual mode, click a known target, and verify
 one command is sent, `*` clears after confirmation and selection matches EMITTERS.
 Check that a double click does not immediately toggle back. Check pause, cooldown,
 slot changes, stale positions and disconnects.

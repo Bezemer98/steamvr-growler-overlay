@@ -60,7 +60,14 @@ that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
-The panel opens on HSD. Pick targets there in MANUAL PICK mode. For a closer
+The panel opens on HSD. All jammer targets are picked manually; AUTO SELECT and
+the HSD AUTO toggle have been removed. The relay requests MANUAL for your occupied
+aircraft, including after a jammer-settings reset, and waits for server
+confirmation before allowing transmit/start. PICK MANUALLY / ENABLE MANUAL are
+recovery controls, never switches to automatic selection. This uses the existing
+mission API; the baseline mission script and server hook are unchanged.
+
+Pick targets in MANUAL PICK mode. For a closer
 view, press EXPAND x4, then choose an entity. Expand selections do not change
 manual jammer picks; clicking another entity moves the expanded view. RETURN
 restores the aircraft view and normal manual picking. The

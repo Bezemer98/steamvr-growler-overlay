@@ -11,6 +11,9 @@ from .protocol import BridgeClient, BridgeError
 
 
 class NetworkWorker(QThread):
+    # The DCS hook requires >=0.15 s between SET requests. Pace all queued
+    # commands, including read-only waypoint snapshots, without replaying any.
+    COMMAND_INTERVAL = 0.20
     link_changed = Signal(bool, str)
     status_received = Signal(dict)
     targets_received = Signal(list)
@@ -80,17 +83,19 @@ class NetworkWorker(QThread):
                 next_status = 0.0
                 next_targets = 0.0
                 next_map = 0.0
+                next_command = 0.0
                 map_unsupported = False
                 locations_unsupported = False
                 locations_supported = False
                 filters_supported = False
                 range_supported = False
                 while not self._stopping:
-                    try:
-                        action, value = self._commands.get_nowait()
-                    except queue.Empty:
-                        action = ""
-                        value = ""
+                    action, value = "", ""
+                    if time.monotonic() >= next_command:
+                        try:
+                            action, value = self._commands.get_nowait()
+                        except queue.Empty:
+                            pass
                     if action:
                         try:
                             result = client.request("SET", action, value)
@@ -107,6 +112,8 @@ class NetworkWorker(QThread):
                                 pass
                             else:
                                 raise
+                        finally:
+                            next_command = time.monotonic() + self.COMMAND_INTERVAL
 
                     now = time.monotonic()
                     if now >= next_status:

@@ -20,7 +20,7 @@ from .jet_transfer import JetTransfer
 
 VALUES = {
     "xmit": {"ON", "OFF"}, "power": {"LOW", "NORM", "HIGH"},
-    "preset": {"OFFENSIVE", "BALANCED", "DEFENSIVE"}, "targeting": {"AUTO", "MANUAL"},
+    "preset": {"OFFENSIVE", "BALANCED", "DEFENSIVE"}, "targeting": {"MANUAL"},
     "f10_markers": {"ON", "OFF"},
     "display": {"COMPACT", "FULL"},
     "loadout": {"1xALQ99", "2xALQ99", "3xALQ99", "2xALQ249", "2xALQ249_1xALQ99"},
@@ -43,6 +43,7 @@ class NativePanelRelay:
         self.status, self.targets = {}, []
         self.message = "Waiting for authenticated server connection"
         self._state_time = 0.0
+        self._manual_requested = False
         self._lock = threading.RLock()
         self._commands = OrderedDict()
         self._ui_report = None
@@ -65,6 +66,7 @@ class NativePanelRelay:
             self.connected = connected
             self.message = detail
             if not connected:
+                self._manual_requested = False
                 self.jet.cancel()
                 self.status, self.targets = {}, []
                 self._map = {"available": False, "message": "Server disconnected"}
@@ -74,7 +76,9 @@ class NativePanelRelay:
 
     def status_received(self, status):
         with self._lock:
-            if status.get("unit") != self.status.get("unit") or not status.get("ready"):
+            if (status.get("unit") != self.status.get("unit") or status.get("player") != self.status.get("player")
+                    or not status.get("ready")):
+                self._manual_requested = False
                 self.jet.cancel()
                 self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
                 self._map_time = 0.0
@@ -82,6 +86,12 @@ class NativePanelRelay:
                 self._locations_time = 0.0
             self.status = status
             self._state_time = time.monotonic()
+            if status.get('targetingMode') == 'MANUAL':
+                self._manual_requested = False
+            elif self.connected and status.get('ready') and status.get('unit') and not self._manual_requested:
+                # Existing missions start in AUTO. Set this pilot's occupied
+                # aircraft to MANUAL once and wait for server confirmation.
+                self._manual_requested = self.worker.submit('targeting','MANUAL')
 
     def targets_received(self, targets):
         with self._lock:
@@ -185,6 +195,8 @@ class NativePanelRelay:
                         valid = value in VALUES.get(action, set()) or (
                             action == "target" and self.status.get("targetingMode") == "MANUAL"
                             and any(t.get("name") == value for t in self.targets))
+                        if action == 'xmit' and value == 'ON' and self.status.get('targetingMode') != 'MANUAL':
+                            valid = False
                     accepted = bool(ready and valid and self.worker.submit(action, value))
                     self.message = "Command queued" if accepted else "Command rejected: link, slot or value unavailable"
                 else:

@@ -70,6 +70,19 @@ class JetUploadLuaTests(unittest.TestCase):
             self.assertEqual((down[1],down[2],down[3]),(up[1],up[2],1))
             self.assertEqual(up[3],0)
 
+    def test_all_eight_reserved_slots_are_entered_in_one_upload(self):
+        self.lua.execute('''
+          request.points={}
+          for slot=51,58 do request.points[#request.points+1]={slot=slot,label='SA10',
+            unitId=123,unitName='Hornet',latitude=40.1,longitude=44.2,elevationFt=100} end
+        ''')
+        self.finish()
+        self.assertEqual(self.lua.eval('waypoint'),58)
+        message=self.last_message()
+        self.assertIn('ENTERED',message)
+        for slot in range(51,59): self.assertIn(f'WPT {slot} SA10',message)
+        self.assertNotIn('WPT 59',message)
+
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
         self.lua.execute("aircraftUnitName='Other Hornet'")
         self.finish()

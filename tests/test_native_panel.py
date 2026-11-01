@@ -85,6 +85,28 @@ class NativeRelayTests(unittest.TestCase):
         self.assertFalse(self.call(id=2, kind='set', action='target', value='SA-10 Group')['accepted'])
         self.worker.submit.assert_called_once_with('target', 'SA-10 Group')
 
+    def test_manual_targeting_is_requested_once_and_reapplied_after_reset_or_slot_change(self):
+        auto=dict(ready=True,unit='Alpha',player='Pilot Alpha',targetingMode='AUTO')
+        self.relay.status_received(auto)
+        self.relay.status_received(auto)
+        self.worker.submit.assert_called_once_with('targeting','MANUAL')
+        self.relay.status_received({**auto,'targetingMode':'MANUAL'})
+        self.relay.status_received(auto)
+        self.assertEqual(self.worker.submit.call_count,2)
+        self.relay.status_received({**auto,'unit':'Bravo'})
+        self.assertEqual(self.worker.submit.call_count,3)
+        self.relay.link_changed(False,'Disconnected')
+        self.relay.status_received(auto)
+        self.assertEqual(self.worker.submit.call_count,3)
+
+    def test_auto_selection_and_transmit_before_manual_confirmation_are_rejected(self):
+        self.relay.status_received(dict(ready=True,unit='Alpha',targetingMode='AUTO'))
+        self.worker.submit.reset_mock()
+        self.assertFalse(self.call(kind='set',action='targeting',value='AUTO')['accepted'])
+        self.assertFalse(self.call(id=2,kind='set',action='xmit',value='ON')['accepted'])
+        self.worker.submit.assert_not_called()
+        self.assertTrue(self.call(id=3,kind='set',action='xmit',value='OFF')['accepted'])
+
     def test_stale_slot_or_disconnected_link_disables_commands(self):
         for i, condition in enumerate(('stale', 'slot', 'offline'), 1):
             self.relay.status_received({'ready': True})

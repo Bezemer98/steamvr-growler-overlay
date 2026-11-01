@@ -10,7 +10,7 @@ Jamming controls and picks stay in the native VR panel.
    51–58. These are reserved by this workflow, not guaranteed empty in a mission.
    **WPT 59 is reserved for bullseye and cannot be a transfer destination.**
 3. Select the emitters/SAM groups you want. Rows say **TO JET**; this works with
-   AUTO jamming and TX OFF and does not change jammer selections.
+   TX OFF and does not change the manual jammer selections.
 4. Press **SEND n TO JET**. Consecutive destination slots are overwritten, ending
    no later than 58. With WPT 51, at most eight emitters may be selected. Names
    are ordered by group identity for a stable mapping.
@@ -29,6 +29,20 @@ visible until the relay confirms entry has stopped. Outside a running transfer,
 **Cancel jet** exits emitter selection mode. A stopped transfer may leave a partly entered
 waypoint. Pause, slot changes and loss of the relay also stop it. Inspect the
 affected slots before sending again. No upload is retried automatically.
+
+### Multiple emitters and “Rate limited”
+
+One send supports up to **eight emitters**, assigned consecutively to WPT 51–58.
+Starting at a later slot reduces the capacity; WPT 59 stays reserved for bullseye.
+The former batch failure **Rate limited** came from fresh coordinate requests
+arriving faster than the server hook's 0.15-second command interval. The worker
+now waits at least **0.20 seconds after each SET response** before sending the
+next queued command, while continuing status/map polling. This applies to all
+commands, including each emitter snapshot. Requests stay ordered and are not
+retried. The existing server rate limit and coordinate freshness checks remain.
+
+Update and restart the VR PC relay, and install the updated native panel for the
+manual-only controls. This fix requires no server or mission-script update.
 
 The result explicitly says **ENTERED (not read-back verified)**. It confirms that
 the button sequence completed, not that latitude/longitude were independently

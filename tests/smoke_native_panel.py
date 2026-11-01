@@ -17,11 +17,14 @@ from overlay.protocol import BridgeError
 old_server='--old-server' in sys.argv
 filtered='--filter' in sys.argv
 coordinates='--coordinates' in sys.argv or filtered
-jet='--jet' in sys.argv
+batch='--batch' in sys.argv
+jet='--jet' in sys.argv or batch
 
 
 class Remote:
     xmit = False
+    targeting_mode = 'AUTO'
+    last_command = 0.0
     commands = []
     map_attempts = 0
 
@@ -30,20 +33,25 @@ class Remote:
     def close(self): pass
     def request(self, kind, action='', value=''):
         if kind == 'SET':
+            now=time.monotonic()
+            if now-self.last_command<.15: raise BridgeError('Rate limited')
+            Remote.last_command=now
             self.commands.append((action, value))
             if action=='waypoint':
                 return {'ok':True,'unit':'[EA-18G] Smoke','unitId':123,'name':value,'displayName':'SA-10',
                         'latitude':40.1,'longitude':44.2,'elevationFt':100,'rangeNm':30}
-            Remote.xmit = value == 'ON'
+            if action=='targeting': Remote.targeting_mode=value
+            if action=='xmit': Remote.xmit = value == 'ON'
             return {'ok': True, 'message': 'Applied'}
         if kind == 'STATUS':
-            return {'ready': True, 'xmit': self.xmit,'unit':'[EA-18G] Smoke','transmitterLocations':coordinates,'transmitterFilters':filtered,'waypointExport':jet}
+            return {'ready': True, 'xmit': self.xmit,'targetingMode':self.targeting_mode,'player':'Smoke pilot',
+                    'unit':'[EA-18G] Smoke','transmitterLocations':coordinates,'transmitterFilters':filtered,'waypointExport':jet}
         if kind=='MAP':
             Remote.map_attempts+=1
             if old_server: raise BridgeError('Unsupported request')
             if Remote.map_attempts==1: raise BridgeError('Map temporarily unavailable')
             return {'available':True,'page':int(value) if action.startswith('PAGE') else 0,'filter':action[5:] if action.startswith('PAGE_') else 'ALL','unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
-        return [{'name':'Site','selected':False}] if jet else []
+        return [{'name':f'Site {i}' if batch else 'Site','selected':False} for i in range(8 if batch else 1)] if jet else []
 
 
 app = QCoreApplication([])
@@ -73,10 +81,10 @@ def tick():
     relay.poll()
     sequence += 1
     kind = 'poll'
-    if relay.status.get('ready') and (not jet or relay.targets) and not sent:
+    if relay.status.get('ready') and relay.status.get('targetingMode')=='MANUAL' and (not jet or relay.targets) and not sent:
         kind, sent = ('jet_send' if jet else 'set'), True
     client.sendto(json.dumps({'v':1,'token':'a'*64,'session':'smoke','id':sequence,
-                             'kind':kind,'action':'xmit','value':['Site'] if jet else 'ON','waypoint_start':51,'map_visible':not jet,'map_page':2 if coordinates else 0,'map_filter':'EWR' if filtered else 'ALL'}).encode(), endpoint)
+                             'kind':kind,'action':'xmit','value':([f'Site {i}' for i in range(8)] if batch else ['Site']) if jet else 'ON','waypoint_start':51,'map_visible':not jet,'map_page':2 if coordinates else 0,'map_filter':'EWR' if filtered else 'ALL'}).encode(), endpoint)
     for _ in range(16):
         try:
             raw, address = client.recvfrom(60000)
@@ -100,11 +108,13 @@ try:
         worker.start()
         app.exec()
         worker.stop()
-    assert success, 'Native relay did not return the applied server state'
-    assert Remote.commands == ([('waypoint','Site')] if jet else [('xmit', 'ON')]), Remote.commands
+    assert success, f'Native relay did not return the applied server state: commands={Remote.commands}, status={relay.status}, message={relay.message}, jet={relay.jet.message}, targets={relay.targets}, sent={sent}, sequence={sequence}'
+    expected=[('waypoint',f'Site {i}') for i in range(8)] if batch else [('waypoint','Site')] if jet else [('xmit','ON')]
+    assert Remote.commands == [('targeting','MANUAL')]+expected, Remote.commands
     if jet:
         assert relay.jet.records[0]['label']=='SA10'
         assert relay.jet.records[0]['slot']==51
+        if batch: assert [p['slot'] for p in relay.jet.records]==list(range(51,59))
     assert 'PySide6.QtWidgets' not in sys.modules, 'Windowless relay loaded desktop widgets'
     assert 'overlay.vr_mouse' not in sys.modules, 'Windowless relay loaded Windows mouse capture'
     assert jet or (Remote.map_attempts==1 if old_server else Remote.map_attempts>=2)

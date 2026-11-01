@@ -95,6 +95,15 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertEqual(self.lua.eval('stops'),1)
         self.assertTrue(self.lua.eval('listenerClosed'))
 
+    def test_all_eight_reserved_slots_are_entered_in_one_upload(self):
+        self.submit([self.point(slot=slot) for slot in range(51,59)])
+        self.tick(10000)
+        self.assertEqual(self.lua.eval('waypoint'),58)
+        message=self.last_message()
+        self.assertIn('ENTERED',message)
+        for slot in range(51,59): self.assertIn(f'WPT {slot} SA10',message)
+        self.assertNotIn('WPT 59',message)
+
     def test_wrong_aircraft_identity_stops_before_any_cockpit_write(self):
         self.lua.execute("aircraftUnitName='Other Hornet'")
         self.submit(); self.tick(50)

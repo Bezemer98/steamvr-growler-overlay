@@ -391,7 +391,7 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findButton('AUTO TARGET').click(); findMapTarget('Site').click()")
+        self.lua.execute("window.hotkey(); findButton('ENABLE MANUAL').click(); findMapTarget('Site').click()")
         self.assertEqual(self.requests[-1]['action'],'targeting')
         self.assertEqual(self.requests[-1]['value'],'MANUAL')
         self.assertFalse(any(r.get('action')=='target' for r in self.requests))
@@ -402,6 +402,24 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(len(self.requests),count)
         self.lua.execute("hook.onSimulationResume(); findMapTarget('Site').click()")
         self.assertEqual(self.requests[-1]['action'],'target')
+
+    def test_targeting_controls_only_offer_manual_and_transmit_waits_for_confirmation(self):
+        self.update(status={'targetingMode':'AUTO'})
+        self.lua.execute('window.hotkey()')
+        offered=[w['_growlerValue'] for _,w in self.lua.globals().widgets.items() if w['_growlerAction']=='targeting']
+        self.assertEqual(offered,['MANUAL'])
+        self.assertFalse(any(w['text'] in ('AUTO SELECT','AUTO TARGET') for _,w in self.lua.globals().widgets.items()))
+        self.assertFalse(self.lua.eval("findButton('TRANSMIT').enabled"))
+        self.assertFalse(self.lua.eval("findButton('TX OFF / START').enabled"))
+        count=len(self.requests)
+        self.lua.execute("findButton('TRANSMIT').click(); findButton('TX OFF / START').click()")
+        self.assertEqual(len(self.requests),count)
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status={'targetingMode':'MANUAL'})
+        count=len(self.requests)
+        self.lua.execute("findButton('MANUAL PICK').click()")
+        self.assertEqual(len(self.requests),count)
+        self.assertTrue(self.lua.eval("findButton('TRANSMIT').enabled"))
 
     def test_three_target_cards_are_visible_on_all_tabs(self):
         reports=self.lua.table_from(['Site 291'+chr(176)+' 46nm JAMMED 8s','Neighbor 290'+chr(176)+' 45nm REACQ 3s','Third 289'+chr(176)+' 44nm BURNTHROUGH','Fourth 288'+chr(176)+' 43nm JAMMED 5s'])

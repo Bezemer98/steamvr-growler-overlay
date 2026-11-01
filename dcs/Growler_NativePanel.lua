@@ -150,6 +150,7 @@ local function boot()
 
   local function command(action, value)
     if ready and not paused and not hsd.jetBusy then
+      if action=='xmit' and value=='ON' and state.targetingMode~='MANUAL' then return false end
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
         if socket.gettime()>resetArmedUntil then
@@ -238,7 +239,7 @@ local function boot()
         (hsd.expandMode and 'Choose an entity to expand. Manual jammer picks stay unchanged.' or 'Press Expand, then choose an entity. Manual jammer picks stay unchanged.'))
     end
     local manual=state.targetingMode=='MANUAL'
-    hsd.modeButton:setText(manual and 'MANUAL PICK' or 'AUTO TARGET')
+    hsd.modeButton:setText(manual and 'MANUAL PICK' or 'ENABLE MANUAL')
     hsd.modeButton:setEnabled(ready and not paused)
     style(hsd.modeButton,'button',manual)
     if mapOverlay then
@@ -293,6 +294,7 @@ local function boot()
     for _,target in ipairs(targets) do if target.selected then selectedCount=selectedCount+1 end end
     for _, entry in ipairs(controls) do
       local enabled=ready and not paused
+      if entry.action=='xmit' and entry.value=='ON' and state.targetingMode~='MANUAL' then enabled=false end
       if entry.action=='xmit' and entry.value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then enabled=false end
       if entry.action=='clear_targets' then enabled=enabled and state.targetingMode=='MANUAL' and selectedCount>0 end
       entry.item:setEnabled(enabled)
@@ -361,7 +363,7 @@ local function boot()
     selectionLabel:setText(string.format('%d shown / %d eligible  |  %d %s  |  %d / %d',
       #visibleTargets,#targets,hsd.jetMode and jetCount or selectedCount,hsd.jetMode and 'to jet' or 'jam picks',targetPage,math.max(1,math.ceil(#visibleTargets/8))))
     selectionHint:setText(hsd.jetMode and ('Select emitters for WPT '..hsd.jetStart..'-58 (overwrites). WPT 59 reserved for bullseye.') or
-      (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Automatic jamming active. SEND TO JET uses separate selections.'))
+      (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Waiting for manual targeting confirmation. SEND TO JET uses separate selections.'))
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
     hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and hsd.jetAvailable~=false and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
     hsd.jetSlot:setText('WPT '..hsd.jetStart)
@@ -380,7 +382,7 @@ local function boot()
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
     style(transmissionLabel,cooling>0 and 'warning' or (state.xmit and ready and 'good' or 'status'),false)
-    transmissionLabel:setEnabled(ready and not paused and (state.xmit or cooling<=0))
+    transmissionLabel:setEnabled(ready and not paused and (state.xmit or (cooling<=0 and state.targetingMode=='MANUAL')))
     heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
     local missionVersion=type(state.missionVersion)=='string' and state.missionVersion or nil
@@ -487,9 +489,9 @@ local function boot()
     widget('Static','ATTACK uses offensive pods. PROTECT uses defensive pods.',20,456,620,24,'OPERATE','muted')
 
     row('OPERATE',502,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
-    for i,option in ipairs({{'AUTO SELECT','AUTO'},{'PICK MANUALLY','MANUAL'}}) do
+    for i,option in ipairs({{'PICK MANUALLY','MANUAL'}}) do
       local value=option[2]
-      local button=widget('Button',option[1],20+(i-1)*194,206,186,32,'EMITTERS')
+      local button=widget('Button',option[1],20,206,380,32,'EMITTERS')
       button._growlerAction='targeting'; button._growlerValue=value
       button:addChangeCallback(function() command('targeting',value) end)
       controls[#controls+1]={item=button,label=option[1],field='targetingMode',value=value,action='targeting',role='button'}
@@ -579,8 +581,10 @@ local function boot()
     local zoomIn=widget('Button','+',172,130,36,28,'MAP')
     mapFitButton=widget('Button','FIT',216,130,88,28,'MAP')
     hsd.expandButton=widget('Button','EXPAND x4',312,130,136,28,'MAP')
-    hsd.modeButton=widget('Button','AUTO TARGET',456,130,184,28,'MAP')
-    hsd.modeButton:addChangeCallback(function() command('targeting',state.targetingMode=='MANUAL' and 'AUTO' or 'MANUAL') end)
+    hsd.modeButton=widget('Button','MANUAL PICK',456,130,184,28,'MAP')
+    hsd.modeButton:addChangeCallback(function()
+      if state.targetingMode~='MANUAL' then command('targeting','MANUAL') end
+    end)
     hsd.expandButton:addChangeCallback(function()
       if not ready or paused or hsd.jetBusy or not hsd.scene or not hsd.scene.available then return end
       if hsd.expandMode or hsd.expandName then hsd.expandMode=false; hsd.expandName=nil
