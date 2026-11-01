@@ -60,12 +60,24 @@ class JetTransferTests(unittest.TestCase):
             launch.assert_called_once()
         self.assertIs(type(self.jet.records[0]['unitId']),int)
 
+    def test_dcs_numeric_string_aircraft_ids_are_normalized(self):
+        for value in ('123','123.0','000123'):
+            with self.subTest(value=value):
+                self.assertTrue(self.jet.start(['Site'],51,'Hornet',100))
+                with patch.object(self.jet,'_launch') as launch:
+                    self.jet.snapshot('Site',self.snapshot(unitId=value))
+                    launch.assert_called_once()
+                self.assertEqual(self.jet.records[0]['unitId'],123)
+                self.jet.cancel()
+
     def test_invalid_fields_have_specific_error_messages(self):
         for change,expected in [({'rangeNm':100.01},'100 NM transfer limit'),
                                 ({'rangeNm':None},'range missing or invalid'),
                                 ({'elevationFt':-3},'elevation -3 FT MSL'),
                                 ({'unitId':123.5},'Aircraft ID'),
                                 ({'unitId':True},'Aircraft ID'),
+                                ({'unitId':'123.5'},'Aircraft ID'),
+                                ({'unitId':'not-an-id'},'Aircraft ID'),
                                 ({'latitude':None},'latitude missing or invalid')]:
             with self.subTest(change=change):
                 self.assertTrue(self.jet.start(['Site'],51,'Hornet',60))

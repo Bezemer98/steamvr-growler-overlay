@@ -611,6 +611,16 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertGreaterEqual(footer['bounds']['y'],button['bounds']['y']+button['bounds']['h'])
         self.assertLessEqual(footer['bounds']['y']+footer['bounds']['h'],700)
 
+    def test_header_shows_running_mission_adapter_version(self):
+        self.update(status={'missionVersion':'1.1'})
+        self.lua.execute('window.hotkey()')
+        badge=next(w for _,w in self.lua.globals().widgets.items() if w['text']=='v1.1')
+        self.assertTrue(badge['visible'])
+        self.assertIn('Loaded mission adapter v1.1',badge['tooltip'])
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update()
+        self.assertEqual(badge['text'],'v?')
+
     def test_small_header_buttons_and_larger_hsd_replace_footer_controls(self):
         self.lua.execute('window.hotkey()')
         self.assertLess(self.lua.eval("findButton('1:1').bounds.y"),30)

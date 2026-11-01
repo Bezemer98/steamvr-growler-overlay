@@ -87,6 +87,11 @@ class JetUploadLuaTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('waypoint'),52)
         self.assertIn('WPT 52 SA6',list(self.lua.globals().reports.values())[-1]['message'])
 
+    def test_numeric_string_export_identity_matches_normalized_mission_id(self):
+        self.lua.execute("aircraftId='123'")
+        self.finish()
+        self.assertEqual(self.lua.eval('waypoint'),52)
+
     def test_unrelated_aircraft_is_rejected_without_cockpit_write(self):
         self.lua.execute("aircraftModel='F-16C_50'")
         self.finish()

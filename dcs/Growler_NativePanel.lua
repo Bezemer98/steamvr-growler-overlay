@@ -16,7 +16,7 @@ local function boot()
   local session = tostring(socket.gettime())
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
-  local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel
+  local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel, missionVersionLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer
   local hsd={pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
@@ -372,6 +372,12 @@ local function boot()
     transmissionLabel:setEnabled(ready and not paused and (state.xmit or cooling<=0))
     heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
+    local missionVersion=type(state.missionVersion)=='string' and state.missionVersion or nil
+    missionVersionLabel:setText(missionVersion and ('v'..missionVersion) or ready and 'v?' or 'v--')
+    if missionVersionLabel.setTooltipText then
+      missionVersionLabel:setTooltipText(missionVersion and ('Loaded mission adapter v'..missionVersion..'; gameplay baseline v2.0')
+        or 'Loaded mission adapter is unversioned or unavailable. Version comes from the running mission, not the local file.')
+    end
     allocationLabel:setText(ready and string.format('PODS %s ATTACK / %s PROTECT',tostring(state.offPods or 0),tostring(state.defPods or 0))
       or 'PODS  --')
     local bearings={}
@@ -431,7 +437,8 @@ local function boot()
     contextLabel=widget('Static','Waiting for your Growler slot',198,6,210,22,nil,'muted')
     transmissionLabel=widget('Button','TX --',20,32,208,24,nil,'status')
     transmissionLabel:addChangeCallback(function() command('xmit',state.xmit and 'OFF' or 'ON') end)
-    heatLabel=widget('Static','HEAT --',236,32,145,24,nil,'status')
+    heatLabel=widget('Static','HEAT --',236,32,92,24,nil,'status')
+    missionVersionLabel=widget('Static','v--',330,32,53,24,nil,'muted')
     allocationLabel=widget('Static','PODS --',389,32,251,24,nil,'status')
     for i=1,3 do
       hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),

@@ -155,7 +155,10 @@ unit ID. Expired, disappeared, out-of-range or invalid contacts fail the batch.
 Elevation entry currently supports 0–25,000 FT MSL; other elevations are rejected.
 Validation reports the specific failed field (range, elevation, coordinates or
 aircraft identity). The old generic **Emitter outside transfer limits** message
-was ambiguous. Whole numeric Lua aircraft IDs such as `123.0` are accepted.
+was ambiguous. DCS can return aircraft IDs as numeric text: both `123.0` and
+`"123"` are normalized, while malformed IDs remain rejected. Mission adapter
+**v1.1** also normalizes them before sending. See [mission versions](MISSION-SCRIPT-VERSIONS.md)
+to confirm the Lua version actually loaded by the server.
 
 The relay sends a bounded JSON waypoint request to this project's loopback TCP
 listener **44327**. The bundled export component authenticates the local key,

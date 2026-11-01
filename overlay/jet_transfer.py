@@ -77,11 +77,14 @@ class JetTransfer:
             if not 0 <= alt <= 25000:
                 raise ValueError(f"Emitter elevation {alt:g} FT MSL outside supported 0-25000 FT")
             unit_id = data.get("unitId")
-            # Lua numbers may be serialized as 123.0. Accept whole numeric IDs
-            # while rejecting booleans, strings, fractions and missing values.
+            # Unit.getID() may return numeric text on DCS versions affected by
+            # the reported API type bug. Also support older mission adapters.
+            if isinstance(unit_id,str) and len(unit_id)<=32 and re.fullmatch(r"[0-9]+(?:\.0+)?",unit_id):
+                unit_id=float(unit_id)
             if (type(unit_id) not in (int,float) or not math.isfinite(unit_id)
                     or not 1 <= unit_id <= 1e12 or int(unit_id) != unit_id):
-                raise ValueError("Aircraft ID missing or invalid; update the server mission script")
+                version=data.get("missionVersion") or "unversioned"
+                raise ValueError(f"Aircraft ID missing or invalid in mission adapter {version}")
             unit_id = int(unit_id)
             distance = data.get("rangeNm")
             if type(distance) not in (int,float) or not math.isfinite(distance) or distance < 0:

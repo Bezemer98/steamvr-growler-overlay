@@ -74,7 +74,10 @@ For another Saved Games profile, add `-DcsProfile "C:\path\DCS.server"`.
 PowerShell helper. The batch launcher pauses at the end so results stay visible.
 
 Afterward start DCS Server, load the updated mission and check `dcs.log` for
-`Mission sandbox/API round trip verified`. The updater does not install DCS
+`Mission sandbox/API round trip verified`. Confirm the live adapter version
+beside HEAT in the panel matches the updater's installed version; see
+[mission-script version management](MISSION-SCRIPT-VERSIONS.md).
+The updater does not install DCS
 World releases, update Python packages or start/stop the TLS bridge.
 
 ## Server development

@@ -1784,6 +1784,10 @@ local function vrJsonString(value)
   return '"'..s..'"'
 end
 
+-- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
+-- and the numeric wire-protocol version. Bump for every adapter change.
+local VR_MISSION_VERSION = "1.1"
+
 local function vrJson(value)
   local kind=type(value)
   if kind=="nil" then return "null" end
@@ -2007,7 +2011,7 @@ local function vrUiGroups(unit,st)
 end
 
 local function vrResult(ok,message)
-  return vrJson({ok=ok==true,message=tostring(message or "")})
+  return vrJson({ok=ok==true,message=tostring(message or ""),missionVersion=VR_MISSION_VERSION})
 end
 
 -- F10 visibility is independent of the legacy RWR message/feed system.
@@ -2076,11 +2080,18 @@ local function vrCommand(playerName,action,value)
     if not ok or type(point)~="table" then return vrResult(false,"Emitter position unavailable") end
     local converted,lat,lon=pcall(function() return coord.LOtoLL(point) end)
     local idOk,unitId=pcall(function() return unit:getID() end)
-    if not converted or type(lat)~="number" or type(lon)~="number" or type(point.y)~="number" or not idOk then
+    -- DCS can return Unit.getID() as a numeric string. Keep the identity check,
+    -- but normalize it before JSON serialization instead of rejecting the pilot.
+    unitId=idOk and tonumber(unitId) or nil
+    if not unitId or unitId~=unitId or unitId<1 or unitId>1e12 or unitId%1~=0 then
+      return vrResult(false,"Aircraft ID unavailable in mission adapter v"..VR_MISSION_VERSION)
+    end
+    if not converted or type(lat)~="number" or type(lon)~="number" or type(point.y)~="number" then
       return vrResult(false,"Waypoint coordinate conversion unavailable")
     end
     return vrJson({ok=true,name=value,displayName=gm.uiDisplayName,latitude=lat,longitude=lon,
-      elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=gm.minRangeNm})
+      elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=gm.minRangeNm,
+      missionVersion=VR_MISSION_VERSION})
   elseif action=="xmit" and value=="ON" then
     if st.lockoutUntil and now<st.lockoutUntil then return vrResult(false,"Jammer cooling down") end
     st.xmit=true
@@ -2156,10 +2167,11 @@ end
 
 local function vrStatus(playerName)
   local unit,st=vrFindPlayer(playerName)
-  if not unit then return vrJson({ready=false,message="No active Growler slot"}) end
+  if not unit then return vrJson({ready=false,message="No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
+    missionVersion=VR_MISSION_VERSION,
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
     transmitterRange=true,waypointExport=true,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
@@ -2258,8 +2270,12 @@ end
 
 GROWLER_AEA_VR_API={
   version=1,
+  missionVersion=VR_MISSION_VERSION,
   command=vrCommand,
   status=vrStatus,
   targets=vrTargets,
   map=vrMap,
 }
+if env and type(env.info)=="function" then
+  env.info("[GrowlerAEA] Mission adapter v"..VR_MISSION_VERSION.." loaded (gameplay baseline v2.0; protocol v1)")
+end

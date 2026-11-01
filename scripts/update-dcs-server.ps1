@@ -86,6 +86,10 @@ try {
         foreach ($source in @($hookSource, $missionSource, $baselineSource)) {
             if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw ('Missing source: ' + $source) }
         }
+        $versionMatch = [regex]::Match([IO.File]::ReadAllText($missionSource), 'local VR_MISSION_VERSION\s*=\s*"([0-9]+\.[0-9]+)"')
+        if (-not $versionMatch.Success) { throw 'Mission adapter has no valid version stamp.' }
+        $missionVersion = $versionMatch.Groups[1].Value
+        Write-Output ('Prepared mission adapter v' + $missionVersion)
         if (@(Get-RunningDcs).Count -gt 0) { throw 'DCS started during preparation. Close it and rerun.' }
 
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
@@ -111,6 +115,7 @@ try {
         }
         Write-Output ('Server hook updated: ' + (Join-Path $hooksFolder 'Growler_AEA_Hook.lua'))
         Write-Output ('Previous integration files backed up to: ' + $backupFolder)
+        Write-Output ('Installed mission adapter source: v' + $missionVersion)
         if (-not $Mission) {
             Write-Output ''
             Write-Output 'MISSION ACTION REQUIRED: update each mission using Growler.'
@@ -121,6 +126,7 @@ try {
         Write-Output ''
         Write-Output 'Start DCS Server and load the updated mission. Leave the existing TLS bridge running.'
         Write-Output 'Check dcs.log for: Mission sandbox/API round trip verified'
+        Write-Output ('Confirm the panel header says v' + $missionVersion + ' after loading the updated mission.')
         Write-Output 'After a server restart, pilots may need to pair again through /growler in chat.'
     } finally { Pop-Location }
 } catch {

@@ -2,6 +2,10 @@
 
 `Growler_AEA_Script.lua` is the mission script with the VR adapter appended. The original supplied file remains unchanged at the project root.
 
+The current **mission adapter is v1.1**, independently versioned from the v2.0
+gameplay baseline and protocol v1. Its live version appears beside HEAT in the
+native panel and in the server log. See [version history and update rules](../docs/MISSION-SCRIPT-VERSIONS.md).
+
 `Growler_AEA_Hook.lua` belongs in the dedicated server profile's `Scripts\Hooks` folder. `Growler_AEA_VR_Users.example.lua` is a template; the real `Growler_AEA_VR_Users.lua` contains per-pilot token-to-UCID mappings and is ignored by Git.
 
 The hook listens only on loopback port `44322`. The Python TLS bridge is the only component intended to accept remote pilot connections. Do not create a public firewall rule until the TLS certificate, client configuration, and token mapping are ready.
