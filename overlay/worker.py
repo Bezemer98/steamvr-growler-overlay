@@ -125,7 +125,12 @@ class NetworkWorker(QThread):
 
                     now = time.monotonic()
                     if now >= next_status:
-                        state = client.request("STATUS")
+                        try:
+                            state = client.request("STATUS")
+                        except BridgeError as exc:
+                            if str(exc) != "Rate limited":
+                                raise
+                            state = None
                         if isinstance(state, dict):
                             dlink_supported = (state.get("ready") is True and state.get("ewDatalink") is True
                                                and state.get("ewDatalinkVersion") == 1)
@@ -133,12 +138,17 @@ class NetworkWorker(QThread):
                             filters_supported = state.get("transmitterFilters") is True
                             range_supported = state.get("transmitterRange") is True
                             self.status_received.emit(state)
-                        next_status = now + 0.8
+                        next_status = time.monotonic() + 0.8
                     if now >= next_targets:
-                        targets = client.request("TARGETS")
+                        try:
+                            targets = client.request("TARGETS")
+                        except BridgeError as exc:
+                            if str(exc) != "Rate limited":
+                                raise
+                            targets = None
                         if isinstance(targets, list):
                             self.targets_received.emit(targets)
-                        next_targets = now + 2.1
+                        next_targets = time.monotonic() + 2.1
                     if self._map_enabled and not map_unsupported and now >= next_map:
                         page, category = self._map_request
                         try:

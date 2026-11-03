@@ -92,20 +92,32 @@ function background.new(parent, anchor, makeLayer)
         -- Calibrate with the engine projection rather than guessing whether
         -- SetScale means map width, height or a cartographic scale denominator.
         local desired=scene.rangeNm*1852/((math.min(scene.width,scene.height)/2-18)*scale)
-        view:setScale(desired*w)
-        local n0,e0=sample(w/2,h/2)
-        local n1,e1=sample(w/2+64,h/2)
-        local measured=(e1-e0)/64
-        assert(measured>0,'Map east axis is not aligned')
-        view:setScale(view:getScale()*desired/measured)
-        n0,e0=sample(w/2,h/2)
-        n1,e1=sample(w/2+64,h/2)
-        local n2,e2=sample(w/2,h/2+64)
-        local tolerance=desired*0.02
-        assert(math.abs((e1-e0)/64-desired)<tolerance and math.abs((n1-n0)/64)<tolerance
-          and math.abs((n2-n0)/64+desired)<tolerance and math.abs((e2-e0)/64)<tolerance
-          and math.abs(n0-scene.center.northM)<desired and math.abs(e0-scene.center.eastM)<desired,
-          'Map scale/orientation does not match HSD')
+        local requested=desired*w
+        local mismatch
+        for _=1,3 do
+          view:setScale(requested)
+          -- A zoom can shift or clamp the camera. Recenter at the new scale
+          -- before measuring the projection used by the tactical overlay.
+          view:setCamera(scene.center.northM,scene.center.eastM)
+          local n0,e0=sample(w/2,h/2)
+          local n1,e1=sample(w/2+64,h/2)
+          local n2,e2=sample(w/2,h/2+64)
+          local east,north=(e1-e0)/64,(n0-n2)/64
+          local skewN,skewE=(n1-n0)/64,(e2-e0)/64
+          local offsetN,offsetE=n0-scene.center.northM,e0-scene.center.eastM
+          local tolerance=desired*0.02
+          if math.abs(east-desired)<tolerance and math.abs(north-desired)<tolerance
+              and math.abs(skewN)<tolerance and math.abs(skewE)<tolerance
+              and math.abs(offsetN)<desired and math.abs(offsetE)<desired then
+            mismatch=nil
+            break
+          end
+          mismatch=string.format('Map calibration %g NM: want %.1f m/px; E %.1f N %.1f; skew %.1f/%.1f; center offset %.0f/%.0f m',
+            scene.rangeNm,desired,east,north,skewN,skewE,offsetN,offsetE)
+          if east<=0 then break end
+          requested=view:getScale()*desired/east
+        end
+        if mismatch then error(mismatch,0) end
         geometry=key
       end
       -- Output = brightness * (contrast * map + (1-contrast) * mid-grey).

@@ -20,7 +20,10 @@ def enable_map(fixture):
         function w:initEDTerrainGraphics() terrainInit=terrainInit+1 end
         function w:setMapMode(mode) self.mode=mode end
         function w:setCamera(n,e) self.n=n; self.e=e end
-        function w:setScale(s) self.scale=s end
+        function w:setScale(s)
+          self.scale=s
+          if shiftCameraOnScale then self.n=self.n+5000; self.e=self.e-3000 end
+        end
         function w:getScale() return self.scale end
         function w:widgetToWindow(x,y) return x+self.bounds.x,y+self.bounds.y end
         function w:getMapPoint(x,y)
@@ -91,6 +94,15 @@ class MapBackgroundTests(unittest.TestCase):
         # Tactical picking continues through the original command path.
         self.lua.execute("findMapTarget('Site').click()")
         self.assertEqual(self.fixture.requests[-1]['action'],'target')
+
+    def test_expand_and_return_recenter_after_native_zoom_moves_the_camera(self):
+        self.lua.execute("shiftCameraOnScale=true; findButton('EXPAND x4').click(); findMapTarget('Site').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.n'),28520)
+        self.assertEqual(self.lua.eval('nativeMap.e'),29260)
+        self.lua.execute("findButton('RETURN').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.n'),10000)
 
     def test_motion_uses_current_center_and_display_settings_survive_black(self):
         self.lua.execute("findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")
