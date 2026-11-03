@@ -60,6 +60,8 @@ function theme.skin(kind, role, selected)
     if isButton then
       data.bkg=background(disabled and not isTrack and '0x17212aff' or (hover and colors.hover or fill),
                           disabled and not isTrack and '0x293944ff' or (pressed and colors.accent or border))
+    elseif isMap then
+      data.bkg=background('0x101820ee','0x101820ee')
     elseif isCard then
       data.bkg=background(colors.surface,colors.surface)
     elseif role=='plot' then

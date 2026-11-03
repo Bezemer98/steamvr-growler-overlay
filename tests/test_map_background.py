@@ -55,19 +55,20 @@ class MapBackgroundTests(unittest.TestCase):
         self.snapshot={'available':True,'ownship':{'northM':10000,'eastM':20000,'headingDeg':90},
                        'contacts':[{'name':'Site','northM':28520,'eastM':29260,'selected':True}]}
         self.fixture.update(tactical=self.snapshot,targets=[{'name':'Site','selected':True}])
-        self.lua.execute('window.hotkey()')
+        self.lua.execute("window.hotkey(); findButton('MAP SET').click()")
 
     def test_map_is_default_and_toggle_never_sends_a_command(self):
         self.assertEqual(self.lua.eval('created'),1)
         count=len(self.fixture.requests)
         self.assertTrue(self.lua.eval('nativeMap.visible'))
-        self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'map')
         self.assertFalse(self.lua.eval('nativeMap.enabled'))
         self.assertTrue(self.lua.eval('nativeMap.mouseRemoved'))
         self.assertFalse(self.lua.eval("nativeMap.layers['USER OBJECTS']"))
         self.assertEqual(self.lua.eval('created'),1)
-        self.lua.execute("findButton('MAP VIEW').click()")
+        self.lua.execute("findButton('TACTICAL').click(); findButton('CHART').click()")
         self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.lua.execute("findButton('MAP SET').click()")
         self.assertFalse(self.lua.eval("findButton('BRT +').visible"))
         self.assertEqual(len(self.fixture.requests),count)
 
@@ -81,9 +82,9 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertLess(map_index,min(masks))
         self.assertLess(max(masks),target_index)
         # Recreating a map must enumerate the updated list, not reuse a stale index.
-        self.lua.execute("findButton('MAP VIEW').click(); findButton('BLACK').click()")
+        self.lua.execute("findButton('TACTICAL').click(); findButton('CHART').click(); findButton('BLACK').click()")
         self.assertTrue(self.lua.eval('nativeMap.visible'))
-        self.assertEqual(self.lua.eval('created'),2)
+        self.assertEqual(self.lua.eval('created'),3)
 
     def test_projection_matches_zoom_resize_and_expanded_center(self):
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/246)
@@ -120,10 +121,10 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('nativeMap.n'),-990000)
         self.assertLess(self.lua.eval('nativeMap.mapBounds[1]'),-1400000)
 
-    def test_motion_uses_current_center_and_display_settings_survive_black(self):
-        self.lua.execute("findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")
-        self.assertTrue(any(w['text']=='BRT 60' for _,w in self.lua.globals().widgets.items()))
-        self.assertTrue(any(w['text']=='CON 90' for _,w in self.lua.globals().widgets.items()))
+    def test_motion_uses_current_center_after_cycling_presets(self):
+        self.lua.execute("findButton('BRT -').click(); findButton('CON -').click(); findButton('TACTICAL').click(); findButton('CHART').click(); findButton('BLACK').click()")
+        self.assertTrue(any(w['text']=='BRT 45' for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['text']=='CON 65' for _,w in self.lua.globals().widgets.items()))
         self.snapshot['ownship']['northM']=12000
         self.snapshot['ownship']['eastM']=21000
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
@@ -135,23 +136,23 @@ class MapBackgroundTests(unittest.TestCase):
         self.lua.execute("findButton('BRT -').click(); findButton('CON -').click()")
         count=len(self.fixture.requests)
         masks=[w for _,w in self.lua.globals().widgets.items() if w['opacity'] is not None]
-        self.assertEqual(sorted(round(w['opacity'],2) for w in masks),[0.1,0.4])
+        self.assertEqual(sorted(round(w['opacity'],2) for w in masks),[0.45,0.65])
         indexes={w['text']:i for i,w in self.lua.globals().widgets.items() if w['kind']=='GUIMapView' or w['_growlerMapTarget']}
         self.assertLess(indexes['native-map'],indexes['1'])
         for _ in range(20):
             self.lua.execute("findButton('CON -').click(); findButton('BRT +').click()")
         self.assertTrue(any(w['text']=='CON 0' for _,w in self.lua.globals().widgets.items()))
         self.assertTrue(any(w['text']=='BRT 100' for _,w in self.lua.globals().widgets.items()))
-        self.lua.execute("findButton('ELEV').click()")
-        self.assertEqual(self.lua.eval('nativeMap.mode'),'satellite')
-        self.lua.execute("findButton('RESET').click()")
+        self.lua.execute("findButton('CHART').click()")
         self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
-        self.assertTrue(any(w['text']=='BRT 70' for _,w in self.lua.globals().widgets.items()))
-        self.assertTrue(any(w['text']=='CON 100' for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('RESET').click()")
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'map')
+        self.assertTrue(any(w['text']=='BRT 45' for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['text']=='CON 65' for _,w in self.lua.globals().widgets.items()))
         self.assertEqual(len(self.fixture.requests),count)
 
     def test_failure_falls_back_to_black_and_explicit_retry_recovers(self):
-        self.lua.execute("findButton('MAP VIEW').click(); package.loaded.GUIMapView.new=function() error('API absent') end; findButton('BLACK').click()")
+        self.lua.execute("findButton('TACTICAL').click(); findButton('CHART').click(); package.loaded.GUIMapView.new=function() error('API absent') end; findButton('BLACK').click()")
         self.assertIsNotNone(self.lua.eval("findButton('BLACK')"))
         self.assertTrue(any('API absent' in str(w['tooltip']) for _,w in self.lua.globals().widgets.items()))
         enable_map(self.fixture)
@@ -160,7 +161,7 @@ class MapBackgroundTests(unittest.TestCase):
 
     def test_bad_projection_falls_back_without_losing_tactical_picking(self):
         self.lua.execute('''
-          findButton('MAP VIEW').click()
+          findButton('TACTICAL').click(); findButton('CHART').click()
           local new=package.loaded.GUIMapView.new
           package.loaded.GUIMapView.new=function()
             local w=new(); function w:getMapPoint() return 0,0 end; return w
@@ -191,4 +192,4 @@ class MapBackgroundTests(unittest.TestCase):
         self.fixture.update(tactical=self.snapshot)
         self.lua.execute('window.hotkey()')
         self.assertEqual(self.lua.eval('created'),2)
-        self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'map')

@@ -17,7 +17,7 @@ local MAX_LINE_BYTES = 8192
 local MAX_BUFFER_BYTES = 16384
 local STATUS_INTERVAL = 0.75
 local TARGETS_INTERVAL = 2.0
-local MAP_INTERVAL = 1.0
+local MAP_INTERVAL = 0.5
 local COMMAND_INTERVAL = 0.15
 local CLIENT_IDLE_TIMEOUT = 120
 local AUTH_TIMEOUT = 10
@@ -248,7 +248,9 @@ local function handleRequest(client, state, line, now)
   local expression
 
   if kind == "STATUS" and #fields == 3 then
-    expression = "GROWLER_AEA_VR_API.status(" .. escapedPlayer .. ")"
+    -- Advertise the limit enforced by this hook, even with an older mission adapter.
+    expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
+      .. "); return (status:gsub('^{', '{\"tacticalIntervalMs\":" .. math.floor(MAP_INTERVAL * 1000) .. ",', 1)) end)()"
   elseif kind == "TARGETS" and #fields == 3 then
     expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. ")"
   elseif kind == "MAP" and (#fields == 3 or #fields == 5) then

@@ -88,6 +88,7 @@ class NetworkWorker(QThread):
                 next_status = 0.0
                 next_targets = 0.0
                 next_map = 0.0
+                tactical_interval = 1.1
                 next_command = 0.0
                 map_unsupported = False
                 dlink_unsupported = False
@@ -132,6 +133,8 @@ class NetworkWorker(QThread):
                                 raise
                             state = None
                         if isinstance(state, dict):
+                            interval_ms = state.get("tacticalIntervalMs")
+                            tactical_interval = interval_ms / 1000 + 0.025 if type(interval_ms) is int and 500 <= interval_ms <= 1000 else 1.1
                             dlink_supported = (state.get("ready") is True and state.get("ewDatalink") is True
                                                and state.get("ewDatalinkVersion") == 1)
                             locations_supported = state.get("transmitterLocations") is True
@@ -149,7 +152,7 @@ class NetworkWorker(QThread):
                         if isinstance(targets, list):
                             self.targets_received.emit(targets)
                         next_targets = time.monotonic() + 2.1
-                    if self._map_enabled and not map_unsupported and now >= next_map:
+                    if self._map_enabled and not map_unsupported and self._commands.empty() and now >= next_map:
                         page, category = self._map_request
                         try:
                             if page and (not locations_supported or locations_unsupported or (category!="ALL" and not filters_supported)):
@@ -164,6 +167,9 @@ class NetworkWorker(QThread):
                                 map_unsupported = snapshot.get("unsupported") is True
                                 self.map_received.emit(snapshot)
                         except BridgeError as exc:
+                            if str(exc) == "Rate limited":
+                                next_map = time.monotonic() + 1.1
+                                continue
                             # An old hook/mission must not break the working
                             # controls when only the optional map is unavailable.
                             if page:
@@ -173,10 +179,11 @@ class NetworkWorker(QThread):
                             self.map_received.emit({"available": False, "page": page, "filter": category,
                                 "message": ("Update server hook and mission adapter for tactical MAP. " if map_unsupported else
                                             "Tactical positions temporarily unavailable. ") + str(exc)})
-                        next_map = time.monotonic() + 1.1
+                        next_map = time.monotonic() + (1.1 if page else tactical_interval)
                     scope = self._dlink_scope
                     if (self._map_enabled and scope != "OFF" and dlink_supported and not dlink_unsupported
                             and self._commands.empty() and time.monotonic() >= next_dlink):
+                        retry_interval = tactical_interval
                         try:
                             snapshot = client.request("DLINK", scope)
                             if isinstance(snapshot, dict):
@@ -187,9 +194,11 @@ class NetworkWorker(QThread):
                                                 "Mission API unavailable or command failed"}:
                                 raise
                             dlink_unsupported = str(exc) == "Unsupported request"
-                            if str(exc) != "Rate limited":
+                            if str(exc) == "Rate limited":
+                                retry_interval = 1.1
+                            else:
                                 self.dlink_received.emit({"available": False})
-                        next_dlink = time.monotonic() + 1.1
+                        next_dlink = time.monotonic() + retry_interval
                     self.msleep(25)
             except Exception as exc:
                 self.link_changed.emit(False, str(exc))

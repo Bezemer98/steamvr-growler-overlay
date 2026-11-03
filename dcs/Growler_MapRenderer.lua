@@ -10,29 +10,60 @@ function renderer.new(makeStatic, base)
   for i=1,320 do self.lines[i]=makeStatic() end
   for i=1,32 do self.labels[i]=makeStatic() end
 
+  local function hideFrom(items, first)
+    for i=first,#items do
+      local item=items[i]
+      if item._mapVisible then
+        item:setVisible(false)
+        item._mapVisible=false
+      end
+    end
+  end
+
+  local function place(item,x,y,w,h)
+    local b=item._mapBounds
+    if not b or b[1]~=x or b[2]~=y or b[3]~=w or b[4]~=h then
+      item:setBounds(x,y,w,h)
+      item._mapBounds={x,y,w,h}
+    end
+    if not item._mapVisible then
+      item:setVisible(true)
+      item._mapVisible=true
+    end
+  end
+
   function self:hide()
-    for _,item in ipairs(self.lines) do item:setVisible(false) end
-    for _,item in ipairs(self.labels) do item:setVisible(false) end
+    hideFrom(self.lines,1)
+    hideFrom(self.labels,1)
   end
 
   function self:draw(scene, scale, theme)
-    self:hide()
+    hideFrom(self.lines,#scene.lines+1)
+    hideFrom(self.labels,#scene.labels+1)
     for i,line in ipairs(scene.lines) do
       local item=self.lines[i]
       if not item then break end
       local dx,dy=(line.x2-line.x1)*scale,(line.y2-line.y1)*scale
       local width,height=math.max(1,math.ceil(math.sqrt(dx*dx+dy*dy))+1),math.max(1,rounded((line.width or 1)*scale))
-      local picture={file=base..'Growler_MapPixel.png',color=colors[line.role] or colors.grid,
-        rect={x1=0,y1=0,x2=2,y2=2},size={horz=width,vert=height},
-        horzAlign={type='min'},vertAlign={type='min'}}
-      local state={{picture=picture}}
-      item:setSkin({version=1,skinData={type='Static',params={insets={left=0,right=0,top=0,bottom=0}},
-        states={released=state,disabled=state,hover=state,pressed=state,focused={}}}})
-      item:setBounds(rounded((scene.x+line.x1)*scale),rounded((scene.y+line.y1)*scale),width,height)
-      item:setPivotPoint(0,0)
+      local color=colors[line.role] or colors.grid
+      local skinKey=color..':'..width..':'..height
+      if item._mapSkin~=skinKey then
+        local picture={file=base..'Growler_MapPixel.png',color=color,
+          rect={x1=0,y1=0,x2=2,y2=2},size={horz=width,vert=height},
+          horzAlign={type='min'},vertAlign={type='min'}}
+        local state={{picture=picture}}
+        item:setSkin({version=1,skinData={type='Static',params={insets={left=0,right=0,top=0,bottom=0}},
+          states={released=state,disabled=state,hover=state,pressed=state,focused={}}}})
+        if not item._mapSkin then item:setPivotPoint(0,0) end
+        item._mapSkin=skinKey
+      end
       -- Static rotates counterclockwise; screen Y grows downward.
-      item:setAngle(-math.deg(math.atan2(dy,dx)))
-      item:setVisible(true)
+      local angle=-math.deg(math.atan2(dy,dx))
+      if item._mapAngle~=angle then
+        item:setAngle(angle)
+        item._mapAngle=angle
+      end
+      place(item,rounded((scene.x+line.x1)*scale),rounded((scene.y+line.y1)*scale),width,height)
       item._mapLine=true
       item._mapLineRole=line.role
     end
@@ -41,14 +72,22 @@ function renderer.new(makeStatic, base)
       if not item then break end
       -- Build the final scaled single-line skin before applying it. Avoid
       -- briefly applying the unscaled font to a reused, narrower label widget.
-      local skin=theme.skin('Static','map'..label.role,false)
-      for _,state in pairs(skin.skinData.states) do
-        for _,part in ipairs(state) do if part.text then part.text.fontSize=rounded(12*scale) end end
+      local fontSize=rounded(12*scale)
+      local skinKey=label.role..':'..fontSize
+      if item._mapSkin~=skinKey then
+        local skin=theme.skin('Static','map'..label.role,false)
+        for _,state in pairs(skin.skinData.states) do
+          for _,part in ipairs(state) do if part.text then part.text.fontSize=fontSize end end
+        end
+        item:setSkin(skin)
+        item._mapSkin=skinKey
       end
-      item:setSkin(skin)
-      item:setBounds(rounded((scene.x+label.x)*scale),rounded((scene.y+label.y)*scale),
-                     rounded(math.min(label.width or 165,scene.width-label.x)*scale),rounded(math.min(20,scene.height-label.y)*scale))
-      item:setText(label.text); item:setVisible(true)
+      if item._mapText~=label.text then
+        item:setText(label.text)
+        item._mapText=label.text
+      end
+      place(item,rounded((scene.x+label.x)*scale),rounded((scene.y+label.y)*scale),
+        rounded(math.min(label.width or 165,scene.width-label.x)*scale),rounded(math.min(20,scene.height-label.y)*scale))
     end
   end
 

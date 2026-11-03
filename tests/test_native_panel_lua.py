@@ -335,11 +335,12 @@ class NativePanelLuaTests(unittest.TestCase):
             self.assertLess(math.dist(selected_endpoint,(marker['x']+marker['w']/2,marker['y']+marker['h']/2)),3)
         self.assertFalse(any(w['kind']=='Button' and str(w['text']).startswith('BG:') for _,w in self.lua.globals().widgets.items()))
 
-    def test_hsd_coordinate_control_and_bottom_readouts_are_removed(self):
+    def test_hsd_selected_contact_strip_has_an_empty_state(self):
         self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]})
         self.lua.execute('window.hotkey()')
         self.assertFalse(any(w['visible'] and str(w['text']).startswith('COORD:') for _,w in self.lua.globals().widgets.items()))
-        self.assertFalse(any(w['visible'] and w['bounds']['y']>=694 for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any(w['visible'] and w['bounds']['y']>=694 and w['text']=='No eligible emitter positions.'
+                            for _,w in self.lua.globals().widgets.items()))
 
     def test_hsd_target_pick_waits_for_server_confirmation_and_ignores_double_click(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
@@ -445,7 +446,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(status={'targetingMode':'MANUAL'})
         count=len(self.requests)
-        self.lua.execute("findButton('MAP VIEW').click()")
+        self.lua.execute("findButton('MAP SET').click()")
         self.assertEqual(len(self.requests),count)
         self.assertTrue(self.lua.eval("findButton('TRANSMIT').enabled"))
 
@@ -507,8 +508,8 @@ class NativePanelLuaTests(unittest.TestCase):
         for width in [396,528,660,792,990,1188]:
             self.lua.execute(f'window:setSize({width},window.height)')
             labels={w['text']:w for _,w in self.lua.globals().widgets.items()
-                    if w['visible'] and w['kind']=='Static' and w['text'] in ['1 P SA10','2 P Type52','3 P Type71']}
-            self.assertEqual(set(labels),{'1 P SA10','2 P Type52','3 P Type71'})
+                    if w['visible'] and w['kind']=='Static' and w['text'] in ['SA10','Type52','Type71']}
+            self.assertEqual(set(labels),{'Type71'})
             for text,widget in labels.items():
                 skin=widget['skin']['skinData']
                 self.assertFalse(skin['params']['textWrapping'])

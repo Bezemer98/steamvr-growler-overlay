@@ -71,7 +71,8 @@ local function clipCircle(x,y,dx,dy,radius)
   if first<last then return first,last end
 end
 
-function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections)
+function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter)
+  declutter=declutter or 'ALL'
   local scene={available=false,lines={},labels={},markers={},message='Waiting for HSD positions',
                x=map.x,y=map.y,width=map.width,height=map.height}
   if type(snapshot)~='table' or snapshot.available~=true or not point(snapshot.ownship) then
@@ -174,6 +175,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   for _,contact in ipairs(contacts) do if point(contact) and type(contact.name)=='string' then ordered[#ordered+1]=contact end end
   table.sort(ordered,function(a,b) return a.name<b.name end)
   local focused
+  local hiddenLabels, omittedLinks=0,0
   local function free(x,y,name)
     if x<16 or x>map.width-16 or y<70 or y>map.height-36 then return false end
     if ownProtect and x>ownProtect.x1 and x<ownProtect.x2 and y>ownProtect.y1 and y<ownProtect.y2 then return false end
@@ -203,7 +205,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
       end
     end
     occupied[#occupied+1]={x=x,y=y}
-    local marker={name=contact.name,displayName=tostring(contact.displayName or contact.name),x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
+    local marker={name=contact.name,harmCode=contact.harmCode,displayName=tostring(contact.displayName or contact.name),x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
       selected=contact.selected==true,jamming=contact.jamming or {state='unknown',label='NO JAM REPORT'},rangeNm=distance,bearingDeg=(math.deg(math.atan2(e,n))+360)%360,offscale=offscale}
     if marker.jamming.state=='eccm' then
       -- Indeterminate loading dots, not an invented probability/progress value.
@@ -256,7 +258,8 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     end
   end
   for _,marker in ipairs(priority) do
-    local text=tostring(marker.index)..(marker.selected and ' P ' or ' ')..marker.displayName:sub(1,18)
+    local effect=({jammed='JAM',eccm='REACQ',burnthrough='BT'})[marker.jamming.state]
+    local text=marker.displayName:sub(1,18)..(effect and ' '..effect or '')
     -- Reserve a full scaled glyph cell plus margin, rather than average
     -- character widths that can wrap short names in DCS's actual VR font.
     local peers=peerLabels[marker.name]
@@ -268,13 +271,16 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
       {marker.x+18,marker.y+22},{marker.x-w-18,marker.y+22},
       {marker.x-w/2,marker.y-39},{marker.x-w/2,marker.y+40},
       {marker.x+18,marker.y-60},{marker.x-w-18,marker.y-60}}
+    local placed=false
     for _,p in ipairs(candidates) do
-      if clearLabel(p[1],p[2],w) then
+      if (declutter=='ALL' or marker==focused) and clearLabel(p[1],p[2],w) then
         labels[#labels+1]={x=p[1],y=p[2],w=w}
+        placed=true
         label(text,p[1],p[2],marker.jamming.state=='unknown' and 'eligible' or marker.jamming.state,w)
         break
       end
     end
+    if not placed then hiddenLabels=hiddenLabels+1 end
   end
 
   -- Connect every reported jammer effect, not just the inspected contact.
@@ -310,7 +316,6 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     (tonumber(snapshot.omitted) or 0)>0 and ' / CONTACT LIMIT' or '')
   label(string.format('%d / %d contacts',#scene.markers,tonumber(snapshot.total) or #scene.markers),map.width-165,3,'muted',160)
   if dlink and dlink.available then
-    local dropped=0
     local function dlLabel(text,x,y,width)
       if #scene.labels>=32 or not clearLabel(x,y,width) then return false end
       labels[#labels+1]={x=x,y=y,w=width}
@@ -320,10 +325,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local function badge(text,x,y)
       local w=math.min(300,#text*12+10)
       if not dlLabel(text,x+16,y+18,w) and not dlLabel(text,x-w-16,y+18,w)
-          and not dlLabel(text,x-w/2,y-38,w) then dropped=dropped+1 end
+          and not dlLabel(text,x-w/2,y-38,w) then hiddenLabels=hiddenLabels+1 end
     end
     for _,marker in ipairs(priority) do
-      if marker.dlinkBadge then badge(marker.dlinkBadge,marker.x,marker.y) end
+      if marker.dlinkBadge and declutter=='ALL' then badge(marker.dlinkBadge,marker.x,marker.y) end
     end
     local limit=320-#ownLines
     local peers={}
@@ -347,7 +352,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
             line(noseX,noseY,x+dx*18,y+dy*18,'dlink')
           end
           local width=math.min(220,#peer.label*12+10)
-          if not dlLabel(peer.label,x-width/2,y-30,width) then dropped=dropped+1 end
+          if (declutter~='MIN' or peer.id==inspected) and not dlLabel(peer.label,x-width/2,y-30,width) then hiddenLabels=hiddenLabels+1 end
         end
       end
     end
@@ -358,8 +363,8 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
           line(x,y-6,x+6,y,'dlink'); line(x+6,y,x,y+6,'dlink')
           line(x,y+6,x-6,y,'dlink'); line(x-6,y,x,y-6,'dlink')
           local picked=ownSelections and ownSelections[target.name]
-          badge(tostring(target.displayName or target.name)..' / '..(picked and 'YOU + ' or '')..
-            table.concat(peerLabels[target.name],', '),x,y)
+          if declutter=='ALL' then badge(tostring(target.displayName or target.name)..' / '..(picked and 'YOU + ' or '')..
+            table.concat(peerLabels[target.name],', '),x,y) end
         end
       end
     end
@@ -369,7 +374,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
         local x,y=rawProject(peer)
         for _,link in ipairs(dlink.associations) do
           local target=dlink.targets[link.target]
-          if link.wingman==index and point(target) then
+          local relevant=declutter=='ALL' or peer.id==inspected or
+            (declutter=='NORMAL' and target and ((focused and target.name==focused.name) or
+              (ownSelections and ownSelections[target.name])))
+          if link.wingman==index and point(target) and relevant then
             local tx,ty=rawProject(target)
             local dx,dy=tx-x,ty-y
             local first,last=clipCircle(x-cx,y-cy,dx,dy,r)
@@ -381,18 +389,20 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
                   local b=first+(last-first)*(i+.75)/segments
                   line(x+a*dx,y+a*dy,x+b*dx,y+b*dy,'dlink')
                 end
-              else dropped=dropped+1 end
+              else omittedLinks=omittedLinks+1 end
             end
           end
         end
       end
     end
-    scene.dlinkSummary=string.format('DL %d PEERS  /  %d OMITTED',#dlink.wingmen,
-      dlink.omittedTracks+dlink.omittedSelections+dropped)
+    scene.dlinkSummary=string.format('DL %d PEERS',#dlink.wingmen)
     -- Leave one fixed slot for the summary even when every badge was drawn.
     if #scene.labels>=32 then scene.labels[#scene.labels]=nil end
     label(scene.dlinkSummary,6,54,'own',370)
   end
+  scene.dlinkCounts=string.format('%d tracks omitted / %d associations omitted / %d labels hidden',
+    (tonumber(snapshot.omitted) or 0)+math.max(0,#ordered-#scene.markers)+(dlink and dlink.omittedTracks or 0),
+    omittedLinks+(dlink and dlink.omittedSelections or 0),hiddenLabels)
   -- Paint ownship last, above grid lines and target bearing lines.
   for _,item in ipairs(ownLines) do scene.lines[#scene.lines+1]=item end
   return scene
