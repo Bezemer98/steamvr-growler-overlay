@@ -13,6 +13,28 @@ class TacticalGeometryTests(unittest.TestCase):
         return self.lua.table_from(dict(available=True,ownship=self.lua.table_from(dict(northM=north,eastM=east,headingDeg=90)),
             contacts=self.lua.table_from([self.lua.table_from(c) for c in contacts or []])))
 
+    def test_dcntr_plots_contacts_beyond_the_ring_in_the_forward_plot(self):
+        scene=self.map.scene(self.snapshot([
+            dict(name='Ahead',northM=0,eastM=1852*55),
+            dict(name='Beyond',northM=0,eastM=1852*80),
+        ]),50,None,None,0,None,None,None,'NORMAL',True)
+        markers={marker.name:marker for marker in scene.markers.values()}
+        self.assertFalse(markers['Ahead'].offscale)
+        self.assertAlmostEqual(markers['Ahead'].plotY,352-260*55/50)
+        self.assertTrue(markers['Beyond'].offscale)
+        self.assertAlmostEqual(markers['Beyond'].plotY,49)
+
+    def test_north_up_plots_contacts_outside_the_ring_before_clipping_at_the_edge(self):
+        scene=self.map.scene(self.snapshot([
+            dict(name='East',northM=0,eastM=1852*60),
+            dict(name='Far East',northM=0,eastM=1852*90),
+        ]),50,None)
+        markers={marker.name:marker for marker in scene.markers.values()}
+        self.assertFalse(markers['East'].offscale)
+        self.assertAlmostEqual(markers['East'].plotX,310+213*60/50)
+        self.assertTrue(markers['Far East'].offscale)
+        self.assertAlmostEqual(markers['Far East'].plotX,604)
+
     def test_grid_north_is_up_east_is_right_and_distances_are_nautical_miles(self):
         scene=self.map.scene(self.snapshot([
             dict(name='North',northM=1852*25,eastM=0,selected=True),
@@ -285,7 +307,7 @@ class MissionMapAdapterTests(unittest.TestCase):
                     getUnits=function() return {radar} end}
           end
           for i=1,24 do
-            local name=string.rep('Ã©" ',125)..i
+            local name=string.rep('ÃƒÆ’Ã‚Â©" ',125)..i
             st.manualOrder[i]=name
             st.manualTargets[name]=true
           end

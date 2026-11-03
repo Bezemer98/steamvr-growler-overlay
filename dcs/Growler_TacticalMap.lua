@@ -100,7 +100,22 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     cy=map.height-110
     r=map.width/2-50
   end
-  local plotBottom=map.height-24
+  local plotBottom=map.height-(forwardView and 24 or 18)
+  local plotTop,plotLeft,plotRight=forwardView and 49 or 18,16,map.width-16
+  local function clipPlot(x,y,dx,dy)
+    local first,last=0,1
+    for _,axis in ipairs({{x,dx,plotLeft,plotRight},{y,dy,plotTop,plotBottom}}) do
+      local origin,delta,lo,hi=unpack(axis)
+      if delta==0 then
+        if origin<lo or origin>hi then return end
+      else
+        local a,b=(lo-origin)/delta,(hi-origin)/delta
+        first,last=math.max(first,math.min(a,b)),math.min(last,math.max(a,b))
+        if first>last then return end
+      end
+    end
+    return first,last
+  end
   local metresPerPixel=scene.rangeNm*1852/r
   scene.projection={heading=heading, x=cx, y=cy, metresPerPixel=metresPerPixel}
   local ownLines={}
@@ -135,7 +150,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local dx,dy=x-cx,y-cy
     local distance=math.sqrt(dx*dx+dy*dy)
     local ratio=distance>r and r/distance or 1
-    if forwardView and dy>0 then ratio=math.min(ratio,(plotBottom-cy)/dy) end
+    if not scene.expanded then
+      local _,edge=clipPlot(cx,cy,dx,dy)
+      ratio=edge or 1
+    end
     return cx+dx*ratio,cy+dy*ratio,ratio<1
   end
   for _,fraction in ipairs({0.5,1}) do
@@ -213,7 +231,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   local focused
   local hiddenLabels, omittedLinks=0,0
   local function free(x,y,name)
-    if x<16 or x>map.width-16 or y<91 or y>map.height-40 then return false end
+    if x<16 or x>map.width-16 or y<(forwardView and plotTop or 91) or y>map.height-40 then return false end
     if ownProtect and x>ownProtect.x1 and x<ownProtect.x2 and y>ownProtect.y1 and y<ownProtect.y2 then return false end
     if ownLabel and x+15>ownLabel.x and x-15<ownLabel.x+ownLabel.w and
         y+15>ownLabel.y and y-15<ownLabel.y+ownLabel.h then return false end
@@ -269,7 +287,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     return a.name<b.name
   end)
   local function clearLabel(x,y,w)
-    if x<4 or x+w>map.width-4 or y<78 or y+20>map.height-37 then return false end
+    if x<4 or x+w>map.width-4 or y<(forwardView and 42 or 78) or y+20>map.height-37 then return false end
     for _,m in ipairs(scene.markers) do
       if x<m.x+16 and x+w>m.x-16 and y<m.y+16 and y+20>m.y-16 then return false end
     end
@@ -418,7 +436,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
           if link.wingman==index and point(target) and relevant then
             local tx,ty=rawProject(target)
             local dx,dy=tx-x,ty-y
-            local first,last=clipCircle(x-cx,y-cy,dx,dy,r)
+            local first,last
+            if not scene.expanded then first,last=clipPlot(x,y,dx,dy)
+            else first,last=clipCircle(x-cx,y-cy,dx,dy,r) end
             if first then
               local segments=math.min(10,math.max(1,math.ceil((last-first)*math.sqrt(dx*dx+dy*dy)/24)))
               if #scene.lines+segments<=limit then
@@ -436,7 +456,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     scene.dlinkSummary=string.format('DL %d PEERS',#dlink.wingmen)
     -- Leave one fixed slot for the summary even when every badge was drawn.
     if #scene.labels>=32 then scene.labels[#scene.labels]=nil end
-    label(scene.dlinkSummary,6,58,'own',180)
+    label(scene.dlinkSummary,6,forwardView and 21 or 58,'own',180)
   end
   scene.dlinkCounts=string.format('%d tracks omitted / %d associations omitted / %d labels hidden',
     (tonumber(snapshot.omitted) or 0)+math.max(0,#ordered-#scene.markers)+(dlink and dlink.omittedTracks or 0),
