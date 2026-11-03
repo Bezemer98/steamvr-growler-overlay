@@ -19,7 +19,14 @@ def enable_map(fixture):
         function w:showLayer(name,value) self.layers=self.layers or {}; self.layers[name]=value end
         function w:initEDTerrainGraphics() terrainInit=terrainInit+1 end
         function w:setMapMode(mode) self.mode=mode end
-        function w:setCamera(n,e) self.n=n; self.e=e end
+        function w:setCamera(n,e)
+          if clampCamera and self.scale then
+            local halfWidth=self.scale/self.bounds.h*self.bounds.w/2
+            n=math.max(self.mapBounds[1]+halfWidth,math.min(n,self.mapBounds[3]-halfWidth))
+            e=math.max(self.mapBounds[2]+halfWidth,math.min(e,self.mapBounds[4]-halfWidth))
+          end
+          self.n=n; self.e=e
+        end
         function w:setScale(s)
           self.scale=s
           if shiftCameraOnScale then self.n=self.n+5000; self.e=self.e-3000 end
@@ -103,6 +110,15 @@ class MapBackgroundTests(unittest.TestCase):
         self.lua.execute("findButton('RETURN').click()")
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
+
+    def test_wide_view_pads_widget_bounds_to_keep_camera_at_terrain_edge(self):
+        self.lua.execute("clampCamera=true; findButton('-').click(); findButton('-').click()")
+        self.snapshot['ownship']['northM']=-990000
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.n'),-990000)
+        self.assertLess(self.lua.eval('nativeMap.mapBounds[1]'),-1400000)
 
     def test_motion_uses_current_center_and_display_settings_survive_black(self):
         self.lua.execute("findButton('BRT -').click(); findButton('CON -').click(); findButton('MAP VIEW').click(); findButton('BLACK').click()")

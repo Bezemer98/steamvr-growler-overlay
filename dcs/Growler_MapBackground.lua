@@ -17,7 +17,7 @@ function background.new(parent, anchor, makeLayer)
   grey:setSkin(fill('0x808080ff')); dim:setSkin(fill('0x000000ff'))
   grey:setEnabled(false); dim:setEnabled(false)
   grey:setVisible(false); dim:setVisible(false)
-  local view, geometry, failed, lastError
+  local view, geometry, failed, lastError, bounds
 
   function self:hide()
     if view then pcall(view.setVisible,view,false) end
@@ -30,7 +30,7 @@ function background.new(parent, anchor, makeLayer)
       pcall(parent.removeWidget,parent,view)
       pcall(view.destroy,view)
     end
-    view=nil; geometry=nil; failed=false; lastError=nil; self.appliedMode=nil
+    view=nil; geometry=nil; bounds=nil; failed=false; lastError=nil; self.appliedMode=nil
   end
 
   -- Explicit retry, never rebuild a failed engine map every frame.
@@ -57,7 +57,8 @@ function background.new(parent, anchor, makeLayer)
       and finite(ne[1]) and finite(ne[3]) and ne[1]>sw[1] and ne[3]>sw[3],
       'Loaded terrain bounds unavailable')
     -- Terrain configuration bounds are km; GUIMapView takes DCS grid meters.
-    view:setMapBounds(sw[1]*1000,sw[3]*1000,ne[1]*1000,ne[3]*1000)
+    bounds={sw[1]*1000,sw[3]*1000,ne[1]*1000,ne[3]*1000}
+    view:setMapBounds(unpack(bounds))
     local classifier=assert(loadfile('MissionEditor/data/NewMap/Classifier.lua'))(function(s) return s end)
     assert(type(classifier)=='table','Map classifier unavailable')
     view:loadClassifier(classifier)
@@ -85,13 +86,23 @@ function background.new(parent, anchor, makeLayer)
       local x,y=rounded(scene.x*scale),rounded(scene.y*scale)
       view:setBounds(x,y,w,h)
       if self.appliedMode~=self.mode then view:setMapMode(self.mode); self.appliedMode=self.mode; geometry=nil end
-      view:setCamera(scene.center.northM,scene.center.eastM)
+      local desired=scene.rangeNm*1852/((math.min(scene.width,scene.height)/2-18)*scale)
+      local n,e=scene.center.northM,scene.center.eastM
+      -- Give the camera room to keep ownship centered near a terrain edge.
+      -- Extend widget bounds only. The terrain data still ends at its edge.
+      local margin=desired*(math.max(w,h)/2+2)
+      if n-margin<bounds[1] or e-margin<bounds[2] or n+margin>bounds[3] or e+margin>bounds[4] then
+        bounds={math.min(bounds[1],n-margin),math.min(bounds[2],e-margin),
+          math.max(bounds[3],n+margin),math.max(bounds[4],e+margin)}
+        view:setMapBounds(unpack(bounds))
+        geometry=nil
+      end
+      view:setCamera(n,e)
       view:setVisible(true)
       local key=w..':'..h..':'..scene.rangeNm
       if geometry~=key then
         -- Calibrate with the engine projection rather than guessing whether
         -- SetScale means map width, height or a cartographic scale denominator.
-        local desired=scene.rangeNm*1852/((math.min(scene.width,scene.height)/2-18)*scale)
         local requested=desired*w
         local mismatch
         for _=1,3 do
