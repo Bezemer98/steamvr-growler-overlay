@@ -137,6 +137,23 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
 
+    def test_ownship_motion_moves_terrain_between_distinct_samples(self):
+        self.snapshot['time']=10
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.snapshot['time']=10.5
+        self.snapshot['ownship']['northM']=10100
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.n'),10000)
+        self.lua.execute('now=now+.125; hook.onSimulationFrame()')
+        self.assertAlmostEqual(self.lua.eval('nativeMap.n'),10025)
+        self.lua.execute('now=now+.175; hook.onSimulationFrame()')
+        self.fixture.update(tactical=self.snapshot)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.n'),10060)
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.assertAlmostEqual(self.lua.eval('nativeMap.n'),10100)
+
     def test_projection_matches_zoom_resize_and_expanded_center(self):
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/213)
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)

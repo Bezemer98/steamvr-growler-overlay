@@ -7,6 +7,37 @@ local function point(value)
   return type(value)=='table' and finite(value.northM) and finite(value.eastM)
 end
 
+-- Keep server time for sample spacing and local time for playback.
+function map.sample(history,snapshot,now)
+  if not snapshot.available or not finite(snapshot.time) then return nil end
+  if history and snapshot.time==history.current.time then return history end
+  local previous=history and history.current
+  local interval=previous and snapshot.time-previous.time or 0
+  if interval<=0 or interval>2 then previous=nil end
+  return {current=snapshot,previous=previous,received=now,interval=interval}
+end
+
+function map.motion(history,now)
+  if not history or not history.previous then return end
+  local fraction=math.max(0,math.min(1,(now-history.received)/history.interval))
+  return history.previous,fraction
+end
+
+function map.pose(previous,current,fraction)
+  if not point(previous) or not point(current) or fraction>=1 then return current end
+  local n,e=current.northM-previous.northM,current.eastM-previous.eastM
+  if n*n+e*e>2000*2000 then return current end
+  local displayed={}
+  for key,value in pairs(current) do displayed[key]=value end
+  displayed.northM=previous.northM+n*fraction
+  displayed.eastM=previous.eastM+e*fraction
+  if finite(previous.headingDeg) and finite(current.headingDeg) then
+    local delta=(current.headingDeg-previous.headingDeg+180)%360-180
+    displayed.headingDeg=(previous.headingDeg+delta*fraction)%360
+  end
+  return displayed
+end
+
 function map.bearing(own,target)
   if not point(own) or not point(target) then return nil end
   local n,e=target.northM-own.northM,target.eastM-own.eastM
