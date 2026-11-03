@@ -59,7 +59,19 @@ function map.fit(snapshot)
   return #map.ranges
 end
 
-function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
+-- Clip the actual segment to the circular plot before drawing its dashes.
+local function clipCircle(x,y,dx,dy,radius)
+  local a=dx*dx+dy*dy
+  if a<1e-6 then return nil end
+  local b=x*dx+y*dy
+  local discriminant=b*b-a*(x*x+y*y-radius*radius)
+  if discriminant<=0 then return nil end
+  local root=math.sqrt(discriminant)
+  local first,last=math.max(0,(-b-root)/a),math.min(1,(-b+root)/a)
+  if first<last then return first,last end
+end
+
+function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections)
   local scene={available=false,lines={},labels={},markers={},message='Waiting for HSD positions',
                x=map.x,y=map.y,width=map.width,height=map.height}
   if type(snapshot)~='table' or snapshot.available~=true or not point(snapshot.ownship) then
@@ -94,6 +106,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
     local distance=math.sqrt(n*n+e*e)
     local ratio=distance>scene.rangeNm*1852 and scene.rangeNm*1852/distance or 1
     return cx+e/metresPerPixel*ratio,cy-n/metresPerPixel*ratio,distance>scene.rangeNm*1852
+  end
+  local function rawProject(p)
+    return cx+(p.eastM-center.eastM)/metresPerPixel,cy-(p.northM-center.northM)/metresPerPixel
   end
   for _,fraction in ipairs({0.5,1}) do
     for i=0,95 do
@@ -228,10 +243,26 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
     end
     return true
   end
+  local peerLabels,localContacts={},{}
+  for _,marker in ipairs(scene.markers) do localContacts[marker.name]=true end
+  if dlink and dlink.available then
+    for _,link in ipairs(dlink.associations) do
+      local peer,target=dlink.wingmen[link.wingman],dlink.targets[link.target]
+      if peer and target then
+        local names=peerLabels[target.name] or {}
+        names[#names+1]=peer.label
+        peerLabels[target.name]=names
+      end
+    end
+  end
   for _,marker in ipairs(priority) do
     local text=tostring(marker.index)..(marker.selected and ' P ' or ' ')..marker.displayName:sub(1,18)
     -- Reserve a full scaled glyph cell plus margin, rather than average
     -- character widths that can wrap short names in DCS's actual VR font.
+    local peers=peerLabels[marker.name]
+    if peers then
+      marker.dlinkBadge=(marker.selected and 'YOU + ' or '')..table.concat(peers,', ')
+    end
     local w=math.min(310,#text*13+8)
     local candidates={{marker.x+18,marker.y-8},{marker.x-w-18,marker.y-8},
       {marker.x+18,marker.y+22},{marker.x-w-18,marker.y+22},
@@ -278,6 +309,90 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime)
   scene.message=string.format('%d / %d plotted%s',#scene.markers,tonumber(snapshot.total) or #scene.markers,
     (tonumber(snapshot.omitted) or 0)>0 and ' / CONTACT LIMIT' or '')
   label(string.format('%d / %d contacts',#scene.markers,tonumber(snapshot.total) or #scene.markers),map.width-165,3,'muted',160)
+  if dlink and dlink.available then
+    local dropped=0
+    local function dlLabel(text,x,y,width)
+      if #scene.labels>=32 or not clearLabel(x,y,width) then return false end
+      labels[#labels+1]={x=x,y=y,w=width}
+      label(text,x,y,'own',width)
+      return true
+    end
+    local function badge(text,x,y)
+      local w=math.min(300,#text*12+10)
+      if not dlLabel(text,x+16,y+18,w) and not dlLabel(text,x-w-16,y+18,w)
+          and not dlLabel(text,x-w/2,y-38,w) then dropped=dropped+1 end
+    end
+    for _,marker in ipairs(priority) do
+      if marker.dlinkBadge then badge(marker.dlinkBadge,marker.x,marker.y) end
+    end
+    local limit=320-#ownLines
+    local peers={}
+    for i,peer in ipairs(dlink.wingmen) do
+      if peer.id==inspected then table.insert(peers,1,i) else peers[#peers+1]=i end
+    end
+    for _,index in ipairs(peers) do
+      local peer=dlink.wingmen[index]
+      if point(peer) then
+        local x,y,outside=project(peer)
+        if not outside and #scene.lines+4<=limit then
+          local a=math.rad(finite(peer.headingDeg) and peer.headingDeg or 0)
+          local dx,dy=math.sin(a),-math.cos(a)
+          local noseX,noseY=x+dx*10,y+dy*10
+          local leftX,leftY=x-dx*6-dy*6,y-dy*6+dx*6
+          local rightX,rightY=x-dx*6+dy*6,y-dy*6-dx*6
+          line(noseX,noseY,leftX,leftY,'dlink')
+          line(leftX,leftY,rightX,rightY,'dlink')
+          line(rightX,rightY,noseX,noseY,'dlink')
+          if finite(peer.headingDeg) then
+            line(noseX,noseY,x+dx*18,y+dy*18,'dlink')
+          end
+          local width=math.min(220,#peer.label*12+10)
+          if not dlLabel(peer.label,x-width/2,y-30,width) then dropped=dropped+1 end
+        end
+      end
+    end
+    for _,target in ipairs(dlink.targets) do
+      if point(target) and not localContacts[target.name] and peerLabels[target.name] then
+        local x,y,outside=project(target)
+        if not outside and #scene.lines+4<=limit then
+          line(x,y-6,x+6,y,'dlink'); line(x+6,y,x,y+6,'dlink')
+          line(x,y+6,x-6,y,'dlink'); line(x-6,y,x,y-6,'dlink')
+          local picked=ownSelections and ownSelections[target.name]
+          badge(tostring(target.displayName or target.name)..' / '..(picked and 'YOU + ' or '')..
+            table.concat(peerLabels[target.name],', '),x,y)
+        end
+      end
+    end
+    for _,index in ipairs(peers) do
+      local peer=dlink.wingmen[index]
+      if point(peer) then
+        local x,y=rawProject(peer)
+        for _,link in ipairs(dlink.associations) do
+          local target=dlink.targets[link.target]
+          if link.wingman==index and point(target) then
+            local tx,ty=rawProject(target)
+            local dx,dy=tx-x,ty-y
+            local first,last=clipCircle(x-cx,y-cy,dx,dy,r)
+            if first then
+              local segments=math.min(10,math.max(1,math.ceil((last-first)*math.sqrt(dx*dx+dy*dy)/24)))
+              if #scene.lines+segments<=limit then
+                for i=0,segments-1 do
+                  local a=first+(last-first)*(i+.15)/segments
+                  local b=first+(last-first)*(i+.75)/segments
+                  line(x+a*dx,y+a*dy,x+b*dx,y+b*dy,'dlink')
+                end
+              else dropped=dropped+1 end
+            end
+          end
+        end
+      end
+    end
+    scene.dlinkSummary=string.format('DL %d PEERS  /  %d OMITTED',#dlink.wingmen,
+      dlink.omittedTracks+dlink.omittedSelections+dropped)
+    -- Leave one fixed slot for the summary even when every badge was drawn.
+    if #scene.labels>=32 then scene.labels[#scene.labels]=nil end
+    label(scene.dlinkSummary,6,54,'own',370)
+  end
   -- Paint ownship last, above grid lines and target bearing lines.
   for _,item in ipairs(ownLines) do scene.lines[#scene.lines+1]=item end
   return scene

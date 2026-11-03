@@ -245,3 +245,24 @@ These layout previews use sample mission data:
 ![Transmitter-centered expansion](ui-preview-hsd-expanded.png)
 
 Status labels and tooltips omit countdown seconds; the internal effect timers and ECCM animation are unchanged. A missing or coincident-point bearing is shown as --- rather than invented. This bearing/label update is client only.
+
+
+## EW datalink
+
+The DL button cycles **Flight**, **Global** and **Off**. Flight is the default
+and uses the flight number from Mission Editor names such as [EA-18G]1-2.
+Global shows eligible friendly Growlers in the same mission. Use Global for
+older slots without a flight/member suffix.
+
+Cyan aircraft symbols show a friendly Growler's heading and slot suffix.
+Dashed cyan lines show its manual EW selections, including while it is in
+standby. A cyan diamond marks a target outside your local contacts. Source
+badges list the wingmen who selected that group and include YOU when your
+own selection matches. Use DL INFO to cycle peers and hover it to inspect
+the full slot name, TX state and plotted selections. The plotted count and
+omission count reflect server limits and display decluttering.
+
+Datalink targets are display-only. Existing jammer effects continue to reflect
+ownship reports. Cross-machine testing requires the updated server hook,
+mission adapter v1.3 embedded in the .miz, and the updated native client and
+relay. The EW datalink proposal describes the single-PC and two-pilot checks.

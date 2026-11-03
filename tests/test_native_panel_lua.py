@@ -107,7 +107,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
 
-    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state", jet=None):
+    def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state", jet=None, dlink=None):
         session = self.requests[-1]['session']
         self.lua.globals().session = session
         self.lua.globals().reply_id = self.requests[-1]['id']
@@ -122,15 +122,36 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().testLocations=table(locations or {})
         self.lua.globals().testMap=table(tactical or {'available':False,'message':'Map positions unavailable'})
         self.lua.globals().testJet=table(jet or {})
+        self.lua.globals().testDlink=table(dlink or {})
         self.lua.globals().testTargets = self.lua.table_from([
             self.lua.table_from(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
         self.lua.execute('''
           response={v=1,session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
-                    targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted,jet=testJet}
+                    targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted,jet=testJet,dlink=testDlink}
           for key,value in pairs(extraState) do response.status[key]=value end
           incoming={'reply'}; hook.onSimulationFrame()
         ''')
+
+    def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
+        self.lua.execute('window.hotkey()')
+        self.update(status={'ewDatalink':True},
+            tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]},
+            dlink={'available':True,'scope':'FLIGHT','omittedTracks':0,'omittedSelections':0,
+                'wingmen':[{'id':'[EA-18G]1-2','label':'1-2','tx':False,'northM':10000,'eastM':8000,'headingDeg':90}],
+                'targets':[{'name':'Remote','displayName':'SA-10','northM':16000,'eastM':15000}],
+                'associations':[{'wingman':1,'target':1}]})
+        self.assertTrue(self.lua.eval("findButton('DL INFO').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findButton('DL INFO').click()")
+        self.assertEqual(len(self.requests),before)
+        self.assertIn('SA-10',self.lua.eval("findButton('1-2 STBY').tooltip"))
+        self.lua.execute("findButton('DL FLIGHT').click()")
+        self.assertEqual(self.requests[-1]['dlink_scope'],'GLOBAL')
+        self.assertFalse(self.lua.eval("findButton('DL INFO').enabled"))
+        self.lua.execute("findButton('DL GLOBAL').click()")
+        self.assertEqual(self.requests[-1]['dlink_scope'],'OFF')
+        self.assertEqual(self.requests[-1]['kind'],'poll')
 
     def test_native_button_event_sends_named_command_without_input_capture(self):
         self.update()

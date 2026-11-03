@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.2"
+local VR_MISSION_VERSION = "1.3"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.2 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.3 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.3** | 3 November 2026 | Add authenticated, read-only EW datalink snapshots and slot/mission identity in STATUS. |
 | **1.2** | 1 November 2026 | LOW heat caps at 60%, medium at 85%; HIGH retains overheat shutdown without forced LOW. Detect supported CJS installed pods on joining and refresh live station values, enforce detected pods across F10 and panel controls, retain manual fallback. Remove the client version badge limit waypoint transfers to one, and default HSD to MAP VIEW. |
 | **1.1** | 1 November 2026 | First explicit adapter version. Normalize DCS `Unit:getID()` numeric strings before waypoint serialization; reject invalid IDs at their source. Expose the running version in STATUS, waypoint replies, API metadata and server log. Client normalization also supports older unversioned missions. |
 | Unversioned | Before 1.1 | Previous integration builds, including contact discovery, native panel API and waypoint snapshots. |
@@ -37,7 +38,7 @@ file does not replace a copy embedded in a `.miz`.
 ## Maintenance rule
 
 For every subsequent change to the appended mission adapter, bump
-`VR_MISSION_VERSION` (next: **1.3**), add a release-history row, and update the
+`VR_MISSION_VERSION` (next: **1.4**), add a release-history row, and update the
 version assertions in tests. Keep the supplied reference file unchanged. Only change
 the numeric protocol version when the wire contract itself changes.
 

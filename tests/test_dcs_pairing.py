@@ -309,6 +309,17 @@ class PairingTests(unittest.TestCase):
         self.assertIn('Rate%20limited',self.globals.send(client,'REQ|2|MAP'))
         self.assertIn('RES|3|OK|',self.globals.send(client,'REQ|3|STATUS'))
 
+    def test_dlink_is_bound_to_authenticated_pilot_and_validated_separately(self):
+        self.lua.execute("""sandbox.GROWLER_AEA_VR_API.dlink=function(player,scope)
+          calls[#calls+1]=player..':'..scope; return '{"available":true}' end""")
+        client=self.pair(2,'a'*32,'c'*32)
+        self.assertIn('RES|1|OK|',self.globals.send(client,'REQ|1|MAP'))
+        self.assertIn('RES|2|OK|',self.globals.send(client,'REQ|2|DLINK|FLIGHT|'))
+        self.assertEqual(self.globals.calls[len(self.globals.calls)],'Alpha:FLIGHT')
+        self.assertIn('Rate%20limited',self.globals.send(client,'REQ|3|DLINK|GLOBAL|'))
+        self.lua.execute('now=now+1.1')
+        self.assertIn('Invalid%20datalink%20scope',self.globals.send(client,'REQ|4|DLINK|GLOBAL|Bravo'))
+
     def test_missing_map_api_does_not_break_existing_controls(self):
         client=self.pair(2,'a'*32,'c'*32)
         reply=self.globals.send(client,'REQ|1|MAP')

@@ -1859,12 +1859,14 @@ local function vrJsonString(value)
   local s=tostring(value or "")
   s=s:gsub("\\","\\\\"):gsub('"','\\"')
   s=s:gsub("\r","\\r"):gsub("\n","\\n"):gsub("\t","\\t")
+  s=s:gsub("[%z\1-\31]",function(c) return string.format("\\u%04x",c:byte()) end)
   return '"'..s..'"'
 end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.2"
+local VR_MISSION_VERSION = "1.3"
+local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
   local kind=type(value)
@@ -2251,6 +2253,8 @@ local function vrStatus(playerName)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
+    ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
+    coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
     transmitterRange=true,waypointExport=true,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
@@ -2302,11 +2306,9 @@ local function vrMapPoint(object)
   return result
 end
 
-local function vrMap(playerName,page,filter,rangeNm)
-  local unit,st=vrFindPlayer(playerName)
-  if not unit then return vrJson({available=false,message="No active Growler slot"}) end
+local function vrAircraftPoint(unit)
   local own=vrMapPoint(unit)
-  if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
+  if not own then return nil end
   local ok,pose=pcall(function() return unit:getPosition() end)
   if ok and type(pose)=="table" and type(pose.x)=="table" then
     local x,z=pose.x.x,pose.x.z
@@ -2314,6 +2316,14 @@ local function vrMap(playerName,page,filter,rangeNm)
       own.headingDeg=(math.deg(math.atan2(z,x))+360)%360
     end
   end
+  return own
+end
+
+local function vrMap(playerName,page,filter,rangeNm)
+  local unit,st=vrFindPlayer(playerName)
+  if not unit then return vrJson({available=false,message="No active Growler slot"}) end
+  local own=vrAircraftPoint(unit)
+  if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
   -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
   -- position feed or gameplay calculations are added to the UI adapter.
   local eligible=vrUiGroups(unit,st)
@@ -2348,6 +2358,131 @@ local function vrMap(playerName,page,filter,rangeNm)
   return vrJson(result)
 end
 
+local function vrDlinkLabel(name)
+  local suffix=name:sub(#NAME_PREFIX+1):match("^%s*(.-)%s*$")
+  return suffix~="" and suffix or name
+end
+
+local function vrDlinkFlight(label)
+  local flight=label:match("^(%d+)%-[1-4]$")
+  return flight and flight:gsub("^0+","")
+end
+
+local function vrDlinkLive(unit)
+  if not safeExists(unit) then return false end
+  local ok,live=pcall(function()
+    local pilot=unit:getPlayerName()
+    return type(pilot)=="string" and pilot~="" and unit:isActive() and unit:getLife()>0
+  end)
+  return ok and live
+end
+
+local function vrDlinkTarget(name,enemy)
+  local group=groupByName(name)
+  if not group or group:getCoalition()~=enemy then return nil end
+  local category=group:getCategory()
+  if category~=Group.Category.GROUND and category~=Group.Category.SHIP then return nil end
+  local best,bestPoint
+  for _,emitter in ipairs(group:getUnits()) do
+    if safeExists(emitter) and emitter:isActive() and emitter:getLife()>0 and unitIsEmitter(emitter) then
+      local point=vrMapPoint(emitter)
+      if point then
+        if emitter:getRadar() then best,bestPoint=emitter,point; break end
+        if not best then best,bestPoint=emitter,point end
+      end
+    end
+  end
+  if bestPoint then
+    bestPoint.name=name
+    bestPoint.displayName=vrSystemDesignation(best)
+    bestPoint.category=vrSystemCategory({bestUnit=best})
+    return bestPoint
+  end
+end
+
+local function vrDlink(playerName,scope)
+  local unit,own=vrFindPlayer(playerName)
+  if not vrDlinkLive(unit) or (scope~="FLIGHT" and scope~="GLOBAL") then
+    return vrJson({available=false})
+  end
+  local side,enemy=unit:getCoalition(),enemySideOf(unit)
+  if not enemy then return vrJson({available=false}) end
+  local flight=vrDlinkFlight(vrDlinkLabel(own.unitName))
+  local result={version=1,available=true,unit=own.unitName,slotId=tostring(unit:getID()),
+    missionGeneration=VR_MISSION_GENERATION,coalition=side,time=timer.getTime(),scope=scope,
+    wingmen={},targets={},associations={},omittedTracks=0,omittedSelections=0}
+  local peers={}
+  for name in pairs(AEA.jammers) do
+    if name~=own.unitName and name:sub(1,#NAME_PREFIX)==NAME_PREFIX and
+        (scope=="GLOBAL" or (flight and flight==vrDlinkFlight(vrDlinkLabel(name)))) then
+      local peer=Unit.getByName(name)
+      if vrDlinkLive(peer) and peer:getCoalition()==side then peers[#peers+1]=name end
+    end
+  end
+  table.sort(peers)
+  local function fits()
+    local json=vrJson(result)
+    local _,escaped=json:gsub("[^A-Za-z0-9%-%._~]","")
+    -- Leave room for the response header and growing omission counters.
+    return #json<=3800 and #json+2*escaped<=8000
+  end
+  local selected={}
+  for _,name in ipairs(peers) do
+    local track=#result.wingmen<4 and vrAircraftPoint(Unit.getByName(name))
+    local jammer=AEA.jammers[name]
+    if track then
+      track.id=name
+      track.label=vrDlinkLabel(name)
+      track.tx=jammer.xmit==true
+      result.wingmen[#result.wingmen+1]=track
+      if not fits() then result.wingmen[#result.wingmen]=nil; track=nil end
+    end
+    if not track then result.omittedTracks=result.omittedTracks+1 end
+    for _,target in ipairs(jammer.manualOrder or {}) do
+      if jammer.manualTargets and jammer.manualTargets[target] then
+        if track then
+          selected[#selected+1]={track=#result.wingmen,name=target}
+        else
+          result.omittedSelections=result.omittedSelections+1
+        end
+      end
+    end
+  end
+  local indices,resolved={},{}
+  for _,selection in ipairs(selected) do
+    local name=selection.name
+    local index=indices[name]
+    local target
+    if not index and #result.targets<12 and #result.associations<16 then
+      if resolved[name]==nil then
+        local ok,value=pcall(vrDlinkTarget,name,enemy)
+        resolved[name]=ok and value or false
+      end
+      target=resolved[name]
+      if target then
+        index=#result.targets+1
+        result.targets[index]=target
+      end
+    end
+    if index and #result.associations<16 then
+      local links=result.associations
+      links[#links+1]={wingman=selection.track,target=index}
+      if fits() then
+        indices[name]=index
+      else
+        links[#links]=nil
+        if target then result.targets[index]=nil end
+        index=nil
+      end
+    else
+      index=nil
+    end
+    if not index then result.omittedSelections=result.omittedSelections+1 end
+  end
+  if not fits() then return vrJson({available=false}) end
+  return vrJson(result)
+end
+
 GROWLER_AEA_VR_API={
   version=1,
   missionVersion=VR_MISSION_VERSION,
@@ -2355,6 +2490,7 @@ GROWLER_AEA_VR_API={
   status=vrStatus,
   targets=vrTargets,
   map=vrMap,
+  dlink=vrDlink,
 }
 if env and type(env.info)=="function" then
   env.info("[GrowlerAEA] Mission adapter v"..VR_MISSION_VERSION.." loaded (gameplay baseline v2.0; protocol v1)")

@@ -94,6 +94,8 @@ class BridgeClient:
             if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 1000:
                 raise BridgeError("Invalid coordinate page")
             line = f"REQ|{sequence}|MAP|{action}|{int(value)}\n"
+        elif kind == "DLINK" and action in ("FLIGHT", "GLOBAL") and not value:
+            line = f"REQ|{sequence}|DLINK|{action}|\n"
         elif kind in ("STATUS", "TARGETS", "MAP") and not action and not value:
             line = f"REQ|{sequence}|{kind}\n"
         else:

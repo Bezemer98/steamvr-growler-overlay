@@ -63,7 +63,7 @@ local function percentDecode(s)
 end
 
 local function percentEncode(s)
-  return (tostring(s or ""):gsub("([^%w%-%._~])", function(c)
+  return (tostring(s or ""):gsub("([^A-Za-z0-9%-%._~])", function(c)
     return string.format("%%%02X", string.byte(c))
   end))
 end
@@ -228,11 +228,12 @@ local function handleRequest(client, state, line, now)
   local kind = fields[3]
   local minInterval = kind == "STATUS" and STATUS_INTERVAL
     or kind == "TARGETS" and TARGETS_INTERVAL
-    or kind == "MAP" and MAP_INTERVAL
+    or (kind == "MAP" or kind == "DLINK") and MAP_INTERVAL
     or COMMAND_INTERVAL
   local lastKey = kind == "STATUS" and "lastStatusAt"
     or kind == "TARGETS" and "lastTargetsAt"
     or kind == "MAP" and "lastMapAt"
+    or kind == "DLINK" and "lastDlinkAt"
     or "lastCommandAt"
   if now - (state[lastKey] or 0) < minInterval then
     return response(client, sequence, false, "Rate limited")
@@ -266,6 +267,14 @@ local function handleRequest(client, state, line, now)
     end
     expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or "") .. ") or "
       .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
+  elseif kind == "DLINK" and #fields == 5 then
+    local scope=percentDecode(fields[4])
+    if (scope~="FLIGHT" and scope~="GLOBAL") or fields[5]~="" then
+      return response(client,sequence,false,"Invalid datalink scope")
+    end
+    expression = "(type(GROWLER_AEA_VR_API.dlink) == 'function' and GROWLER_AEA_VR_API.dlink("
+      .. escapedPlayer .. "," .. string.format("%q",scope) .. ") or "
+      .. string.format("%q",'{"available":false,"unsupported":true}') .. ")"
   elseif kind == "SET" and #fields == 5 then
     local action = percentDecode(fields[4])
     local value = percentDecode(fields[5])

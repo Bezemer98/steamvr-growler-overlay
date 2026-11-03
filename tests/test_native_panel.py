@@ -33,6 +33,28 @@ class NativeRelayTests(unittest.TestCase):
     def call(self, **fields):
         return json.loads(self.relay.handle(self.request(**fields), ('127.0.0.1', 50000)))
 
+    def test_dlink_expires_and_is_scoped_to_the_current_slot_and_display(self):
+        identity=dict(unit='[EA-18G]1-1',slotId='42',coalition=2,missionGeneration='mission-a')
+        status=dict(ready=True,targetingMode='MANUAL',ewDatalink=True,**identity)
+        self.relay.status_received(status)
+        snapshot=dict(available=True,version=1,scope='FLIGHT',**identity)
+        self.relay.dlink_received(snapshot)
+        self.assertEqual(self.call(map_visible=True,dlink_scope='FLIGHT')['dlink'],snapshot)
+        self.assertEqual(self.call(map_visible=True,dlink_scope='GLOBAL')['dlink'],{})
+        self.assertEqual(self.call(map_visible=False,dlink_scope='FLIGHT')['dlink'],{})
+        self.relay._dlink_time-=5
+        self.assertEqual(self.call(map_visible=True,dlink_scope='FLIGHT')['dlink'],{})
+        for key,value in (('missionGeneration','mission-b'),('slotId','43'),('coalition',1)):
+            self.relay.status_received(status)
+            self.relay.dlink_received(snapshot)
+            self.relay.status_received(dict(status,**{key:value}))
+            self.relay.dlink_received(snapshot)
+            self.assertEqual(self.call(map_visible=True,dlink_scope='FLIGHT')['dlink'],{})
+        self.relay.status_received(status)
+        self.relay.dlink_received(snapshot)
+        self.relay.link_changed(False,'Disconnected')
+        self.assertEqual(self.call(map_visible=True,dlink_scope='FLIGHT')['dlink'],{})
+
     def test_poll_reports_real_state_and_binds_only_loopback(self):
         self.socket.bind.assert_called_once_with(('127.0.0.1', 44324))
         state = self.call()

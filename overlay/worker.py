@@ -18,6 +18,7 @@ class NetworkWorker(QThread):
     status_received = Signal(dict)
     targets_received = Signal(list)
     map_received = Signal(dict)
+    dlink_received = Signal(dict)
     command_finished = Signal(str, str, bool, str)
     waypoint_received = Signal(str, dict)
 
@@ -31,6 +32,10 @@ class NetworkWorker(QThread):
         self._map_enabled = False
         self._map_request = (0, "ALL")
         self._map_range = 100
+        self._dlink_scope = "OFF"
+
+    def set_dlink_scope(self, scope: str) -> None:
+        self._dlink_scope = scope
 
     def set_map_range(self, range_nm: int) -> None:
         self._map_range = range_nm if type(range_nm) is int and range_nm in (20,40,60,80,100) else 100
@@ -85,6 +90,9 @@ class NetworkWorker(QThread):
                 next_map = 0.0
                 next_command = 0.0
                 map_unsupported = False
+                dlink_unsupported = False
+                dlink_supported = False
+                next_dlink = 0.0
                 locations_unsupported = False
                 locations_supported = False
                 filters_supported = False
@@ -119,6 +127,8 @@ class NetworkWorker(QThread):
                     if now >= next_status:
                         state = client.request("STATUS")
                         if isinstance(state, dict):
+                            dlink_supported = (state.get("ready") is True and state.get("ewDatalink") is True
+                                               and state.get("ewDatalinkVersion") == 1)
                             locations_supported = state.get("transmitterLocations") is True
                             filters_supported = state.get("transmitterFilters") is True
                             range_supported = state.get("transmitterRange") is True
@@ -154,6 +164,22 @@ class NetworkWorker(QThread):
                                 "message": ("Update server hook and mission adapter for tactical MAP. " if map_unsupported else
                                             "Tactical positions temporarily unavailable. ") + str(exc)})
                         next_map = time.monotonic() + 1.1
+                    scope = self._dlink_scope
+                    if (self._map_enabled and scope != "OFF" and dlink_supported and not dlink_unsupported
+                            and self._commands.empty() and time.monotonic() >= next_dlink):
+                        try:
+                            snapshot = client.request("DLINK", scope)
+                            if isinstance(snapshot, dict):
+                                dlink_unsupported = snapshot.get("unsupported") is True
+                                self.dlink_received.emit(snapshot)
+                        except BridgeError as exc:
+                            if str(exc) not in {"Unsupported request", "Rate limited", "Pilot is not connected",
+                                                "Mission API unavailable or command failed"}:
+                                raise
+                            dlink_unsupported = str(exc) == "Unsupported request"
+                            if str(exc) != "Rate limited":
+                                self.dlink_received.emit({"available": False})
+                        next_dlink = time.monotonic() + 1.1
                     self.msleep(25)
             except Exception as exc:
                 self.link_changed.emit(False, str(exc))

@@ -23,7 +23,7 @@ The hook must reject unknown actions, stale/replayed requests, invalid state val
 - Existing F10 controls remain available and affect the same per-aircraft state as the VR panel.
 - No probability, range, targeting, heat, missile, or emitter logic is to be changed to implement the UI.
 - The control interface is per pilot and follows the pilot's currently occupied Growler unit.
-- Server responses expose only that pilot's own EW panel state unless a later requirement explicitly adds shared display data.
+- Server responses bind EW controls to the authenticated pilot. The read-only DLINK response shares live friendly Growler positions, TX state and manual EW selections within the requested flight or coalition scope.
 
 ## Network configuration
 

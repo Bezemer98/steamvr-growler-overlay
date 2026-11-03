@@ -49,6 +49,8 @@ class NativePanelRelay:
         self._ui_report = None
         self._map = {"available": False, "message": "Open MAP to request tactical positions"}
         self._map_time = 0.0
+        self._dlink = {}
+        self._dlink_time = 0.0
         self._locations = {}
         self._locations_time = 0.0
         self.jet = JetTransfer(worker, token)
@@ -71,6 +73,7 @@ class NativePanelRelay:
                 self.status, self.targets = {}, []
                 self._map = {"available": False, "message": "Server disconnected"}
                 self._map_time = 0.0
+                self._dlink = {}
                 self._locations = {}
                 self._locations_time = 0.0
 
@@ -82,8 +85,15 @@ class NativePanelRelay:
                 self.jet.cancel()
                 self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
                 self._map_time = 0.0
+                self._dlink = {}
                 self._locations = {}
                 self._locations_time = 0.0
+            if self._dlink_identity(status) != self._dlink_identity(self.status):
+                self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
+                self._map_time = 0.0
+                self._dlink = {}
+            elif status.get("ewDatalink") is not True or not status.get("ready"):
+                self._dlink = {}
             self.status = status
             self._state_time = time.monotonic()
             if status.get('targetingMode') == 'MANUAL':
@@ -118,6 +128,20 @@ class NativePanelRelay:
                 "available": False, "message": "Aircraft changed; waiting for tactical positions"}
             self._map_time = time.monotonic()
 
+    @staticmethod
+    def _dlink_identity(snapshot):
+        return tuple(snapshot.get(key) for key in ("missionGeneration", "unit", "slotId", "coalition"))
+
+    def dlink_received(self, snapshot):
+        with self._lock:
+            if (self.connected and self.status.get("ready") and snapshot.get("available") is True
+                    and snapshot.get("version") == 1
+                    and self._dlink_identity(snapshot) == self._dlink_identity(self.status)):
+                self._dlink = snapshot
+                self._dlink_time = time.monotonic()
+            elif not snapshot.get("available"):
+                self._dlink = {}
+
     def handle(self, raw, address):
         if address[0] != "127.0.0.1" or len(raw) > 4096:
             return None
@@ -133,7 +157,12 @@ class NativePanelRelay:
         if (req.get("v") != 1 or type(seq) is not int or not 1 <= seq <= 2**31 - 1
                 or not isinstance(session, str) or not 1 <= len(session) <= 64):
             return None
+        scope = req.get("dlink_scope")
+        if scope not in ("FLIGHT", "GLOBAL") or req.get("map_visible") is not True:
+            scope = "OFF"
         with self._lock:
+            if "dlink_scope" in req:
+                self.worker.set_dlink_scope(scope)
             if req.get("map_visible") is True:
                 self._map_wanted_at = time.monotonic()
                 page = req.get("map_page", 0)
@@ -208,6 +237,8 @@ class NativePanelRelay:
                         "targets": self.targets if fresh else [], "message": self.message,
                         "accepted": accepted,
                         "jet": self.jet.state(),
+                        "dlink": self._dlink if ready and self._dlink.get("scope") == scope and
+                            time.monotonic()-self._dlink_time <= 4.0 else {},
                         "locations": self._locations if fresh and self._locations.get("page") == req.get("map_page") and
                             self._locations.get("filter","ALL") == req.get("map_filter","ALL") and
                             self._locations.get("rangeNm",100) == req.get("map_range",100) and
@@ -217,6 +248,9 @@ class NativePanelRelay:
                         "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
                             {"available": False, "message": "Waiting for fresh tactical positions"}}
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+            if len(encoded) > 60000 and response["dlink"]:
+                response["dlink"] = {}
+                encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             if len(encoded) > 60000:
                 response.update(ready=False, targets=[], status={}, message="Native panel state exceeds datagram limit")
                 encoded = json.dumps(response).encode("ascii")
@@ -267,6 +301,7 @@ def run(settings, config):
     worker.targets_received.connect(relay.targets_received)
     worker.command_finished.connect(relay.command_finished)
     worker.map_received.connect(relay.map_received)
+    worker.dlink_received.connect(relay.dlink_received)
     worker.waypoint_received.connect(relay.waypoint_received)
     timer = QTimer()
     timer.timeout.connect(relay.poll)

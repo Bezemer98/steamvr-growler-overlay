@@ -19,7 +19,7 @@ local function boot()
   local window, statusLabel, messageLabel, contextLabel, transmissionLabel, heatLabel, allocationLabel, loadoutLabel
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer, mapBackground
-  local hsd={mapView=true,pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
+  local hsd={dlinkScope='FLIGHT',dlink={},mapView=true,pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
@@ -53,7 +53,8 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown,map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
+                     map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy and hsd.dlinkScope or 'OFF',
+                     map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
                      map_range=hsd.emitterRange,waypoint_start=hsd.jetStart}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
@@ -216,7 +217,10 @@ local function boot()
     if not shown or page~='MAP' then return end
     for _,button in ipairs(mapButtons) do button:setVisible(false) end
     local selected=false
-    local targetByName={}
+    local targetByName,ownSelections={},{}
+    for _,target in ipairs(targets) do
+      if target.selected then ownSelections[target.name]=true end
+    end
     for _,target in ipairs(targets) do targetByName[target.name]=target end
     for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
       if type(contact)=='table' then
@@ -230,7 +234,32 @@ local function boot()
     end
     mapFitButton:setEnabled(selected and mapData.available==true)
     if not paused then hsd.animationTime=socket.gettime() end
-    local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,hsd.animationTime)
+    local dl=hsd.dlink.scope==hsd.dlinkScope and hsd.dlink or {}
+    local peers=dl.wingmen or {}
+    local inspected
+    for _,peer in ipairs(peers) do if peer.id==hsd.dlinkInspect then inspected=peer; break end end
+    if not inspected then hsd.dlinkInspect=nil end
+    hsd.dlinkButton:setText('DL '..hsd.dlinkScope)
+    hsd.dlinkButton:setTooltipText(hsd.dlinkScope=='OFF' and 'EW datalink hidden' or
+      not state.ewDatalink and 'EW datalink unavailable with this server adapter' or
+      dl.available and 'Cycle Flight / Global / Off' or 'Waiting for fresh EW datalink')
+    hsd.dlinkInspectButton:setEnabled(#peers>0)
+    hsd.dlinkInspectButton:setText(inspected and (inspected.label..(inspected.tx and ' TX' or ' STBY')) or 'DL INFO')
+    local detail={}
+    if inspected then
+      detail[1]=inspected.id..(inspected.tx and ' / TX ON' or ' / TX OFF')
+      local picks={}
+      for _,link in ipairs(dl.associations) do
+        local target=dl.targets[link.target]
+        if dl.wingmen[link.wingman]==inspected and target then
+          picks[#picks+1]=target.displayName or target.name
+        end
+      end
+      detail[2]=#picks>0 and 'Selected: '..table.concat(picks,', ') or 'No plotted selections'
+    end
+    hsd.dlinkInspectButton:setTooltipText(#detail>0 and table.concat(detail,'\n') or 'Cycle friendly aircraft and inspect EW selections')
+    local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,hsd.animationTime,
+      dl,hsd.dlinkInspect,ownSelections)
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
     mapRangeLabel:setText(string.format('%g NM',scene.rangeNm or tactical.ranges[hsd.rangeIndex]))
@@ -282,7 +311,7 @@ local function boot()
       button:setVisible(true)
       button:setEnabled(ready and not paused and (hsd.expandMode or not pending))
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
-      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.displayName,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')) end
+      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.displayName,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')..(marker.dlinkBadge and ' / '..marker.dlinkBadge or '')) end
     end
   end
 
@@ -585,12 +614,30 @@ local function boot()
       render()
     end)
 
-    local zoomOut=widget('Button','-',20,130,36,28,'MAP')
-    mapRangeLabel=widget('Static','50 NM',64,130,100,28,'MAP','body')
-    local zoomIn=widget('Button','+',172,130,36,28,'MAP')
-    mapFitButton=widget('Button','FIT',216,130,88,28,'MAP')
-    hsd.expandButton=widget('Button','EXPAND x4',312,130,136,28,'MAP')
-    hsd.viewButton=widget('Button','MAP VIEW',456,130,184,28,'MAP')
+    local zoomOut=widget('Button','-',20,130,32,28,'MAP')
+    mapRangeLabel=widget('Static','50 NM',60,130,70,28,'MAP','body')
+    local zoomIn=widget('Button','+',134,130,32,28,'MAP')
+    mapFitButton=widget('Button','FIT',174,130,44,28,'MAP')
+    hsd.expandButton=widget('Button','EXPAND x4',226,130,126,28,'MAP')
+    hsd.viewButton=widget('Button','MAP VIEW',360,130,88,28,'MAP')
+    hsd.dlinkButton=widget('Button','DL FLIGHT',456,130,88,28,'MAP')
+    hsd.dlinkInspectButton=widget('Button','DL INFO',552,130,88,28,'MAP')
+    hsd.dlinkButton:addChangeCallback(function()
+      hsd.dlinkScope=({FLIGHT='GLOBAL',GLOBAL='OFF',OFF='FLIGHT'})[hsd.dlinkScope]
+      hsd.dlink={}; hsd.dlinkInspect=nil
+      send('poll')
+      renderMap()
+    end)
+    hsd.dlinkInspectButton:addChangeCallback(function()
+      local peers=hsd.dlink.wingmen or {}
+      if #peers==0 then return end
+      local nextIndex=1
+      for i,peer in ipairs(peers) do
+        if peer.id==hsd.dlinkInspect then nextIndex=i+1; break end
+      end
+      hsd.dlinkInspect=peers[nextIndex] and peers[nextIndex].id
+      renderMap()
+    end)
     hsd.viewButton:addChangeCallback(function()
       hsd.mapView=not hsd.mapView; hsd.backgroundError=nil
       if hsd.mapView then mapBackground:retry() end
@@ -735,6 +782,7 @@ local function boot()
     if hsd.jetBusy then send('jet_cancel') end
     hsd.jetMode=false; hsd.jetBusy=false; hsd.jetSelection={}
     mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}
+    hsd.dlink={}; hsd.dlinkInspect=nil
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     if uiReady then setShown(false); render() end
   end
@@ -772,7 +820,10 @@ local function boot()
             if data.jet.message then hsd.jetMessage=data.jet.message end
             if messageLabel and messageLabel.setTooltipText then messageLabel:setTooltipText(hsd.jetMessage or '') end
           elseif hsd.jetRequest and data.id>=hsd.jetRequest then hsd.jetBusy=false end
+          if state.missionGeneration~=data.status.missionGeneration or state.slotId~=data.status.slotId
+              or state.coalition~=data.status.coalition then hsd.dlinkInspect=nil end
           state=data.status or {}; targets=data.targets or {}
+          hsd.dlink=ready and type(data.dlink)=='table' and data.dlink or {}
           hsd.locations=type(data.locations)=='table' and data.locations or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}
           if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
@@ -791,6 +842,7 @@ local function boot()
     end
     if now-lastReply > 2 then
       if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
+      hsd.dlink={}; hsd.dlinkInspect=nil
       ready=false; linkUp=false; state={}; targets={}; mapData={available=false,message='Relay unavailable; tactical positions hidden'}
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')

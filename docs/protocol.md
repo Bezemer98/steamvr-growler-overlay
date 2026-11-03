@@ -80,3 +80,28 @@ STATUS advertises `transmitterFilters: true`; list entries include `category`.
 The native relay matches both page and category when returning cached positions.
 Position contacts include `heightFt` when the DCS world point has a valid height.
 UI exports use a 60 NM range cap without requiring transmission to be enabled.
+
+
+## EW datalink
+
+A ready STATUS advertises EW datalink through ewDatalink=true and
+ewDatalinkVersion=1. A compatible client can send
+REQ|<sequence>|DLINK|FLIGHT| or REQ|<sequence>|DLINK|GLOBAL|. The empty
+last field is required. The hook derives the pilot from authentication,
+serializes the request through the existing mission executor and enforces a
+separate one-second rate limit.
+
+Flight scope matches the numeric flight component of [EA-18G]<flight>-<member>
+for members 1 through 4. Global scope covers eligible, human-occupied Growlers
+on the same coalition. Each response is a complete version 1 snapshot, with
+up to four wingmen, 12 unique targets and 16 associations. Each association
+uses one-based indices into wingmen and targets. TX state and manual selections
+are independent. omittedTracks and omittedSelections count data excluded by
+limits or unavailable positions. The payload is capped at 3800 JSON bytes and
+8000 percent-encoded bytes before framing.
+
+The relay keeps this snapshot separate from MAP and checks its mission
+generation, slot, unit and coalition against STATUS. It clears data on
+disconnect or identity change and expires it after four seconds. The native HSD
+polls for the current scope while visible and suppresses snapshots from a
+different scope. Older servers can still serve existing panel functions.
