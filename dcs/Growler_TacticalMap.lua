@@ -109,7 +109,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
         or role=='burnthrough' or role=='beam_eccm' or role=='beam_eccmdim') and 2 or 1}
   end
   local function label(text,x,y,role,width)
-    scene.labels[#scene.labels+1]={text=text,x=x,y=y,role=role or 'muted',width=width}
+    local item={text=text,x=x,y=y,role=role or 'muted',width=width}
+    scene.labels[#scene.labels+1]=item
+    return item
   end
   local function rawProject(p)
     local n,e=p.northM-center.northM,p.eastM-center.eastM
@@ -145,7 +147,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-20)
   local orientation=scene.decentered and string.format('HDG %03d / DCNTR',math.floor(heading+.5)%360) or 'GRID NORTH UP'
-  label((scene.expanded and 'EXPAND x4 / ' or 'HSD / ')..orientation,6,3,nil,250)
+  scene.title=label((scene.expanded and 'EXPAND x4 / ' or 'HSD / ')..orientation,6,3,nil,290)
   label('GREEN JAMMED',6,map.height-20,'jammed',110)
   label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)
   label('AMBER ECCM',268,map.height-20,'eccm',100)

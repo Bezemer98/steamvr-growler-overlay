@@ -131,6 +131,8 @@ class MapBackgroundTests(unittest.TestCase):
         self.lua.execute("function nativeMap:setMapHeading() end; findButton('N UP').click()")
         self.assertFalse(self.lua.eval('nativeMap.visible'))
         self.assertIn('projection mismatch',self.lua.eval("findButton('DCNTR').tooltip"))
+        self.assertTrue(any(w['visible'] and w['text']=='HSD / HDG 090 / DCNTR / BLACK'
+                            for w in self.lua.globals().widgets.values()))
         self.lua.execute("findButton('DCNTR').click()")
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')

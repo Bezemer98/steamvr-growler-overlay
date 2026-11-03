@@ -292,6 +292,7 @@ local function boot()
           else hsd.mapView=false; hsd.backgroundError='MAP unavailable: '..err end
         end
       end
+      if scene.decentered and not terrainVisible then scene.title.text=scene.title.text..' / BLACK' end
       hsd.viewButton:setText(terrainVisible and hsd.preset or 'BLACK')
       style(hsd.viewButton,'button',terrainVisible)
       hsd.viewButton:setEnabled(not rotationError)
