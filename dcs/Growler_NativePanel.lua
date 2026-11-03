@@ -283,16 +283,22 @@ local function boot()
     end
     if mapBackground then
       mapBackground:hide()
-      if hsd.mapView and not scene.decentered then
+      local terrainVisible,rotationError=hsd.mapView,nil
+      if hsd.mapView then
         local drawn,err=mapBackground:draw(scene,currentScale)
-        if not drawn then hsd.mapView=false; hsd.backgroundError='MAP unavailable: '..err end
+        terrainVisible=drawn
+        if not drawn then
+          if scene.decentered then rotationError='DCNTR terrain unavailable: '..err
+          else hsd.mapView=false; hsd.backgroundError='MAP unavailable: '..err end
+        end
       end
-      hsd.viewButton:setText(hsd.mapView and not scene.decentered and hsd.preset or 'BLACK')
-      style(hsd.viewButton,'button',hsd.mapView==true and not scene.decentered)
-      hsd.viewButton:setEnabled(not scene.decentered)
-      hsd.viewButton:setTooltipText(scene.decentered and 'Terrain is hidden in heading-up view' or hsd.backgroundError or 'Cycle TACTICAL / CHART / BLACK')
+      hsd.viewButton:setText(terrainVisible and hsd.preset or 'BLACK')
+      style(hsd.viewButton,'button',terrainVisible)
+      hsd.viewButton:setEnabled(not rotationError)
+      hsd.viewButton:setTooltipText(rotationError or hsd.backgroundError or 'Cycle TACTICAL / CHART / BLACK')
+      hsd.orientationButton:setTooltipText(rotationError or 'Switch grid north-up / aircraft heading-up with ownship offset')
       for _,entry in ipairs(groups) do
-        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true and (not entry.terrainAdjust or (hsd.mapView and not scene.decentered))) end
+        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true and (not entry.terrainAdjust or terrainVisible)) end
       end
       hsd.brightnessLabel:setText('BRT '..mapBackground.brightness)
       hsd.contrastLabel:setText('CON '..mapBackground.contrast)
@@ -648,7 +654,7 @@ local function boot()
     hsd.dlinkButton=widget('Button','DL FLIGHT',428,130,78,28,'MAP')
     hsd.dlinkInspectButton=widget('Button','DL INFO',512,130,62,28,'MAP')
     hsd.orientationButton=widget('Button','N UP',580,130,60,28,'MAP')
-    hsd.orientationButton:setTooltipText('Switch grid north-up / aircraft heading-up with ownship offset. Heading-up uses a black background.')
+    hsd.orientationButton:setTooltipText('Switch grid north-up / aircraft heading-up with ownship offset')
     hsd.orientationButton:addChangeCallback(function()
       hsd.decentered=not hsd.decentered
       renderMap()

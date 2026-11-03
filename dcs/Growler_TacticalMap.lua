@@ -100,6 +100,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     r=r-48
   end
   local metresPerPixel=scene.rangeNm*1852/r
+  scene.projection={heading=heading, x=cx, y=cy, metresPerPixel=metresPerPixel}
   local ownLines={}
   local function line(x1,y1,x2,y2,role)
     local target=role=='own' and ownLines or scene.lines
@@ -143,7 +144,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     label('W',cx-r-18,cy-7,nil,16); label('E',cx+r+7,cy-7,nil,16)
   end
   label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-20)
-  local orientation=scene.decentered and string.format('HDG %03d / BLACK',math.floor(heading+.5)%360) or 'GRID NORTH UP'
+  local orientation=scene.decentered and string.format('HDG %03d / DCNTR',math.floor(heading+.5)%360) or 'GRID NORTH UP'
   label((scene.expanded and 'EXPAND x4 / ' or 'HSD / ')..orientation,6,3,nil,250)
   label('GREEN JAMMED',6,map.height-20,'jammed',110)
   label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)

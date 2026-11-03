@@ -104,6 +104,37 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(position(),(north_x,north_y))
 
+    def test_dcntr_uses_native_terrain_when_the_rotated_projection_matches(self):
+        self.lua.execute("""
+          function nativeMap:setMapHeading(heading) self.heading=heading end
+          function nativeMap:getMapPoint(x,y)
+            local a=math.rad(self.heading or 0)
+            local mpp=self.scale/self.bounds.h
+            local right=(x-self.bounds.x-self.bounds.w/2)*mpp
+            local up=(self.bounds.y+self.bounds.h/2-y)*mpp
+            return self.n-right*math.sin(a)+up*math.cos(a),
+              self.e+right*math.cos(a)+up*math.sin(a)
+          end
+          findButton('N UP').click()
+        """)
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.heading'),90)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.e'),20000+48*50*1852/165)
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertAlmostEqual(self.lua.eval('nativeMap.e'),29260)
+        self.lua.execute("findButton('RETURN').click(); findButton('DCNTR').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.heading'),0)
+
+    def test_dcntr_rejects_a_rotation_method_that_leaves_the_map_north_up(self):
+        self.lua.execute("function nativeMap:setMapHeading() end; findButton('N UP').click()")
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        self.assertIn('projection mismatch',self.lua.eval("findButton('DCNTR').tooltip"))
+        self.lua.execute("findButton('DCNTR').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(self.lua.eval('nativeMap.mode'),'altitude')
+
     def test_projection_matches_zoom_resize_and_expanded_center(self):
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/213)
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)

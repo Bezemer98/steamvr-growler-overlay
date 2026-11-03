@@ -17,7 +17,7 @@ function background.new(parent, anchor, makeLayer)
   grey:setSkin(fill('0x808080ff')); dim:setSkin(fill('0x000000ff'))
   grey:setEnabled(false); dim:setEnabled(false)
   grey:setVisible(false); dim:setVisible(false)
-  local view, geometry, failed, lastError, bounds
+  local view, geometry, failed, lastError, bounds, rotation, rotationError
 
   function self:hide()
     if view then pcall(view.setVisible,view,false) end
@@ -30,7 +30,7 @@ function background.new(parent, anchor, makeLayer)
       pcall(parent.removeWidget,parent,view)
       pcall(view.destroy,view)
     end
-    view=nil; geometry=nil; bounds=nil; failed=false; lastError=nil; self.appliedMode=nil
+    view=nil; geometry=nil; bounds=nil; failed=false; lastError=nil; self.appliedMode=nil; rotation=nil; rotationError=nil
   end
 
   -- Explicit retry, never rebuild a failed engine map every frame.
@@ -79,58 +79,75 @@ function background.new(parent, anchor, makeLayer)
   function self:draw(scene, scale)
     self:hide()
     if not scene.available then return true end
+    if not scene.decentered then rotationError=nil end
     if failed then return false,lastError end
+    if scene.decentered and rotationError then return false,rotationError end
     local ok,err=pcall(function()
       if not view then create(scene,scale) end
       local w,h=rounded(scene.width*scale),rounded(scene.height*scale)
       local x,y=rounded(scene.x*scale),rounded(scene.y*scale)
       view:setBounds(x,y,w,h)
       if self.appliedMode~=self.mode then view:setMapMode(self.mode); self.appliedMode=self.mode; geometry=nil end
-      local desired=scene.rangeNm*1852/((math.min(scene.width,scene.height)/2-18)*scale)
+      local projection=scene.projection
+      local desired=projection.metresPerPixel/scale
       local n,e=scene.center.northM,scene.center.eastM
+      local heading=projection.heading
+      local angle=math.rad(heading)
+      local sinHeading,cosHeading=math.sin(angle),math.cos(angle)
+      local px,py=projection.x*scale,projection.y*scale
+      local cameraN=n+((px-w/2)*sinHeading+(py-h/2)*cosHeading)*desired
+      local cameraE=e+((py-h/2)*sinHeading-(px-w/2)*cosHeading)*desired
+      if scene.decentered then
+        rotation=view.setMapHeading or view.setMapRotation or view.setAngle
+        assert(type(rotation)=='function','Native map exposes no rotation control')
+      end
+      local function aim()
+        if rotation then rotation(view,scene.decentered and heading or 0) end
+        view:setCamera(cameraN,cameraE)
+      end
       -- Give the camera room to keep ownship centered near a terrain edge.
       -- Extend widget bounds only. The terrain data still ends at its edge.
-      local margin=desired*(math.max(w,h)/2+2)
+      local margin=desired*(math.max(w,h)/2+2)+math.max(math.abs(cameraN-n),math.abs(cameraE-e))
       if n-margin<bounds[1] or e-margin<bounds[2] or n+margin>bounds[3] or e+margin>bounds[4] then
         bounds={math.min(bounds[1],n-margin),math.min(bounds[2],e-margin),
           math.max(bounds[3],n+margin),math.max(bounds[4],e+margin)}
         view:setMapBounds(unpack(bounds))
         geometry=nil
       end
-      view:setCamera(n,e)
-      view:setVisible(true)
-      local key=w..':'..h..':'..scene.rangeNm
-      if geometry~=key then
+      aim()
+      local key=w..':'..h..':'..desired..':'..tostring(scene.decentered)
+      if geometry~=key or scene.decentered then
         -- Calibrate with the engine projection rather than guessing whether
         -- SetScale means map width, height or a cartographic scale denominator.
-        local requested=desired*w
+        local requested=geometry==key and view:getScale() or desired*w
         local mismatch
-        for _=1,3 do
-          view:setScale(requested)
+        for attempt=1,3 do
+          if geometry~=key or attempt>1 then view:setScale(requested) end
           -- A zoom can shift or clamp the camera. Recenter at the new scale
           -- before measuring the projection used by the tactical overlay.
-          view:setCamera(scene.center.northM,scene.center.eastM)
-          local n0,e0=sample(w/2,h/2)
-          local n1,e1=sample(w/2+64,h/2)
-          local n2,e2=sample(w/2,h/2+64)
-          local east,north=(e1-e0)/64,(n0-n2)/64
-          local skewN,skewE=(n1-n0)/64,(e2-e0)/64
-          local offsetN,offsetE=n0-scene.center.northM,e0-scene.center.eastM
+          aim()
+          local n0,e0=sample(px,py)
+          local n1,e1=sample(px+64,py)
+          local n2,e2=sample(px,py-64)
+          local rightN,rightE=(n1-n0)/64,(e1-e0)/64
+          local upN,upE=(n2-n0)/64,(e2-e0)/64
+          local offsetN,offsetE=n0-n,e0-e
           local tolerance=desired*0.02
-          if math.abs(east-desired)<tolerance and math.abs(north-desired)<tolerance
-              and math.abs(skewN)<tolerance and math.abs(skewE)<tolerance
+          if math.abs(rightN+sinHeading*desired)<tolerance and math.abs(rightE-cosHeading*desired)<tolerance
+              and math.abs(upN-cosHeading*desired)<tolerance and math.abs(upE-sinHeading*desired)<tolerance
               and math.abs(offsetN)<desired and math.abs(offsetE)<desired then
             mismatch=nil
             break
           end
-          mismatch=string.format('Map calibration %g NM: want %.1f m/px; E %.1f N %.1f; skew %.1f/%.1f; center offset %.0f/%.0f m',
-            scene.rangeNm,desired,east,north,skewN,skewE,offsetN,offsetE)
-          if east<=0 then break end
-          requested=view:getScale()*desired/east
+          mismatch=string.format('Map projection mismatch at heading %.0f / %g NM',heading,scene.rangeNm)
+          local measured=math.sqrt(rightN*rightN+rightE*rightE)
+          if measured<=0 then break end
+          requested=view:getScale()*desired/measured
         end
         if mismatch then error(mismatch,0) end
         geometry=key
       end
+      view:setVisible(true)
       -- Output = brightness * (contrast * map + (1-contrast) * mid-grey).
       -- 100% contrast is native; this reduces contrast, with no shader boost.
       grey:setBounds(x,y,w,h); dim:setBounds(x,y,w,h)
@@ -138,6 +155,12 @@ function background.new(parent, anchor, makeLayer)
       grey:setVisible(self.contrast<100); dim:setVisible(self.brightness<100)
     end)
     if not ok then
+      if scene.decentered then
+        self:reset()
+        rotationError=tostring(err):sub(1,200)
+        log.write('GrowlerMapBackground',log.ERROR,rotationError)
+        return false,rotationError
+      end
       lastError=tostring(err):sub(1,200); failed=true
       self:hide()
       log.write('GrowlerMapBackground',log.ERROR,lastError)
