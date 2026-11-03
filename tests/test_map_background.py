@@ -86,17 +86,35 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('created'),3)
 
+    def test_dcntr_rotates_contacts_and_keeps_terrain_aligned_on_return(self):
+        def position():
+            bounds=self.lua.eval("findMapTarget('Site').bounds")
+            return bounds['x'],bounds['y']
+
+        north_x,north_y=position()
+        self.lua.execute("findButton('N UP').click()")
+        self.assertFalse(self.lua.eval('nativeMap.visible'))
+        east_x,east_y=position()
+        self.assertLess(east_x,north_x)
+        self.assertGreater(east_y,north_y)
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
+        bounds=self.lua.eval("findMapTarget('Site').bounds")
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,397))
+        self.lua.execute("findButton('RETURN').click(); findButton('DCNTR').click()")
+        self.assertTrue(self.lua.eval('nativeMap.visible'))
+        self.assertEqual(position(),(north_x,north_y))
+
     def test_projection_matches_zoom_resize_and_expanded_center(self):
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/221)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/213)
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
         self.lua.execute("findButton('+').click()")
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/221)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/213)
         self.lua.execute('window:setSize(990,720)')
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/221/1.5)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/213/1.5)
         self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
         self.assertEqual(self.lua.eval('nativeMap.n'),28520)
         self.assertEqual(self.lua.eval('nativeMap.e'),29260)
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/221/1.5)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/213/1.5)
         self.lua.execute("findButton('RETURN').click()")
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
         # Tactical picking continues through the original command path.

@@ -20,11 +20,11 @@ class TacticalGeometryTests(unittest.TestCase):
         markers={v.name:v for v in scene.markers.values()}
         north,east=markers['North'],markers['East']
         self.assertEqual(north.plotX,310)
-        self.assertLess(north.plotY,239)
+        self.assertLess(north.plotY,231)
         self.assertEqual(north.rangeNm,25)
         self.assertEqual(north.bearingDeg,0)
         self.assertGreater(east.plotX,310)
-        self.assertEqual(east.plotY,239)
+        self.assertEqual(east.plotY,231)
         self.assertEqual(east.bearingDeg,90)
 
     def test_moving_ownship_changes_relative_target_location(self):
@@ -62,12 +62,12 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(expanded.center.eastM,1852*20)
         self.assertEqual(expanded.rangeNm,12.5)
         self.assertEqual(expanded.focused.plotX,310)
-        self.assertEqual(expanded.focused.plotY,239)
+        self.assertEqual(expanded.focused.plotY,231)
         self.assertAlmostEqual(expanded.focused.rangeNm,normal.focused.rangeNm)
         self.assertAlmostEqual(expanded.focused.bearingDeg,normal.focused.bearingDeg)
         self.assertTrue(expanded.ownOutside)
         other=expanded.markers[2]
-        self.assertAlmostEqual(239-other.plotY,221/12.5)
+        self.assertAlmostEqual(231-other.plotY,213/12.5)
         self.assertFalse(self.map.scene(snapshot,50,'Anchor','Gone').expanded)
 
     def test_twelve_coincident_contacts_have_distinct_hit_boxes_and_real_anchors(self):
@@ -76,14 +76,14 @@ class TacticalGeometryTests(unittest.TestCase):
         markers=list(scene.markers.values())
         self.assertEqual(len(markers),12)
         for i,marker in enumerate(markers):
-            self.assertEqual((marker.plotX,marker.plotY),(310,239))
+            self.assertEqual((marker.plotX,marker.plotY),(310,231))
             self.assertEqual((marker.northM,marker.eastM),(185200,18520))
             self.assertGreaterEqual(marker.x,16)
             self.assertLessEqual(marker.x,604)
             for other in markers[:i]:
                 self.assertTrue(abs(marker.x-other.x)>=30 or abs(marker.y-other.y)>=30)
         anchor=next(m for m in markers if m.name=='Target 11')
-        self.assertEqual((anchor.x,anchor.y),(310,239))
+        self.assertEqual((anchor.x,anchor.y),(310,231))
         self.assertLessEqual(len(scene.lines),320)
         self.assertLessEqual(len(scene.labels),32)
 
@@ -143,7 +143,7 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(len(beams),2)
         self.assertFalse(any(l.role=='focus' for l in scene.lines.values()))
         for beam in beams:
-            self.assertEqual((beam.x1,beam.y1),(310,239))
+            self.assertEqual((beam.x1,beam.y1),(310,231))
             self.assertEqual((beam.x2,beam.y2),(scene.markers[1].plotX,scene.markers[1].plotY))
             self.assertEqual(beam.width,2)
         self.assertTrue(any(m.x!=m.plotX or m.y!=m.plotY for m in scene.markers.values()))
@@ -172,7 +172,7 @@ class TacticalGeometryTests(unittest.TestCase):
         self.assertEqual(scene.markers[1].dlinkBadge,'YOU + 1-2')
         lines=[line for line in scene.lines.values() if line.role=='dlink']
         self.assertGreater(len(lines),1)
-        self.assertTrue(all(89<=line.x1<line.x2<=531 and line.y1==239 for line in lines))
+        self.assertTrue(all(97<=line.x1<line.x2<=523 and line.y1==231 for line in lines))
         self.assertLessEqual(len(scene.lines),320)
         self.assertLessEqual(len(scene.labels),32)
 
@@ -285,7 +285,7 @@ class MissionMapAdapterTests(unittest.TestCase):
                     getUnits=function() return {radar} end}
           end
           for i=1,24 do
-            local name=string.rep('é" ',125)..i
+            local name=string.rep('Ã©" ',125)..i
             st.manualOrder[i]=name
             st.manualTargets[name]=true
           end

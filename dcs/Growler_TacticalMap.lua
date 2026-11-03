@@ -1,5 +1,5 @@
 -- HSD geometry. DCS local +X is grid north and +Z is grid east.
-local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=478,markerSize=26}
+local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=462,markerSize=26}
 local function finite(value)
   return type(value)=='number' and value==value and math.abs(value)<1e10
 end
@@ -71,7 +71,7 @@ local function clipCircle(x,y,dx,dy,radius)
   if first<last then return first,last end
 end
 
-function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter)
+function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter,decentered)
   declutter=declutter or 'ALL'
   local scene={available=false,lines={},labels={},markers={},message='Waiting for HSD positions',
                x=map.x,y=map.y,width=map.width,height=map.height}
@@ -91,6 +91,14 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   scene.rangeNm=rangeNm/(scene.expanded and 4 or 1)
   scene.center={northM=center.northM,eastM=center.eastM}
   local cx,cy,r=map.width/2,map.height/2,math.min(map.width,map.height)/2-18
+  scene.decentered=decentered==true and finite(own.headingDeg)
+  local heading=scene.decentered and own.headingDeg or 0
+  local angle=math.rad(heading)
+  local sinHeading,cosHeading=math.sin(angle),math.cos(angle)
+  if scene.decentered and not scene.expanded then
+    cy=cy+48
+    r=r-48
+  end
   local metresPerPixel=scene.rangeNm*1852/r
   local ownLines={}
   local function line(x1,y1,x2,y2,role)
@@ -102,14 +110,17 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   local function label(text,x,y,role,width)
     scene.labels[#scene.labels+1]={text=text,x=x,y=y,role=role or 'muted',width=width}
   end
-  local function project(p)
-    local n,e=p.northM-center.northM,p.eastM-center.eastM
-    local distance=math.sqrt(n*n+e*e)
-    local ratio=distance>scene.rangeNm*1852 and scene.rangeNm*1852/distance or 1
-    return cx+e/metresPerPixel*ratio,cy-n/metresPerPixel*ratio,distance>scene.rangeNm*1852
-  end
   local function rawProject(p)
-    return cx+(p.eastM-center.eastM)/metresPerPixel,cy-(p.northM-center.northM)/metresPerPixel
+    local n,e=p.northM-center.northM,p.eastM-center.eastM
+    return cx+(e*cosHeading-n*sinHeading)/metresPerPixel,
+      cy-(n*cosHeading+e*sinHeading)/metresPerPixel
+  end
+  local function project(p)
+    local x,y=rawProject(p)
+    local dx,dy=x-cx,y-cy
+    local distance=math.sqrt(dx*dx+dy*dy)
+    local ratio=distance>r and r/distance or 1
+    return cx+dx*ratio,cy+dy*ratio,distance>r
   end
   for _,fraction in ipairs({0.5,1}) do
     for i=0,95 do
@@ -120,10 +131,20 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   -- Split vertical axes so their unrotated native widget bounds also fit.
   line(cx-r,cy,cx+r,cy); line(cx,cy-r,cx,cy); line(cx,cy,cx,cy+r)
-  label('N',cx-4,0,nil,16); label('S',cx-4,map.height-37,nil,16)
-  label('W',cx-r-18,cy-7,nil,16); label('E',cx+r+7,cy-7,nil,16)
+  if scene.decentered then
+    for i,cardinal in ipairs({'N','E','S','W'}) do
+      local a=(i-1)*math.pi/2-angle
+      local x=cx+math.sin(a)*(r-12)
+      local y=cy-math.cos(a)*(r-12)
+      label(cardinal,x-5,y-9,nil,16)
+    end
+  else
+    label('N',cx-4,0,nil,16); label('S',cx-4,map.height-37,nil,16)
+    label('W',cx-r-18,cy-7,nil,16); label('E',cx+r+7,cy-7,nil,16)
+  end
   label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-20)
-  label(scene.expanded and 'EXPAND x4 / GRID N UP' or 'HSD / GRID NORTH UP',6,3,nil,250)
+  local orientation=scene.decentered and string.format('HDG %03d / BLACK',math.floor(heading+.5)%360) or 'GRID NORTH UP'
+  label((scene.expanded and 'EXPAND x4 / ' or 'HSD / ')..orientation,6,3,nil,250)
   label('GREEN JAMMED',6,map.height-20,'jammed',110)
   label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)
   label('AMBER ECCM',268,map.height-20,'eccm',100)
@@ -138,7 +159,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   else
     local dx,dy=0,-1
     if finite(own.headingDeg) then
-      local a=math.rad(own.headingDeg)
+      local a=math.rad(own.headingDeg-heading)
       dx,dy=math.sin(a),-math.cos(a)
       local tipx,tipy=ox+dx*14,oy+dy*14
       line(tipx,tipy,ox-dx*7-dy*7,oy-dy*7+dx*7,'own')
@@ -341,7 +362,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
       if point(peer) then
         local x,y,outside=project(peer)
         if not outside and #scene.lines+4<=limit then
-          local a=math.rad(finite(peer.headingDeg) and peer.headingDeg or 0)
+          local a=math.rad(finite(peer.headingDeg) and (peer.headingDeg-heading) or 0)
           local dx,dy=math.sin(a),-math.cos(a)
           local noseX,noseY=x+dx*10,y+dy*10
           local leftX,leftY=x-dx*6-dy*6,y-dy*6+dx*6

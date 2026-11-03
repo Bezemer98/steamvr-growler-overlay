@@ -262,7 +262,9 @@ local function boot()
     end
     hsd.dlinkInspectButton:setTooltipText(#detail>0 and table.concat(detail,'\n') or 'Cycle friendly aircraft and inspect EW selections')
     local scene=tactical.scene(mapData,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,hsd.animationTime,
-      dl,hsd.dlinkInspect,ownSelections,hsd.declutter)
+      dl,hsd.dlinkInspect,ownSelections,hsd.declutter,hsd.decentered)
+    hsd.orientationButton:setText(hsd.decentered and 'DCNTR' or 'N UP')
+    style(hsd.orientationButton,'button',hsd.decentered==true)
     hsd.declutterButton:setText(hsd.declutter)
     hsd.declutterButton:setTooltipText(scene.dlinkCounts or 'Cycle HSD declutter')
     hsd.detail:setText(scene.detail or '')
@@ -281,15 +283,16 @@ local function boot()
     end
     if mapBackground then
       mapBackground:hide()
-      if hsd.mapView then
+      if hsd.mapView and not scene.decentered then
         local drawn,err=mapBackground:draw(scene,currentScale)
         if not drawn then hsd.mapView=false; hsd.backgroundError='MAP unavailable: '..err end
       end
-      hsd.viewButton:setText(hsd.mapView and hsd.preset or 'BLACK')
-      style(hsd.viewButton,'button',hsd.mapView==true)
-      hsd.viewButton:setTooltipText(hsd.backgroundError or 'Cycle TACTICAL / CHART / BLACK')
+      hsd.viewButton:setText(hsd.mapView and not scene.decentered and hsd.preset or 'BLACK')
+      style(hsd.viewButton,'button',hsd.mapView==true and not scene.decentered)
+      hsd.viewButton:setEnabled(not scene.decentered)
+      hsd.viewButton:setTooltipText(scene.decentered and 'Terrain is hidden in heading-up view' or hsd.backgroundError or 'Cycle TACTICAL / CHART / BLACK')
       for _,entry in ipairs(groups) do
-        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true and (not entry.terrainAdjust or hsd.mapView)) end
+        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true and (not entry.terrainAdjust or (hsd.mapView and not scene.decentered))) end
       end
       hsd.brightnessLabel:setText('BRT '..mapBackground.brightness)
       hsd.contrastLabel:setText('CON '..mapBackground.contrast)
@@ -632,18 +635,24 @@ local function boot()
     mapRangeLabel=widget('Static','50 NM',60,130,70,28,'MAP','body')
     local zoomIn=widget('Button','+',134,130,32,28,'MAP')
     mapFitButton=widget('Button','FIT',174,130,44,28,'MAP')
-    hsd.expandButton=widget('Button','EXPAND x4',226,130,126,28,'MAP')
-    hsd.declutterButton=widget('Button','NORMAL',360,130,88,28,'MAP')
+    hsd.expandButton=widget('Button','EXPAND x4',226,130,112,28,'MAP')
+    hsd.declutterButton=widget('Button','NORMAL',344,130,78,28,'MAP')
     hsd.declutterButton:addChangeCallback(function()
       hsd.declutter=({MIN='NORMAL',NORMAL='ALL',ALL='MIN'})[hsd.declutter]
       renderMap()
     end)
-    local settings=widget('Button','MAP SET',548,648,92,26,'MAP')
+    local settings=widget('Button','MAP SET',548,632,92,26,'MAP')
     settings:addChangeCallback(function() hsd.mapSettings=not hsd.mapSettings; renderMap() end)
-    hsd.detail=widget('Static','',20,648,520,16,'MAP','mapown')
-    hsd.participants=widget('Static','',20,664,520,16,'MAP','mapown')
-    hsd.dlinkButton=widget('Button','DL FLIGHT',456,130,88,28,'MAP')
-    hsd.dlinkInspectButton=widget('Button','DL INFO',552,130,88,28,'MAP')
+    hsd.detail=widget('Static','',20,632,520,16,'MAP','mapown')
+    hsd.participants=widget('Static','',20,648,520,16,'MAP','mapown')
+    hsd.dlinkButton=widget('Button','DL FLIGHT',428,130,78,28,'MAP')
+    hsd.dlinkInspectButton=widget('Button','DL INFO',512,130,62,28,'MAP')
+    hsd.orientationButton=widget('Button','N UP',580,130,60,28,'MAP')
+    hsd.orientationButton:setTooltipText('Switch grid north-up / aircraft heading-up with ownship offset. Heading-up uses a black background.')
+    hsd.orientationButton:addChangeCallback(function()
+      hsd.decentered=not hsd.decentered
+      renderMap()
+    end)
     hsd.dlinkButton:addChangeCallback(function()
       hsd.dlinkScope=({FLIGHT='GLOBAL',GLOBAL='OFF',OFF='FLIGHT'})[hsd.dlinkScope]
       hsd.dlink={}; hsd.dlinkInspect=nil
@@ -700,12 +709,12 @@ local function boot()
       end)
       mapButtons[i]=button
     end
-    hsd.mapNote=widget('Static','Waiting for HSD positions',20,648,520,16,'MAP','mapmuted')
+    hsd.mapNote=widget('Static','Waiting for HSD positions',20,632,520,16,'MAP','mapmuted')
     hsd.mapNote._mapLayer=true; byWidget[hsd.mapNote].mapDynamic=true
 
     -- Bezel-style display controls live above tactical widgets, at the edges.
     local function bezel(kind,text,x,w,terrainAdjust)
-      local item=widget(kind,text,x,682,w,26,'MAP',kind=='Static' and 'mapmuted' or 'mini')
+      local item=widget(kind,text,x,666,w,26,'MAP',kind=='Static' and 'mapmuted' or 'mini')
       byWidget[item].mapAdjust=true; byWidget[item].terrainAdjust=terrainAdjust
       return item
     end

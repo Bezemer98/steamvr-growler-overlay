@@ -340,7 +340,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[]})
         self.lua.execute('window.hotkey()')
         self.assertFalse(any(w['visible'] and str(w['text']).startswith('COORD:') for _,w in self.lua.globals().widgets.items()))
-        self.assertTrue(any(w['visible'] and w['bounds']['y']>=648 and w['text']=='No eligible emitter positions.'
+        self.assertTrue(any(w['visible'] and w['bounds']['y']>=632 and w['text']=='No eligible emitter positions.'
                             for _,w in self.lua.globals().widgets.items()))
 
     def test_hsd_emitter_names_and_settings_use_separate_plot_space(self):
@@ -356,9 +356,9 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertLessEqual(name['bounds']['y']+name['bounds']['h'],marker['y'])
         self.assertIsNone(name['skin']['skinData']['states']['released'][1]['bkg'])
         controls=[w['bounds'] for w in self.lua.globals().widgets.values()
-                  if w['visible'] and w['bounds'] and w['bounds']['y']>=682]
+                  if w['visible'] and w['bounds'] and w['bounds']['y']>=666]
         self.assertGreaterEqual(len(controls),2)
-        self.assertTrue(all(b['y']+b['h']<=self.lua.eval('window.height')-12 for b in controls))
+        self.assertTrue(all(b['y']+b['h']<=self.lua.eval('window.height')-28 for b in controls))
         for left,right in zip(sorted(controls,key=lambda b:b['x']),sorted(controls,key=lambda b:b['x'])[1:]):
             self.assertLessEqual(left['x']+left['w'],right['x'])
         self.lua.execute("for _,w in ipairs(widgets) do if w.visible and w.text=='NORMAL' then w.click(); break end end")
@@ -403,7 +403,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findMapTarget('Anchor').click()")
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,405))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,397))
         self.assertTrue(any(w['visible'] and '12.5 NM'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertTrue(any(w['visible'] and 'OWN AIRCRAFT OUTSIDE EXPAND'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertEqual(len(self.requests),count)
@@ -411,7 +411,7 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot['contacts'][0]['northM']+=1852
         self.update(tactical=snapshot,targets=targets,status={'unit':'Growler'})
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,405))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,397))
         count=len(self.requests)
         self.assertEqual(self.lua.eval("findMapTarget('Neighbor').text"),'1')
         self.lua.execute("findMapTarget('Neighbor').click()")
@@ -419,7 +419,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
-        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,405))
+        self.assertEqual((bounds['x']+13,bounds['y']+13),(330,397))
         count=len(self.requests)
         self.lua.execute("findButton('RETURN').click()")
         self.assertTrue(any(w['visible'] and '50 NM'==w['text'] for _,w in self.lua.globals().widgets.items()))
@@ -806,7 +806,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('window.hotkey()')
         self.assertLess(self.lua.eval("findButton('1:1').bounds.y"),30)
         self.assertLess(self.lua.eval("findButton('HIDE').bounds.y"),30)
-        canvas=next(w for _,w in self.lua.globals().widgets.items() if w['_mapLayer'] and w['bounds']['w']==620 and w['bounds']['h']==478)
+        canvas=next(w for _,w in self.lua.globals().widgets.items() if w['_mapLayer'] and w['bounds']['w']==620 and w['bounds']['h']==462)
         self.assertTrue(canvas['visible'])
         self.lua.execute("findButton('OPERATE').click()")
         self.assertFalse(any(w['visible'] and w['text'] in ['SELECT EMITTERS','AUTOMATIC'] for _,w in self.lua.globals().widgets.items()))
