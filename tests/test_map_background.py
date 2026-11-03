@@ -119,7 +119,7 @@ class MapBackgroundTests(unittest.TestCase):
         """)
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertEqual(self.lua.eval('nativeMap.heading'),90)
-        self.assertAlmostEqual(self.lua.eval('nativeMap.e'),20000+48*50*1852/165)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.e'),20000+121*50*1852/260)
         self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
         self.assertTrue(self.lua.eval('nativeMap.visible'))
         self.assertAlmostEqual(self.lua.eval('nativeMap.e'),29260)

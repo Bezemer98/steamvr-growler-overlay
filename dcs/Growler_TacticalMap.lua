@@ -95,14 +95,26 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   local heading=scene.decentered and own.headingDeg or 0
   local angle=math.rad(heading)
   local sinHeading,cosHeading=math.sin(angle),math.cos(angle)
-  if scene.decentered and not scene.expanded then
-    cy=cy+48
-    r=r-48
+  local forwardView=scene.decentered and not scene.expanded
+  if forwardView then
+    cy=map.height-110
+    r=map.width/2-50
   end
+  local plotBottom=map.height-24
   local metresPerPixel=scene.rangeNm*1852/r
   scene.projection={heading=heading, x=cx, y=cy, metresPerPixel=metresPerPixel}
   local ownLines={}
   local function line(x1,y1,x2,y2,role)
+    if forwardView then
+      if y1>plotBottom and y2>plotBottom then return end
+      if y1>plotBottom then
+        x1=x1+(x2-x1)*(plotBottom-y1)/(y2-y1)
+        y1=plotBottom
+      elseif y2>plotBottom then
+        x2=x2+(x1-x2)*(plotBottom-y2)/(y1-y2)
+        y2=plotBottom
+      end
+    end
     local target=role=='own' and ownLines or scene.lines
     target[#target+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid',
       width=(role=='own' or role=='eccm' or role=='eccmdim' or role=='jammed'
@@ -123,7 +135,8 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local dx,dy=x-cx,y-cy
     local distance=math.sqrt(dx*dx+dy*dy)
     local ratio=distance>r and r/distance or 1
-    return cx+dx*ratio,cy+dy*ratio,distance>r
+    if forwardView and dy>0 then ratio=math.min(ratio,(plotBottom-cy)/dy) end
+    return cx+dx*ratio,cy+dy*ratio,ratio<1
   end
   for _,fraction in ipairs({0.5,1}) do
     for i=0,95 do
@@ -139,7 +152,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
       local a=(i-1)*math.pi/2-angle
       local x=cx+math.sin(a)*(r-12)
       local y=cy-math.cos(a)*(r-12)
-      label(cardinal,x-5,y-9,nil,16)
+      if not forwardView or y+11<=plotBottom then label(cardinal,x-5,y-9,nil,16) end
     end
   else
     label('N',cx-4,0,nil,16); label('S',cx-4,map.height-37,nil,16)
