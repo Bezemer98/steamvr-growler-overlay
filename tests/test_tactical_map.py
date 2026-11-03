@@ -307,7 +307,7 @@ class MissionMapAdapterTests(unittest.TestCase):
                     getUnits=function() return {radar} end}
           end
           for i=1,24 do
-            local name=string.rep('ÃƒÆ’Ã‚Â©" ',125)..i
+            local name=string.rep(string.char(195,169)..'" ',125)..i
             st.manualOrder[i]=name
             st.manualTargets[name]=true
           end
