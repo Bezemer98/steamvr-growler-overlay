@@ -1,5 +1,5 @@
 -- HSD geometry. DCS local +X is grid north and +Z is grid east.
-local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=528,markerSize=26}
+local map = {ranges={5,10,25,50,100,200},x=20,y=166,width=620,height=478,markerSize=26}
 local function finite(value)
   return type(value)=='number' and value==value and math.abs(value)<1e10
 end

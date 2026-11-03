@@ -25,7 +25,7 @@ local function boot()
   local mapError, renderMap
   local normalSkin, hiddenSkin
   local baseWindowSkin
-  local baseWidth, baseHeight = 660, 750
+  local baseWidth, baseHeight = 660, 720
   local lastWidth, lastHeight, resizing = baseWidth, baseHeight, false
 
   local function scaledSkin(source, scale)
@@ -85,6 +85,7 @@ local function boot()
   end
 
   local function setPage(name)
+    if name~='MAP' or not shown then hsd.expandMode=false end
     page = name
     if mapOverlay then mapOverlay:hide() end
     if mapBackground then mapBackground:hide() end
@@ -317,7 +318,8 @@ local function boot()
                        math.floor(size*currentScale+.5),math.floor(size*currentScale+.5))
       local pending=hsd.pending[marker.name]~=nil
       button._growlerMapTarget=marker.name
-      button:setText(pending and '*' or marker.offscale and '>' or '')
+      button:setText((hsd.cardNumbers and hsd.cardNumbers[marker.name] or '')..
+        (pending and '*' or marker.offscale and '>' or ''))
       button:setVisible(true)
       button:setEnabled(ready and not paused and (hsd.expandMode or not pending))
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
@@ -470,8 +472,10 @@ local function boot()
     for name,label in pairs(type(state.targetLabels)=='table' and state.targetLabels or {}) do designations[name]=label end
     for _,contact in ipairs(mapData.contacts or {}) do if contact.displayName then designations[contact.name]=contact.displayName end end
     for _,target in ipairs(targets) do if target.displayName then designations[target.name]=target.displayName end end
+    hsd.cardNumbers={}
     for i,card in ipairs(hsd.jamCards) do
       local report=reports[i]
+      if report then hsd.cardNumbers[report.name]=i end
       local designation=report and tostring(designations[report.name] or report.name)
       local role='card_'..(report and report.state or 'unknown')
       card.title:setText(tostring(i)..' | '..(designation and designation:sub(1,25) or 'NO TARGET'))
@@ -634,10 +638,10 @@ local function boot()
       hsd.declutter=({MIN='NORMAL',NORMAL='ALL',ALL='MIN'})[hsd.declutter]
       renderMap()
     end)
-    local settings=widget('Button','MAP SET',548,694,92,26,'MAP')
+    local settings=widget('Button','MAP SET',548,648,92,26,'MAP')
     settings:addChangeCallback(function() hsd.mapSettings=not hsd.mapSettings; renderMap() end)
-    hsd.detail=widget('Static','',20,694,520,13,'MAP','mapown')
-    hsd.participants=widget('Static','',20,707,520,13,'MAP','mapown')
+    hsd.detail=widget('Static','',20,648,520,16,'MAP','mapown')
+    hsd.participants=widget('Static','',20,664,520,16,'MAP','mapown')
     hsd.dlinkButton=widget('Button','DL FLIGHT',456,130,88,28,'MAP')
     hsd.dlinkInspectButton=widget('Button','DL INFO',552,130,88,28,'MAP')
     hsd.dlinkButton:addChangeCallback(function()
@@ -687,19 +691,21 @@ local function boot()
         local marker=mapMarkers[index]
         if marker and ready and not paused and not hsd.jetBusy and (hsd.expandMode or not hsd.pending[marker.name]) then
           hsd.focus=marker.name
-          if hsd.expandMode then hsd.expandName=marker.name
+          if hsd.expandMode then
+            hsd.expandName=marker.name
+            hsd.expandMode=false
           elseif state.targetingMode=='MANUAL' then pickTarget(marker.name) end
           renderMap()
         end
       end)
       mapButtons[i]=button
     end
-    hsd.mapNote=widget('Static','Waiting for HSD positions',20,694,520,13,'MAP','mapmuted')
+    hsd.mapNote=widget('Static','Waiting for HSD positions',20,648,520,16,'MAP','mapmuted')
     hsd.mapNote._mapLayer=true; byWidget[hsd.mapNote].mapDynamic=true
 
     -- Bezel-style display controls live above tactical widgets, at the edges.
     local function bezel(kind,text,x,w,terrainAdjust)
-      local item=widget(kind,text,x,722,w,26,'MAP',kind=='Static' and 'mapmuted' or 'mini')
+      local item=widget(kind,text,x,682,w,26,'MAP',kind=='Static' and 'mapmuted' or 'mini')
       byWidget[item].mapAdjust=true; byWidget[item].terrainAdjust=terrainAdjust
       return item
     end

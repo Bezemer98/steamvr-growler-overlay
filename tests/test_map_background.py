@@ -87,16 +87,16 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('created'),3)
 
     def test_projection_matches_zoom_resize_and_expanded_center(self):
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/246)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),50*1852/221)
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
         self.lua.execute("findButton('+').click()")
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/246)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/221)
         self.lua.execute('window:setSize(990,720)')
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/246/1.5)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),25*1852/221/1.5)
         self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Site').click()")
         self.assertEqual(self.lua.eval('nativeMap.n'),28520)
         self.assertEqual(self.lua.eval('nativeMap.e'),29260)
-        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/246/1.5)
+        self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/221/1.5)
         self.lua.execute("findButton('RETURN').click()")
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
         # Tactical picking continues through the original command path.
@@ -138,7 +138,7 @@ class MapBackgroundTests(unittest.TestCase):
         masks=[w for _,w in self.lua.globals().widgets.items() if w['opacity'] is not None]
         self.assertEqual(sorted(round(w['opacity'],2) for w in masks),[0.45,0.65])
         indexes={w['text']:i for i,w in self.lua.globals().widgets.items() if w['kind']=='GUIMapView' or w['_growlerMapTarget']}
-        self.assertLess(indexes['native-map'],indexes[''])
+        self.assertLess(indexes['native-map'],indexes['1'])
         for _ in range(20):
             self.lua.execute("findButton('CON -').click(); findButton('BRT +').click()")
         self.assertTrue(any(w['text']=='CON 0' for _,w in self.lua.globals().widgets.items()))
