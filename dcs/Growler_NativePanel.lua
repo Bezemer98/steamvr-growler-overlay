@@ -25,7 +25,7 @@ local function boot()
   local mapError, renderMap
   local normalSkin, hiddenSkin
   local baseWindowSkin
-  local baseWidth, baseHeight = 660, 720
+  local baseWidth, baseHeight = 660, 750
   local lastWidth, lastHeight, resizing = baseWidth, baseHeight, false
 
   local function scaledSkin(source, scale)
@@ -95,7 +95,7 @@ local function boot()
       if entry.hideOnHsd then visible=visible and page~='MAP' end
       if entry.empty then visible=visible and #(hsd.filtered or targets)==0 end
       if entry.mapMarker or entry.mapDynamic then visible=false end
-      if entry.mapAdjust then visible=visible and hsd.mapSettings==true end
+      if entry.mapAdjust then visible=visible and hsd.mapSettings==true and (not entry.terrainAdjust or hsd.mapView) end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
@@ -229,7 +229,7 @@ local function boot()
         contact.displayName=contact.displayName or (target and target.displayName) or
           (type(state.targetLabels)=='table' and state.targetLabels[contact.name])
         if state.targetingMode=='MANUAL' then contact.selected=target~=nil and target.selected==true end
-        contact.harmCode=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d%d%d')
+        contact.harmCode=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$')
         contact.jamming=tactical.jamming(ready and state.xmit and state.jammedSams or {},contact.name or '')
         if contact.selected then selected=true end
       end
@@ -267,7 +267,7 @@ local function boot()
     hsd.detail:setText(scene.detail or '')
     hsd.participants:setText(scene.focused and (scene.focused.dlinkBadge or
       (scene.focused.selected and 'YOU' or '')) or '')
-    hsd.detail:setTooltipText((scene.detail or '')..(scene.focused and scene.focused.dlinkBadge and '\n'..scene.focused.dlinkBadge or ''))
+    hsd.detail:setTooltipText((hsd.backgroundError and hsd.backgroundError..'\n' or '')..(scene.detail or '')..(scene.focused and scene.focused.dlinkBadge and '\n'..scene.focused.dlinkBadge or ''))
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
     mapRangeLabel:setText(string.format('%g NM',scene.rangeNm or tactical.ranges[hsd.rangeIndex]))
@@ -288,11 +288,11 @@ local function boot()
       style(hsd.viewButton,'button',hsd.mapView==true)
       hsd.viewButton:setTooltipText(hsd.backgroundError or 'Cycle TACTICAL / CHART / BLACK')
       for _,entry in ipairs(groups) do
-        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true) end
+        if entry.mapAdjust then entry.item:setVisible(hsd.mapSettings==true and (not entry.terrainAdjust or hsd.mapView)) end
       end
       hsd.brightnessLabel:setText('BRT '..mapBackground.brightness)
       hsd.contrastLabel:setText('CON '..mapBackground.contrast)
-      hsd.mapStyle:setText(({map='CHART',altitude='ELEV',satellite='SAT'})[mapBackground.mode])
+      hsd.mapStyle:setText(({map='STREET',altitude='ELEV',satellite='SAT'})[mapBackground.mode])
     end
     if mapOverlay then
       local drawn,drawError=pcall(mapOverlay.draw,mapOverlay,scene,currentScale,theme)
@@ -304,7 +304,9 @@ local function boot()
       else mapError=nil end
     end
     hsd.mapNote:setText(mapError or hsd.backgroundError or (hsd.expandMode and not scene.expanded and 'Select an entity to expand. Jammer picks stay unchanged.' or scene.message))
-    hsd.mapNote:setVisible(not scene.available or mapError~=nil or hsd.backgroundError~=nil or (hsd.expandMode==true and not scene.expanded))
+    local showNote=not scene.available or mapError~=nil or (hsd.expandMode==true and not scene.expanded)
+    hsd.mapNote:setVisible(showNote)
+    hsd.detail:setVisible(not showNote)
     mapMarkers=scene.markers
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
@@ -315,7 +317,7 @@ local function boot()
                        math.floor(size*currentScale+.5),math.floor(size*currentScale+.5))
       local pending=hsd.pending[marker.name]~=nil
       button._growlerMapTarget=marker.name
-      button:setText((marker.harmCode or tostring(i))..(pending and '*' or marker.offscale and '>' or ''))
+      button:setText(pending and '*' or marker.offscale and '>' or '')
       button:setVisible(true)
       button:setEnabled(ready and not paused and (hsd.expandMode or not pending))
       style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
@@ -679,7 +681,7 @@ local function boot()
     end,base)
     for i=1,12 do
       local index=i
-      local button=widget('Button',tostring(i),tactical.x,tactical.y,tactical.markerSize,tactical.markerSize,'MAP')
+      local button=widget('Button','',tactical.x,tactical.y,tactical.markerSize,tactical.markerSize,'MAP')
       button._mapLayer=true; byWidget[button].mapMarker=true
       button:addChangeCallback(function()
         local marker=mapMarkers[index]
@@ -692,51 +694,51 @@ local function boot()
       end)
       mapButtons[i]=button
     end
-    hsd.mapNote=widget('Static','Waiting for HSD positions',30,tactical.y+70,600,40,'MAP','muted')
+    hsd.mapNote=widget('Static','Waiting for HSD positions',20,694,520,13,'MAP','mapmuted')
     hsd.mapNote._mapLayer=true; byWidget[hsd.mapNote].mapDynamic=true
 
     -- Bezel-style display controls live above tactical widgets, at the edges.
-    local function bezel(kind,text,x,y,w,h)
-      local item=widget(kind,text,x,y,w,h,'MAP','mini')
-      item._mapLayer=true; byWidget[item].mapAdjust=true
+    local function bezel(kind,text,x,w,terrainAdjust)
+      local item=widget(kind,text,x,722,w,26,'MAP',kind=='Static' and 'mapmuted' or 'mini')
+      byWidget[item].mapAdjust=true; byWidget[item].terrainAdjust=terrainAdjust
       return item
     end
-    hsd.viewButton=bezel('Button','TACTICAL',26,204,94,28)
+    hsd.viewButton=bezel('Button','TACTICAL',20,88)
     hsd.viewButton:addChangeCallback(function()
       hsd.preset=not hsd.mapView and 'TACTICAL' or ({TACTICAL='CHART',CHART='BLACK'})[hsd.preset]
       hsd.mapView=hsd.preset~='BLACK'; hsd.backgroundError=nil
       if hsd.mapView then
         mapBackground.brightness=hsd.preset=='TACTICAL' and 45 or 70
         mapBackground.contrast=hsd.preset=='TACTICAL' and 65 or 100
-        mapBackground.mode='map'
+        mapBackground.mode=hsd.preset=='TACTICAL' and 'altitude' or 'map'
         mapBackground:retry()
       end
       renderMap()
     end)
-    mapBackground.brightness=45; mapBackground.contrast=65; mapBackground.mode='map'
-    hsd.brightnessLabel=bezel('Static','BRT 70',26,240,56,22)
-    hsd.contrastLabel=bezel('Static','CON 100',578,240,56,22)
-    local function adjustment(text,x,y,field,delta)
-      local item=bezel('Button',text,x,y,56,28)
+    mapBackground.brightness=45; mapBackground.contrast=65; mapBackground.mode='altitude'
+    hsd.brightnessLabel=bezel('Static','BRT 45',114,58,true)
+    hsd.contrastLabel=bezel('Static','CON 65',284,62,true)
+    local function adjustment(text,x,field,delta)
+      local item=bezel('Button',text,x,50,true)
       item:setTooltipText(field=='brightness' and 'Background brightness, 0-100%' or 'Background contrast, 0-100% of native contrast')
       item:addChangeCallback(function()
         mapBackground[field]=math.max(0,math.min(100,mapBackground[field]+delta))
         renderMap()
       end)
     end
-    adjustment('BRT +',26,268,'brightness',10); adjustment('BRT -',26,302,'brightness',-10)
-    adjustment('CON +',578,268,'contrast',10); adjustment('CON -',578,302,'contrast',-10)
-    hsd.mapStyle=bezel('Button','ELEV',26,642,80,28)
+    adjustment('BRT +',176,'brightness',10); adjustment('BRT -',230,'brightness',-10)
+    adjustment('CON +',350,'contrast',10); adjustment('CON -',404,'contrast',-10)
+    hsd.mapStyle=bezel('Button','ELEV',462,80,true)
     hsd.mapStyle:setTooltipText('Cycle chart / elevation / satellite background')
     hsd.mapStyle:addChangeCallback(function()
       mapBackground.mode=({map='altitude',altitude='satellite',satellite='map'})[mapBackground.mode]
       renderMap()
     end)
-    local mapReset=bezel('Button','RESET',554,642,80,28)
+    local mapReset=bezel('Button','RESET',550,90)
     mapReset:setTooltipText('Restore background brightness, contrast and chart style')
     mapReset:addChangeCallback(function()
       hsd.preset='TACTICAL'; hsd.mapView=true; hsd.backgroundError=nil
-      mapBackground.brightness=45; mapBackground.contrast=65; mapBackground.mode='map'
+      mapBackground.brightness=45; mapBackground.contrast=65; mapBackground.mode='altitude'
       mapBackground:retry()
       renderMap()
     end)

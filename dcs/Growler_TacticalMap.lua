@@ -120,21 +120,21 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   -- Split vertical axes so their unrotated native widget bounds also fit.
   line(cx-r,cy,cx+r,cy); line(cx,cy-r,cx,cy); line(cx,cy,cx,cy+r)
-  label('N',cx-4,0); label('S',cx-4,map.height-16)
-  label('W',cx-r-18,cy-7); label('E',cx+r+7,cy-7)
-  label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-18)
+  label('N',cx-4,0,nil,16); label('S',cx-4,map.height-37,nil,16)
+  label('W',cx-r-18,cy-7,nil,16); label('E',cx+r+7,cy-7,nil,16)
+  label(string.format('%g / %g nm',scene.rangeNm/2,scene.rangeNm),map.width-130,map.height-20)
   label(scene.expanded and 'EXPAND x4 / GRID N UP' or 'HSD / GRID NORTH UP',6,3,nil,250)
-  label('GREEN JAMMED',6,map.height-18,'jammed',110)
-  label('RED BURNTHROUGH',122,map.height-18,'burnthrough',140)
-  label('AMBER ECCM',268,map.height-18,'eccm',100)
-  label('P = PICKED',374,map.height-18,nil,110)
-  if scene.expanded then label(tostring(center.displayName or expandName):sub(1,26),6,20,'own',360) end
+  label('GREEN JAMMED',6,map.height-20,'jammed',110)
+  label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)
+  label('AMBER ECCM',268,map.height-20,'eccm',100)
+
+  if scene.expanded then label(tostring(center.displayName or expandName):sub(1,26),6,21,'own',290) end
 
   local ox,oy,ownOutside=project(own)
   scene.ownOutside=ownOutside
   local ownLabel,ownProtect
   if ownOutside then
-    label('OWN AIRCRAFT OUTSIDE EXPAND',6,37,'own',300)
+    label('OWN AIRCRAFT OUTSIDE EXPAND',6,40,'own',300)
   else
     local dx,dy=0,-1
     if finite(own.headingDeg) then
@@ -160,8 +160,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local lx=dx>.25 and ox-64 or ox+18
     local ly=dy>.25 and oy-27 or oy+12
     lx=math.max(4,math.min(map.width-60,lx))
-    ly=math.max(4,math.min(map.height-40,ly))
-    if lx<370 and ly<65 then ly=70 end
+    ly=math.max(78,math.min(map.height-59,ly))
     ownLabel={x=lx,y=ly,w=60,h=20}
     label('YOU',lx,ly,'own',60)
     scene.ownship={x=ox,y=oy,headingDeg=own.headingDeg,label=ownLabel}
@@ -177,7 +176,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   local focused
   local hiddenLabels, omittedLinks=0,0
   local function free(x,y,name)
-    if x<16 or x>map.width-16 or y<70 or y>map.height-36 then return false end
+    if x<16 or x>map.width-16 or y<91 or y>map.height-40 then return false end
     if ownProtect and x>ownProtect.x1 and x<ownProtect.x2 and y>ownProtect.y1 and y<ownProtect.y2 then return false end
     if ownLabel and x+15>ownLabel.x and x-15<ownLabel.x+ownLabel.w and
         y+15>ownLabel.y and y-15<ownLabel.y+ownLabel.h then return false end
@@ -233,7 +232,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     return a.name<b.name
   end)
   local function clearLabel(x,y,w)
-    if x<4 or x+w>map.width-4 or y<70 or y+20>map.height-35 then return false end
+    if x<4 or x+w>map.width-4 or y<78 or y+20>map.height-37 then return false end
     for _,m in ipairs(scene.markers) do
       if x<m.x+16 and x+w>m.x-16 and y<m.y+16 and y+20>m.y-16 then return false end
     end
@@ -259,21 +258,23 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   for _,marker in ipairs(priority) do
     local effect=({jammed='JAM',eccm='REACQ',burnthrough='BT'})[marker.jamming.state]
-    local text=marker.displayName:sub(1,18)..(effect and ' '..effect or '')
+    local text=marker.displayName:sub(1,18)
+    if declutter=='ALL' and marker.harmCode then text=text..' ['..marker.harmCode..']' end
+    if effect then text=text..' '..effect end
     -- Reserve a full scaled glyph cell plus margin, rather than average
     -- character widths that can wrap short names in DCS's actual VR font.
     local peers=peerLabels[marker.name]
     if peers then
       marker.dlinkBadge=(marker.selected and 'YOU + ' or '')..table.concat(peers,', ')
     end
-    local w=math.min(310,#text*13+8)
-    local candidates={{marker.x+18,marker.y-8},{marker.x-w-18,marker.y-8},
+    local w=math.min(480,#text*13+8)
+    local candidates={{marker.x-w/2,marker.y-37},{marker.x+18,marker.y-8},{marker.x-w-18,marker.y-8},
       {marker.x+18,marker.y+22},{marker.x-w-18,marker.y+22},
-      {marker.x-w/2,marker.y-39},{marker.x-w/2,marker.y+40},
+      {marker.x-w/2,marker.y+40},
       {marker.x+18,marker.y-60},{marker.x-w-18,marker.y-60}}
     local placed=false
     for _,p in ipairs(candidates) do
-      if (declutter=='ALL' or marker==focused) and clearLabel(p[1],p[2],w) then
+      if #scene.labels<30 and clearLabel(p[1],p[2],w) then
         labels[#labels+1]={x=p[1],y=p[2],w=w}
         placed=true
         label(text,p[1],p[2],marker.jamming.state=='unknown' and 'eligible' or marker.jamming.state,w)
@@ -398,7 +399,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     scene.dlinkSummary=string.format('DL %d PEERS',#dlink.wingmen)
     -- Leave one fixed slot for the summary even when every badge was drawn.
     if #scene.labels>=32 then scene.labels[#scene.labels]=nil end
-    label(scene.dlinkSummary,6,54,'own',370)
+    label(scene.dlinkSummary,6,58,'own',180)
   end
   scene.dlinkCounts=string.format('%d tracks omitted / %d associations omitted / %d labels hidden',
     (tonumber(snapshot.omitted) or 0)+math.max(0,#ordered-#scene.markers)+(dlink and dlink.omittedTracks or 0),

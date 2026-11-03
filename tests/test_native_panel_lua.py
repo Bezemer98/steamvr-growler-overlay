@@ -30,7 +30,7 @@ class NativePanelLuaTests(unittest.TestCase):
           end
           now=100; widgets={}; incoming={}; forbidden=0
           function makeWidget(text)
-            local w={text=text,visible=true,enabled=true,width=660,height=720}
+            local w={text=text,visible=true,enabled=true,width=660,height=750}
             function w:setText(t) self.text=t end
             function w:setTooltipText(t) self.tooltip=t end
             function w:setEnabled(b) self.enabled=b end
@@ -192,34 +192,34 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertFalse(self.lua.eval('dialog.params.modal'))
         self.assertFalse(self.lua.eval('dialog.params.lockFlow'))
         self.assertEqual(self.lua.eval('dialog.params.bounds.w'), 660)
-        self.assertEqual(self.lua.eval('dialog.params.bounds.h'), 720)
+        self.assertEqual(self.lua.eval('dialog.params.bounds.h'), 750)
         self.assertTrue(self.lua.eval('dialog.params.resizable'))
 
     def test_edge_resize_scales_geometry_and_fonts_without_commands(self):
         count = len(self.requests)
         self.lua.execute('window.hotkey(); window:setSize(990,720)')
-        self.assertEqual(self.lua.eval('window.height'), 1080)
+        self.assertEqual(self.lua.eval('window.height'), 1125)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').bounds.w"), 459)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').skin.skinData.states.released[1].text.fontSize"), 24)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').skin.skinData.states.released[1].text.lineHeight"), 0)
         self.assertEqual(len(self.requests), count)
         # A vertical edge must also determine the scale, without accumulated
         # rounding or multiplying already-scaled fonts on repeated drags.
-        self.lua.execute('window:setSize(990,864)')
+        self.lua.execute('window:setSize(990,900)')
         self.assertEqual(self.lua.eval('window.width'), 792)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').skin.skinData.states.released[1].text.fontSize"), 19)
         self.lua.execute("findButton('1:1').click()")
         self.assertEqual(self.lua.eval('window.width'), 660)
-        self.assertEqual(self.lua.eval('window.height'), 720)
+        self.assertEqual(self.lua.eval('window.height'), 750)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').bounds.w"), 306)
         self.assertEqual(self.lua.eval("findButton('TRANSMIT').skin.skinData.states.released[1].text.fontSize"), 16)
 
     def test_resize_is_bounded_and_hidden_panel_has_no_resize_hit_targets(self):
         self.lua.execute('window.hotkey(); window:setSize(9999,720)')
         self.assertEqual(self.lua.eval('window.width'), 1188)
-        self.assertEqual(self.lua.eval('window.height'), 1296)
+        self.assertEqual(self.lua.eval('window.height'), 1350)
         self.assertTrue(self.lua.eval('window.resizable'))
-        self.lua.execute('window:setSize(1,1296); window.close()')
+        self.lua.execute('window:setSize(1,1350); window.close()')
         self.assertEqual(self.lua.eval('window.width'), 396)
         self.assertFalse(self.lua.eval('window.resizable'))
         self.lua.execute('window.hotkey()')
@@ -290,7 +290,7 @@ class NativePanelLuaTests(unittest.TestCase):
                               'contacts':[{'name':'SA-10 Group','northM':18520,'eastM':18520,'selected':True}],'total':1})
         self.lua.execute("window.hotkey(); findButton('HSD').click()")
         count=len(self.requests)
-        self.lua.execute("findButton('1').click()")
+        self.lua.execute("findMapTarget('SA-10 Group').click()")
         self.assertEqual(len(self.requests),count)
         self.assertTrue(any('BRG 045' in str(w['tooltip']) for _,w in self.lua.globals().widgets.items()))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
@@ -304,14 +304,15 @@ class NativePanelLuaTests(unittest.TestCase):
         self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},
                               'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':True}]})
         self.lua.execute("window.hotkey(); findButton('HSD').click(); window:setSize(990,720)")
-        self.assertEqual(self.lua.eval("findButton('1').bounds.w"),39)
+        self.assertEqual(self.lua.eval("findMapTarget('Site').bounds.w"),39)
         lines=[w for _,w in self.lua.globals().widgets.items() if w['_mapLine'] and w['visible']]
         self.assertGreater(len(lines),0)
         self.assertTrue(all(w['skin']['skinData']['states']['released'][1]['picture']['file'].endswith('Growler_MapPixel.png') for w in lines))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(tactical={'available':False,'message':'Stale positions'})
         self.assertTrue(all(not w['visible'] for w in lines))
-        self.assertFalse(self.lua.eval("findButton('1').visible"))
+        self.assertFalse(any(w['visible'] and w['_growlerMapTarget']=='Site'
+                             for _,w in self.lua.globals().widgets.items()))
 
     def test_clean_map_segments_use_dcs_rotation_and_reach_their_endpoints(self):
         # Northwest transmitter reproduces the screenshot's mirrored bearing line.
@@ -342,6 +343,26 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(any(w['visible'] and w['bounds']['y']>=694 and w['text']=='No eligible emitter positions.'
                             for _,w in self.lua.globals().widgets.items()))
 
+    def test_hsd_emitter_names_and_settings_use_separate_plot_space(self):
+        self.update(tactical={'available':True,'ownship':{'northM':0,'eastM':0},
+                              'contacts':[{'name':'Site','displayName':'SA-10','northM':18520,'eastM':0}]},
+                    targets=[{'name':'Site','harmCodes':'104/107'}])
+        self.lua.execute("window.hotkey(); findButton('MAP SET').click()")
+        def visible_label(text):
+            return next(w for w in self.lua.globals().widgets.values()
+                        if w['visible'] and w['kind']=='Static' and w['text']==text)
+        name=visible_label('SA-10')
+        marker=self.lua.eval("findMapTarget('Site').bounds")
+        self.assertLessEqual(name['bounds']['y']+name['bounds']['h'],marker['y'])
+        self.assertIsNone(name['skin']['skinData']['states']['released'][1]['bkg'])
+        controls=[w['bounds'] for w in self.lua.globals().widgets.values()
+                  if w['visible'] and w['bounds'] and w['bounds']['y']>=722]
+        self.assertGreaterEqual(len(controls),2)
+        for left,right in zip(sorted(controls,key=lambda b:b['x']),sorted(controls,key=lambda b:b['x'])[1:]):
+            self.assertLessEqual(left['x']+left['w'],right['x'])
+        self.lua.execute("for _,w in ipairs(widgets) do if w.visible and w.text=='NORMAL' then w.click(); break end end")
+        visible_label('SA-10 [104/107]')
+
     def test_hsd_target_pick_waits_for_server_confirmation_and_ignores_double_click(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
@@ -352,14 +373,14 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findMapTarget('Site').click(); findMapTarget('Site').click()")
         self.assertEqual(len(self.requests),count+1)
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Site'))
-        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'1*')
+        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'*')
         self.assertFalse(self.lua.eval("findMapTarget('Site').enabled"))
         self.assertTrue(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         # An old map snapshot must not override the fresher STATUS target selection.
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],
                     status={'targets':self.lua.table_from([self.lua.table_from({'name':'Site','selected':True})])})
-        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'1')
+        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'')
         self.assertTrue(self.lua.eval("findMapTarget('Site').enabled"))
         self.assertTrue(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.assertEqual(self.lua.eval("findMapTarget('Site').skin.skinData.states.released[1].text.color"),'0xe7eef4ff')
@@ -494,7 +515,7 @@ class NativePanelLuaTests(unittest.TestCase):
         count=len(self.requests)
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],accepted=False)
         self.assertTrue(self.lua.eval("findMapTarget('Site').enabled"))
-        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'1')
+        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'')
         self.assertEqual(len(self.requests),count)
 
     def test_hsd_contact_names_stay_single_line_with_zero_padding_at_all_sizes(self):
@@ -509,7 +530,7 @@ class NativePanelLuaTests(unittest.TestCase):
             self.lua.execute(f'window:setSize({width},window.height)')
             labels={w['text']:w for _,w in self.lua.globals().widgets.items()
                     if w['visible'] and w['kind']=='Static' and w['text'] in ['SA10','Type52','Type71']}
-            self.assertEqual(set(labels),{'Type71'})
+            self.assertEqual(set(labels),{'SA10','Type52','Type71'})
             for text,widget in labels.items():
                 skin=widget['skin']['skinData']
                 self.assertFalse(skin['params']['textWrapping'])
