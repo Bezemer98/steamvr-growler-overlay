@@ -95,6 +95,11 @@ local function playerNameForUcid(ucid)
   for _, id in ipairs(ids) do
     local info = net.get_player_info(id)
     if info and info.ucid == ucid and type(info.name) == "string" then
+      local slot=tonumber(info.slot)
+      if slot and slot>0 and type(DCS.getUnitProperty)=="function" and DCS.UNIT_NAME then
+        local ok,unitName=pcall(DCS.getUnitProperty,slot,DCS.UNIT_NAME)
+        if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName end
+      end
       return info.name
     end
   end
@@ -240,19 +245,20 @@ local function handleRequest(client, state, line, now)
   end
   state[lastKey] = now
 
-  local playerName = playerNameForUcid(state.ucid)
+  local playerName, slotUnit = playerNameForUcid(state.ucid)
   if not playerName then
     return response(client, sequence, false, "Pilot is not connected")
   end
   local escapedPlayer = string.format("%q", playerName)
+  local slotArg = slotUnit and ("," .. string.format("%q",slotUnit)) or ""
   local expression
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
-      .. "); return (status:gsub('^{', '{\"tacticalIntervalMs\":" .. math.floor(MAP_INTERVAL * 1000) .. ",', 1)) end)()"
+      .. slotArg .. "); return (status:gsub('^{', '{\"tacticalIntervalMs\":" .. math.floor(MAP_INTERVAL * 1000) .. ",', 1)) end)()"
   elseif kind == "TARGETS" and #fields == 3 then
-    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. ")"
+    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. slotArg .. ")"
   elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
     local page=0
     local filter="ALL"
@@ -267,7 +273,7 @@ local function handleRequest(client, state, line, now)
         return response(client,sequence,false,"Invalid coordinate page")
       end
     end
-    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or "") .. ") or "
+    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or ",nil,nil,nil") .. slotArg .. ") or "
       .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
   elseif kind == "DLINK" and #fields == 5 then
     local scope=percentDecode(fields[4])
@@ -275,14 +281,14 @@ local function handleRequest(client, state, line, now)
       return response(client,sequence,false,"Invalid datalink scope")
     end
     expression = "(type(GROWLER_AEA_VR_API.dlink) == 'function' and GROWLER_AEA_VR_API.dlink("
-      .. escapedPlayer .. "," .. string.format("%q",scope) .. ") or "
+      .. escapedPlayer .. "," .. string.format("%q",scope) .. slotArg .. ") or "
       .. string.format("%q",'{"available":false,"unsupported":true}') .. ")"
   elseif kind == "SET" and #fields == 5 then
     local action = percentDecode(fields[4])
     local value = percentDecode(fields[5])
     if #action > 40 or #value > 256 then return false end
     expression = "GROWLER_AEA_VR_API.command(" .. escapedPlayer .. ","
-      .. string.format("%q", action) .. "," .. string.format("%q", value) .. ")"
+      .. string.format("%q", action) .. "," .. string.format("%q", value) .. slotArg .. ")"
   else
     return response(client, sequence, false, "Unsupported request")
   end

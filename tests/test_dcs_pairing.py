@@ -136,7 +136,7 @@ class PairingTests(unittest.TestCase):
     def test_empty_wrapper_return_still_delivers_mission_json(self):
         self.assertIsNone(self.globals.missionInterface.GROWLER_AEA_VR_API)
         client = self.pair(2, "a" * 32, "c" * 32)
-        self.assertIn("RES|1|OK|%7B%22ready%22%3Atrue%7D", self.globals.send(client, "REQ|1|STATUS"))
+        self.assertIn("RES|1|OK|%7B%22tacticalIntervalMs%22%3A500%2C%22ready%22%3Atrue%7D", self.globals.send(client, "REQ|1|STATUS"))
 
     def test_delayed_out_of_order_events_go_to_correct_clients(self):
         a = self.pair(2, "a" * 32, "c" * 32)
@@ -298,6 +298,22 @@ class PairingTests(unittest.TestCase):
         self.globals.occupants["[EA-18G] Two"] = "Alpha"
         self.assertEqual(self.globals.findPlayer("Alpha")[1].id, 2)
         self.assertIsNone(self.globals.findPlayer("Bravo"))
+
+    def test_adapter_resolves_authenticated_slot_before_periodic_registration(self):
+        source = Path("dcs/Growler_AEA_Script.lua").read_text(encoding="utf-8")
+        finder = source[source.index("local function vrFindPlayer"):source.index("local function vrResult")]
+        self.lua.execute("""
+          NAME_PREFIX="[EA-18G]"
+          AEA={jammers={}}
+          local aircraft={getPlayerName=function() return "Player" end}
+          Unit={getByName=function(name) if name=="[EA-18G] 1-2" then return aircraft end end}
+          safeExists=function(unit) return unit~=nil end
+          ensureJammerState=function(unit) return {loadoutAuto=false} end
+        """ + finder + "\nfindPlayer=vrFindPlayer")
+        self.assertIsNone(self.globals.findPlayer("Player"))
+        self.assertFalse(self.globals.findPlayer("Player", "[EA-18G] 1-2")[1].loadoutAuto)
+        self.assertIsNone(self.globals.findPlayer("Different pilot", "[EA-18G] 1-2")[0])
+        self.assertIsNone(self.globals.findPlayer("Player", "Su-25T")[0])
 
     def test_map_request_uses_authenticated_pilot_and_its_own_rate_limit(self):
         self.lua.execute('''sandbox.GROWLER_AEA_VR_API.map=function(player)

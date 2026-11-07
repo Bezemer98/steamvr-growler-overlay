@@ -1788,10 +1788,10 @@ local function updateAll(_,now)
   for _,coal in ipairs({coalition.side.BLUE,coalition.side.RED}) do
     local ok,groups=pcall(function() return coalition.getGroups(coal,Group.Category.AIRPLANE) end)
     if ok and groups then
-      for _,g in ipairs(groups) do
+      for _,g in pairs(groups) do
         local okU,units=pcall(function() return g:getUnits() end)
         if okU and units then
-          for _,u in ipairs(units) do
+          for _,u in pairs(units) do
             if u and u:isExist() then
               local uname=u:getName()
               if uname and string.sub(uname,1,#NAME_PREFIX)==NAME_PREFIX and u:getPlayerName()~=nil then
@@ -1869,7 +1869,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.4"
+local VR_MISSION_VERSION = "1.5"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -1896,8 +1896,17 @@ local function vrJson(value)
   return "{"..table.concat(out,",").."}"
 end
 
-local function vrFindPlayer(playerName)
+local function vrFindPlayer(playerName,slotUnit)
   if type(playerName)~="string" or playerName=="" then return nil end
+  if type(slotUnit)=="string" and slotUnit:sub(1,#NAME_PREFIX)==NAME_PREFIX then
+    local unit=Unit.getByName(slotUnit)
+    if not safeExists(unit) then return nil,nil,"Growler slot is not active in the mission yet" end
+    local ok,name=pcall(function() return unit:getPlayerName() end)
+    if not ok or name~=playerName then return nil,nil,"Growler slot pilot does not match the authenticated player" end
+    return unit,AEA.jammers[slotUnit] or ensureJammerState(unit)
+  elseif slotUnit then
+    return nil,nil,"Occupied slot unit must be named with the [EA-18G] prefix"
+  end
   for unitName,st in pairs(AEA.jammers) do
     local unit=Unit.getByName(unitName)
     if safeExists(unit) then
@@ -2149,8 +2158,8 @@ local function vrServiceF10(_,now)
 end
 if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServiceF10,nil,timer.getTime()+2) end
 
-local function vrCommand(playerName,action,value)
-  local unit,st=vrFindPlayer(playerName)
+local function vrCommand(playerName,action,value,slotUnit)
+  local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrResult(false,"No active Growler slot for this pilot") end
   action=tostring(action or "")
   value=tostring(value or "")
@@ -2250,9 +2259,9 @@ local function vrCommand(playerName,action,value)
   return vrResult(true,"Applied")
 end
 
-local function vrStatus(playerName)
-  local unit,st=vrFindPlayer(playerName)
-  if not unit then return vrJson({ready=false,message="No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
+local function vrStatus(playerName,slotUnit)
+  local unit,st,reason=vrFindPlayer(playerName,slotUnit)
+  if not unit then return vrJson({ready=false,message=reason or "No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
     ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
@@ -2287,8 +2296,8 @@ local function vrStatus(playerName)
   return vrJson(status)
 end
 
-local function vrTargets(playerName)
-  local unit,st=vrFindPlayer(playerName)
+local function vrTargets(playerName,slotUnit)
+  local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrJson({}) end
   local targetMap=vrUiGroups(unit,st)
   local targetList=sortedGroupsForMenu(targetMap,st)
@@ -2323,8 +2332,8 @@ local function vrAircraftPoint(unit)
   return own
 end
 
-local function vrMap(playerName,page,filter,rangeNm)
-  local unit,st=vrFindPlayer(playerName)
+local function vrMap(playerName,page,filter,rangeNm,slotUnit)
+  local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrJson({available=false,message="No active Growler slot"}) end
   local own=vrAircraftPoint(unit)
   if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
@@ -2404,8 +2413,8 @@ local function vrDlinkTarget(name,enemy)
   end
 end
 
-local function vrDlink(playerName,scope)
-  local unit,own=vrFindPlayer(playerName)
+local function vrDlink(playerName,scope,slotUnit)
+  local unit,own=vrFindPlayer(playerName,slotUnit)
   if not vrDlinkLive(unit) or (scope~="FLIGHT" and scope~="GLOBAL") then
     return vrJson({available=false})
   end
