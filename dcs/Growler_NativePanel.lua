@@ -459,10 +459,11 @@ local function boot()
       hsd.clearButton:setEnabled(ready and not paused and not hsd.jetBusy and jetCount>0)
     end
     statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
+    statusLabel:setTooltipText(not ready and linkUp and state.message or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
-      or 'Connect to the server and occupy your Growler slot.'))
-    if contextLabel.setTooltipText then contextLabel:setTooltipText(hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
+      or (linkUp and state.message) or 'Connect to the server and occupy your Growler slot.'))
+    if contextLabel.setTooltipText then contextLabel:setTooltipText((not ready and linkUp and state.message) or hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))

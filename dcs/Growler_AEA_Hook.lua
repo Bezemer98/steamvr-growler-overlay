@@ -95,12 +95,12 @@ local function playerNameForUcid(ucid)
   for _, id in ipairs(ids) do
     local info = net.get_player_info(id)
     if info and info.ucid == ucid and type(info.name) == "string" then
-      local slot=tonumber(info.slot)
+      local slot=tonumber(info.slot or net.get_player_info(id,"slot"))
       if slot and slot>0 and type(DCS.getUnitProperty)=="function" and DCS.UNIT_NAME then
         local ok,unitName=pcall(DCS.getUnitProperty,slot,DCS.UNIT_NAME)
-        if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName end
+        if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName,slot end
       end
-      return info.name
+      return info.name,nil,slot
     end
   end
   return nil
@@ -108,7 +108,7 @@ end
 
 -- Execute in the DO SCRIPT sandbox. Replies travel through DCS user events,
 -- not a_do_script's return value (which is empty on affected DCS versions).
-local function queueMissionRequest(client, state, sequence, expression, now)
+local function queueMissionRequest(client, state, sequence, expression, now, slotStatus)
   nextMissionRequest = nextMissionRequest + 1
   -- DCS can coerce numeric-looking event strings ("1") into numbers. A prefix
   -- preserves the string type across the native mission-to-hook boundary.
@@ -116,7 +116,7 @@ local function queueMissionRequest(client, state, sequence, expression, now)
   local request = {
     client = client, state = state, sequence = sequence,
     deadline = now + MISSION_REPLY_TIMEOUT,
-    diagnostic = client == nil,
+    diagnostic = client == nil, slotStatus = slotStatus,
   }
   pendingMissionRequests[requestId] = request
   state.pendingMissionRequest = requestId
@@ -245,7 +245,7 @@ local function handleRequest(client, state, line, now)
   end
   state[lastKey] = now
 
-  local playerName, slotUnit = playerNameForUcid(state.ucid)
+  local playerName, slotUnit, slotId = playerNameForUcid(state.ucid)
   if not playerName then
     return response(client, sequence, false, "Pilot is not connected")
   end
@@ -293,7 +293,8 @@ local function handleRequest(client, state, line, now)
     return response(client, sequence, false, "Unsupported request")
   end
 
-  queueMissionRequest(client, state, sequence, expression, now)
+  queueMissionRequest(client, state, sequence, expression, now, kind=="STATUS" and
+    ("slot="..tostring(slotId or "unavailable").." unit="..tostring(slotUnit or "unresolved")) or nil)
   return true
 end
 
@@ -365,6 +366,17 @@ local function flushMissionReplies(now)
           result.ok and "Mission sandbox/API round trip verified"
             or "Mission sandbox/API self-test failed; check mission script and userEvent support")
       elseif clients[request.client] == request.state then
+        if request.slotStatus and result.ok and type(net.json2lua)=="function" then
+          local decoded,status=pcall(net.json2lua,result.payload)
+          if decoded and type(status)=="table" then
+            local issue
+            if status.ready==false then
+              issue=request.slotStatus.." reply="..tostring(status.message or "not ready")
+              if request.state.slotIssue~=issue then log.write("GrowlerAEA",log.INFO,"Slot lookup: "..issue) end
+            end
+            request.state.slotIssue=issue
+          end
+        end
         if not response(request.client, request.sequence, result.ok, result.payload) then
           closeClient(request.client, clients)
         end
