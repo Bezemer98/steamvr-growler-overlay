@@ -1470,11 +1470,11 @@ local function jammerCombination(n99,n249)
 end
 
 local function liveJammerLoadout(unit)
-  local ok,kind,left,right,center=pcall(function()
-    return unit:getTypeName(),unit:getDrawArgumentValue(1703),
+  local ok,left,right,center=pcall(function()
+    return unit:getDrawArgumentValue(1703),
       unit:getDrawArgumentValue(1709),unit:getDrawArgumentValue(1706)
   end)
-  if not ok or kind~="EA-18G" then return nil,nil,false end
+  if not ok then return nil,nil,false end
   for _,value in ipairs({left,right,center}) do
     if type(value)~="number" or value~=value or value<0 or value>1 then return nil,nil,false end
   end
@@ -1491,6 +1491,10 @@ end
 
 -- CJS payload CLSIDs are saved in the mission, including pods omitted by getAmmo.
 local function detectJammerLoadout(unit)
+  local ok,kind=pcall(function() return unit:getTypeName() end)
+  if not ok or kind~="EA-18G" then
+    return nil,"Select simulated jammer pods manually in CONFIGURE"
+  end
   local detected,reason,available=liveJammerLoadout(unit)
   if available then return detected,reason,"LIVE" end
   local name=unit:getName()
@@ -1523,7 +1527,7 @@ end
 local function refreshJammerLoadout(unit,st,reset)
   local detected,reason,source=detectJammerLoadout(unit)
   st.loadoutAuto=detected~=nil
-  st.loadoutSource=source or "MANUAL"
+  st.loadoutSource=detected and source or "MANUAL"
   st.loadoutMessage=detected and ((source=="LIVE" and "Installed CJS pods: " or "Mission CJS pods: ")..detected) or reason
   st.loadout=detected or (not reset and st.loadout) or DEFAULTS.loadout
   computeAllocation(st)
@@ -1865,7 +1869,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.3"
+local VR_MISSION_VERSION = "1.4"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)

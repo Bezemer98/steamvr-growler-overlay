@@ -13,7 +13,7 @@ class JammerGameplayTests(unittest.TestCase):
           function clamp(v,a,b) return math.max(a,math.min(b,v)) end
           function msgToUnit() end
           function computeAllocation(st) end
-          jet={getName=function() return 'Jet' end}
+          jet={getName=function() return 'Jet' end,getTypeName=function() return 'EA-18G' end}
           env={mission={coalition={blue={country={{plane={group={{units={
             {name='Jet',payload={pylons={}}}
           }}}}}}}}}}
@@ -84,6 +84,16 @@ class JammerGameplayTests(unittest.TestCase):
         self.assertFalse(state['loadoutAuto'])
         state['loadout']='1xALQ99'
         self.lua.globals().refresh(self.lua.globals().jet,state)
+        self.assertEqual(state['loadout'],'1xALQ99')
+
+    def test_other_aircraft_keeps_manual_pod_selection_even_with_cjs_payload_metadata(self):
+        self.payload(0,2)
+        self.lua.execute("jet.getTypeName=function() return 'Su-25T' end; "
+                         "jet.getDrawArgumentValue=function() error('CJS arguments read on Su-25T') end")
+        state=self.lua.table_from({'loadout':'1xALQ99'})
+        self.lua.globals().refresh(self.lua.globals().jet,state)
+        self.assertFalse(state['loadoutAuto'])
+        self.assertEqual(state['loadoutSource'],'MANUAL')
         self.assertEqual(state['loadout'],'1xALQ99')
 
     def test_unknown_missing_and_unsupported_payload_allow_manual_fallback(self):
