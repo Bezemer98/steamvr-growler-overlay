@@ -26,6 +26,7 @@ local MAX_MISSION_PAYLOAD = 4096
 local MISSION_EVENT = "GrowlerAEA.VR.reply.v1"
 local pendingMissionRequests = {}
 local occupiedSlots = {}
+local requestedSlots = {}
 local nextMissionRequest = 0
 local missionChannelVerified = false
 local missionProbeAt = nil
@@ -398,12 +399,34 @@ local function flushMissionReplies(now)
   end
 end
 
+-- Some dedicated-server sessions omit slot data from net queries and do not
+-- deliver change_slot game events. Promote a request only on confirmation.
+function GrowlerAeaVrHook.onPlayerTryChangeSlot(playerId, side, slotId)
+  local info=net.get_player_info(playerId)
+  if info and info.ucid then
+    requestedSlots[playerId]={ucid=info.ucid,slot=tonumber(slotId)}
+  end
+end
+
+function GrowlerAeaVrHook.onPlayerChangeSlot(playerId)
+  local requested=requestedSlots[playerId]
+  requestedSlots[playerId]=nil
+  local info=net.get_player_info(playerId)
+  if requested and info and requested.ucid==info.ucid then
+    occupiedSlots[playerId]=requested.slot and requested.slot>0 and requested or nil
+  else
+    occupiedSlots[playerId]=nil
+  end
+end
+
 function GrowlerAeaVrHook.onPlayerDisconnect(playerId)
   occupiedSlots[playerId]=nil
+  requestedSlots[playerId]=nil
 end
 
 function GrowlerAeaVrHook.onSimulationStop()
   occupiedSlots={}
+  requestedSlots={}
   missionProbeAt = nil
   for _, request in pairs(pendingMissionRequests) do
     request.result = { ok = false, payload = "Mission stopped" }
