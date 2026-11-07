@@ -18,28 +18,28 @@ uv venv .venv-client
 uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
 ```
 
-To retain the existing pairing, copy only your own private
+To retain your pilot credential, copy only your own private
 `config\connection.lan.pilot.local.json` from the old client folder to the new
 clone's config folder. This file is ignored by Git. Alternatively, let the new
-client generate credentials and pair again in DCS chat. Do not copy another
+client generate credentials. Do not copy another
 pilot's credential file or the server's config/private folder.
 
-Launch from the new clone:
+Install the native hook and relay supervisor from the new clone:
 
 ```powershell
-.\.venv-client\Scripts\python.exe -m overlay.ui --config config/connection.lan.json
+.\scripts\install-native-panel.ps1 -DcsExecutable 'C:\path\to\DCS.exe'
 ```
 
 ## Subsequent updates on the VR PC
 
-Close the overlay first, then from the clone:
+Close DCS first, then from the clone:
 
 ```powershell
 git pull --ff-only
 uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
 ```
 
-Launch again with the same command. Git updates the code without replacing
+Rerun the native installer, then start DCS normally. Git updates the code without replacing
 ignored credentials or the virtual environment. If pull reports local changes,
 inspect them rather than resetting or discarding files.
 
@@ -49,7 +49,8 @@ On the server PC, close DCS Server and double-click `update-dcs-server.bat` in
 the checkout. It runs `git pull --ff-only`, backs up the installed Growler hook,
 installs its current version and stages the current mission script under
 `Saved Games\DCS.release_server\Scripts\GrowlerAEA`. Other hooks, credentials,
-autoexec.cfg and the separately managed TLS bridge are preserved. If DCS is
+autoexec.cfg and manual bridge processes are preserved. The updater pauses its
+own supervisor during the update. If DCS is
 running, it asks you to close it and verifies that it exited.
 
 To also replace the existing embedded Growler script in a mission:
@@ -77,8 +78,8 @@ Afterward start DCS Server, load the updated mission and check `dcs.log` for
 `Mission sandbox/API round trip verified`. Confirm the live adapter version
 beside HEAT in the panel matches the updater's installed version; see
 [mission-script version management](MISSION-SCRIPT-VERSIONS.md).
-The updater does not install DCS
-World releases, update Python packages or start/stop the TLS bridge.
+For the first installation, pass `-DcsExecutable` to register the bridge
+supervisor. See [network automation](NETWORK-AUTOMATION.md).
 
 ## Server development
 
@@ -106,5 +107,5 @@ backup and update first. If DCS Server is running, prompt the user to close it
 and wait for confirmation; do not stop it automatically. Verify the process has
 exited, install the update, restart DCS Server, and check the mission/API startup
 diagnostic. If it is already stopped, proceed with the prepared installation.
-Manage the TLS bridge separately: leave an existing bridge running and do not
-start or stop one unless the user requests it.
+The updater coordinates its registered bridge supervisor. Manually started
+bridges remain independent.

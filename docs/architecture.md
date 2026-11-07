@@ -2,10 +2,12 @@
 
 ## Pilot PC
 
-Each pilot runs a windowless relay and a native DCS GUI hook. DCS renders the
+The client supervisor starts a windowless relay while the configured DCS
+process is running. DCS renders the native GUI
 panel and routes its mouse events to the buttons. The hook exchanges authenticated
-loopback UDP messages with the relay on 44324; the relay uses the existing paired
-TLS connection. It sends named, validated actions and displays authoritative
+loopback UDP messages with the relay on 44324. The relay verifies TLS and
+correlates the matching attempt with a DCS RPC exchange. It sends named,
+validated actions and displays authoritative
 server state. No OS input capture or device disabling is used in this path.
 See [native panel setup](NATIVE-DCS-PANEL.md).
 
@@ -13,6 +15,9 @@ The previous Qt/OpenVR overlay remains an explicit `--legacy-steamvr` option.
 That external cursor-capture approach does not meet the native-DCS-mouse requirement.
 
 ## Dedicated server
+
+A startup task supervises the public TLS bridge. The bridge forwards to the
+server hook's loopback listener at TCP 44322.
 
 A DCS server hook receives authenticated client actions, identifies the connected DCS pilot, and forwards a bounded action to the current mission. The mission script exposes a narrow API to change the same per-aircraft state already controlled by the F10 menu and to return a read-only status snapshot. The existing jammer model remains responsible for all jamming behavior.
 

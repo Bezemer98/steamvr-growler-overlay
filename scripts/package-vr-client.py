@@ -18,7 +18,8 @@ def main():
                  "dcs/Growler_JetUpload.lua",
                  "dcs/Growler_JetExport.lua",
                  "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapBackground.lua", "dcs/Growler_MapPixel.png",
-                 "scripts/install-native-panel.ps1"):
+                 "scripts/install-native-panel.ps1", "scripts/install-network-automation.ps1",
+                 "scripts/growler-task.ps1"):
         files.append((root / name, name))
     for path in sorted((root / "dcs/vendor/dcs-dtc").glob("*")):
         if path.is_file():
@@ -31,7 +32,8 @@ def main():
         files.append((root / "docs" / name, "docs/" + name))
         files.append((root / "docs" / name, name))
     for name in ("CLIENT-INSTALL.md", "NATIVE-DCS-PANEL.md", "UI-REDESIGN.md", "TACTICAL-MAP.md",
-                 "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md", "FA18-SEND-TO-JET.md", "MISSION-SCRIPT-VERSIONS.md"):
+                 "VR-KNEEBOARD-UPDATE.md", "VR-MOUSE-CONTROLS.md", "FA18-SEND-TO-JET.md", "MISSION-SCRIPT-VERSIONS.md",
+                 "NETWORK-AUTOMATION.md"):
         files.append((root / "docs" / name, name))
     output = root / "dist" / "Growler-VR-client-LAN.zip"
     output.parent.mkdir(exist_ok=True)

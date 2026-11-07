@@ -47,6 +47,25 @@ local function boot()
   local state = {}
   local linkUp, resetArmedUntil = false, 0
   local hook = {}
+  local match = {generation=0, nextProbe=0, linkStatus='RELAY OFFLINE'}
+  local rpcOk, rpc = pcall(require, 'RPC')
+  match.available = rpcOk and type(rpc)=='table' and type(rpc.method)=='table' and type(rpc.sendEvent)=='function'
+    and type(net.send_rpc_request)=='function' and type(net.get_server_id)=='function'
+    and rpc.method.GrowlerMatchOfferV1==nil
+  local function currentEndpoint()
+    if match.disconnected or type(net.get_server_host)~='function' then return '' end
+    local host=net.get_server_host()
+    return type(host)=='string' and #host<=80 and host or ''
+  end
+  local function matchHex(value)
+    return type(value)=='string' and #value==32 and value:match('^[a-f0-9]+$')
+  end
+  if match.available then
+    rpc.method.GrowlerMatchOfferV1=function(sender,id,secret)
+      if sender==net.get_server_id() and match.id==id and match.endpoint==currentEndpoint()
+        and matchHex(secret) then match.offer=secret end
+    end
+  end
   local uiReady, uiError, lastUiAttempt = false, '', -math.huge
 
   local function send(kind, action, value)
@@ -55,7 +74,9 @@ local function boot()
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
                      map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy and hsd.dlinkScope or 'OFF',
                      map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
-                     map_range=hsd.emitterRange,waypoint_start=hsd.jetStart}
+                     map_range=hsd.emitterRange,waypoint_start=hsd.jetStart,
+                     dcs_endpoint=currentEndpoint(),match_rpc=match.available==true,
+                     match_id=match.id,match_offer=match.offer,command_context=state.commandContext}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -458,8 +479,8 @@ local function boot()
       hsd.clearButton:setText('Clear jet selection')
       hsd.clearButton:setEnabled(ready and not paused and not hsd.jetBusy and jetCount>0)
     end
-    statusLabel:setText(paused and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or 'LINK OFFLINE')))
-    statusLabel:setTooltipText(not ready and linkUp and state.message or '')
+    statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or match.linkStatus)))
+    statusLabel:setTooltipText(not ready and (state.message or hsd.lastMessage or '') or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
       or (linkUp and state.message) or 'Connect to the server and occupy your Growler slot.'))
@@ -547,7 +568,7 @@ local function boot()
       hsd.jamCards[i]={title=widget('Static',tostring(i)..' | NO TARGET',20+(i-1)*210,60,200,15,nil,'card_unknown'),
                        status=widget('Static','OFFLINE',20+(i-1)*210,75,200,15,nil,'card_unknown')}
     end
-    messageLabel=widget('Static','Start the Growler relay to connect.',20,674,620,18,nil,'muted')
+    messageLabel=widget('Static','Waiting for the Growler relay.',20,674,620,18,nil,'muted')
     byWidget[messageLabel].hideOnHsd=true
     local resetSize=widget('Button','1:1',542,5,44,24,nil,'mini')
     if resetSize.setTooltipText then resetSize:setTooltipText('Reset size') end
@@ -862,10 +883,20 @@ local function boot()
     paused=true; render()
   end
   function hook.onSimulationResume() paused=false; render() end
+  local function netChanged(disconnected)
+    match.disconnected=disconnected
+    match.generation=match.generation+1
+    session=tostring(socket.gettime())..':'..match.generation
+    match.id,match.offer,match.endpoint=nil,nil,nil
+    ready=false; linkUp=false; lastReply=0
+    send('poll')
+  end
+  function hook.onNetConnect() netChanged(false) end
+  function hook.onNetDisconnect() netChanged(true) end
   function hook.onSimulationFrame()
-    if not running then return end
+    if not running and currentEndpoint()=='' then return end
     local now = socket.gettime()
-    ensureUi(now)
+    if running then ensureUi(now) end
     if now-lastPoll >= 0.25 then send('poll'); lastPoll=now end
     for _=1,16 do
       local raw = udp:receive(60001)
@@ -876,6 +907,20 @@ local function boot()
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now; hsd.relayStale=false
+          local endpoint=currentEndpoint()
+          if match.available and endpoint~='' and endpoint==data.match_endpoint and matchHex(data.match_id) then
+            if match.id~=data.match_id or match.endpoint~=endpoint then
+              match.id,match.endpoint,match.offer,match.nextProbe=data.match_id,endpoint,nil,0
+            end
+            if not match.offer and now>=match.nextProbe then
+              match.nextProbe=now+1
+              pcall(rpc.sendEvent,net.get_server_id(),'GrowlerMatchProbeV1',match.id)
+            end
+          else
+            match.id,match.offer,match.endpoint=nil,nil,nil
+          end
+          local matching=data.match_id or tostring(data.message):find('DCS pilot matching pending',1,true)
+          match.linkStatus=matching and 'MATCHING PILOT' or 'SERVER OFFLINE'
           if data.accepted==false then
             for name,pending in pairs(hsd.pending) do
               if pending.id==data.id then hsd.pending[name]=nil end
@@ -932,9 +977,10 @@ local function boot()
       if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
       hsd.dlink={}; hsd.dlinkInspect=nil; hsd.mapMotion=nil; hsd.dlinkMotion=nil
       ready=false; linkUp=false; state={}; targets={}; mapData={available=false,message='Relay unavailable; tactical positions hidden'}
+      match.linkStatus='RELAY OFFLINE'
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')
-        messageLabel:setText('Start: python -m overlay.native_panel --config config/connection.lan.json')
+        messageLabel:setText('Check the Growler client supervisor task and logs.')
       end
       render()
     end

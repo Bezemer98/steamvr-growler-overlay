@@ -12,11 +12,15 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from overlay.pilot_match import normalize_endpoint
 
 
-def prepare(directory: Path, host: str, port: int, ucid: str = "") -> None:
+def prepare(directory: Path, host: str, port: int, ucid: str = "", *, dcs_endpoint: str = "") -> None:
     if not 1 <= port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
+    endpoint = normalize_endpoint(dcs_endpoint or f"{host}:10308")
+    if dcs_endpoint and not endpoint:
+        raise ValueError("DCS endpoint must contain an IPv4 address and game port")
     ucid = ucid.lower()
     if ucid and (len(ucid) != 32 or any(c not in "0123456789abcdef" for c in ucid)):
         raise ValueError("DCS UCID must be 32 hexadecimal characters")
@@ -45,8 +49,10 @@ def prepare(directory: Path, host: str, port: int, ucid: str = "") -> None:
     fingerprint = cert.fingerprint(hashes.SHA256()).hex()
     if not ucid:
         connection_path = directory / "connection.local.json"
-        connection_path.write_text(json.dumps(dict(host=host, port=port,
-                                   cert_sha256=fingerprint, ca_file=""), indent=2) + "\n", encoding="utf-8")
+        profile = dict(host=host, port=port, cert_sha256=fingerprint, ca_file="")
+        if endpoint:
+            profile["dcs_endpoint"] = endpoint
+        connection_path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
         print(f"Shared server profile: {connection_path.resolve()}")
         print(f'Run: python -m server.bridge --port {port} --cert "{cert_path.resolve()}" --key "{key_path.resolve()}"')
         return
@@ -69,10 +75,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="IP/DNS address pilots connect to")
     parser.add_argument("--port", type=int, default=44321)
+    parser.add_argument("--dcs-endpoint", default="", help="DCS server IPv4 address and game port")
     parser.add_argument("--ucid", default="", help="optional legacy manual pilot mapping")
     parser.add_argument("--directory", type=Path, default=Path("config/private"))
     args = parser.parse_args()
-    prepare(args.directory, args.host, args.port, args.ucid)
+    prepare(args.directory, args.host, args.port, args.ucid, dcs_endpoint=args.dcs_endpoint)
 
 
 if __name__ == "__main__":

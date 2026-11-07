@@ -34,7 +34,7 @@ class JetTransfer:
                 "message": self.message or self.health_message,
                 "waypoints": [{"slot": r["slot"], "name": r["label"]} for r in self.records]}
 
-    def start(self, names, start, unit, range_nm, player=None):
+    def start(self, names, start, unit, range_nm, player=None, *, command_context=""):
         # range_nm is the caller's display filter, not a transfer boundary.
         # Selected contacts are revalidated against the mission's 100 NM set.
         if self.busy or type(names) is not list or len(names) != 1 or type(start) is not int or not 51 <= start <= 58:
@@ -50,14 +50,20 @@ class JetTransfer:
         self._job = secrets.token_hex(16)
         self._names, self._start, self._unit = names[:], start, unit
         self._player = player
+        self._command_context = command_context
         self._phase, self.records = "gather", []
         self._deadline = time.monotonic()+15
         self._gathered_at = None
         self.message = "Checking fresh emitter coordinates..."
-        if not self.worker.submit("waypoint", names[0]):
+        if not self._request_snapshot(names[0]):
             self.fail("Waypoint request unavailable")
             return False
         return True
+
+    def _request_snapshot(self, name):
+        if self._command_context:
+            return self.worker.submit("waypoint", name, self._command_context)
+        return self.worker.submit("waypoint", name)
 
     def fail(self, message):
         self.message = message
@@ -106,7 +112,7 @@ class JetTransfer:
             if self._gathered_at is None:
                 self._gathered_at = time.monotonic()
             if len(self.records) < len(self._names):
-                if not self.worker.submit("waypoint", self._names[len(self.records)]):
+                if not self._request_snapshot(self._names[len(self.records)]):
                     raise ValueError("Waypoint request unavailable")
                 return
             if time.monotonic()-self._gathered_at > 4:

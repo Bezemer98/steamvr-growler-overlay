@@ -1,6 +1,10 @@
 param(
   [string]$DcsProfile = (Join-Path $env:USERPROFILE 'Saved Games\DCS'),
-  [string]$RelayConfigFolder
+  [string]$RelayConfigFolder,
+  [string]$DcsExecutable,
+  [string]$ProfileSelector,
+  [string]$Python,
+  [string]$Connection
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $DcsProfile -PathType Container)) {
@@ -10,6 +14,16 @@ if (Get-Process -Name DCS -ErrorAction SilentlyContinue) {
   throw 'Close DCS on the VR PC before installing the native panel.'
 }
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$DcsProfile = (Resolve-Path -LiteralPath $DcsProfile).ProviderPath
+$configFolder = if ($Connection) {
+  Split-Path -Parent (Resolve-Path -LiteralPath $Connection).ProviderPath
+} elseif ($RelayConfigFolder) { $RelayConfigFolder } else { Join-Path $projectRoot 'config' }
+if ($Connection -and $RelayConfigFolder) { throw 'Specify either -Connection or -RelayConfigFolder.' }
+$managedConfig = Join-Path $projectRoot 'config\growler-client.local.json'
+if (Test-Path -LiteralPath $managedConfig) {
+  $previous = Get-Content -LiteralPath $managedConfig -Raw | ConvertFrom-Json
+  if ($previous.dcs_profile -ine $DcsProfile) { throw 'Uninstall automation for the previous profile before installing another one.' }
+}
 $scriptsFolder = Join-Path $DcsProfile 'Scripts'
 $hooksFolder = Join-Path $scriptsFolder 'Hooks'
 $panelFolder = Join-Path $scriptsFolder 'GrowlerNativePanel'
@@ -77,10 +91,14 @@ $oldGate = Join-Path $hooksFolder 'Growler_VR_MouseGate.lua'
 if (Test-Path -LiteralPath $oldGate) {
   Move-Item -LiteralPath $oldGate -Destination (Join-Path $backupFolder ($stamp + '.Growler_VR_MouseGate.lua'))
 }
-$configFolder = if ($RelayConfigFolder) { $RelayConfigFolder } else { Join-Path $projectRoot 'config' }
 New-Item -ItemType Directory -Path $configFolder -Force | Out-Null
 @{token=$nativeToken} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $configFolder 'native-panel.local.json') -Encoding UTF8
 Write-Output ('Native DCS panel installed in: ' + $DcsProfile)
-Write-Output 'Close the old overlay. Restart DCS and run: python -m overlay.native_panel --config config/connection.lan.json'
+if ($DcsExecutable) {
+  if (-not $Connection) { $Connection = Join-Path $configFolder 'connection.lan.json' }
+  & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Client -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Connection $Connection
+} else {
+  Write-Output 'Hook files installed. Supply -DcsExecutable to also register automatic relay startup.'
+}
 Write-Output 'In DCS: Ctrl+Shift+J shows/hides the native panel. Use the normal DCS mouse.'
 Write-Output 'Hornet waypoint export is bundled and installed. A separate DCS-DTC installation is unnecessary.'

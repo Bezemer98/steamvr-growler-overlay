@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import threading
 import time
 
 from PySide6.QtCore import QThread, Signal
@@ -25,9 +26,12 @@ class NetworkWorker(QThread):
     def __init__(self, settings: dict) -> None:
         super().__init__()
         self.settings = settings
-        self._commands: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=32)
+        self._commands: queue.Queue[tuple[str, str, str]] = queue.Queue(maxsize=32)
         self._stopping = False
         self._connected = False
+        self._command_lock = threading.Lock()
+        self.pilot_match = None
+        self.match_identity = None
         self._active_client: BridgeClient | None = None
         self._map_enabled = False
         self._map_request = (0, "ALL")
@@ -48,20 +52,24 @@ class NetworkWorker(QThread):
         category = category if category in {"ALL", "EWR", "SAM", "SHORAD", "SEA", "OTHER"} else "ALL"
         self._map_request = (page, category)
 
-    def submit(self, action: str, value: str = "") -> bool:
-        if not self._connected:
-            return False
-        try:
-            self._commands.put_nowait((action, value))
-            return True
-        except queue.Full:
-            return False
+    def submit(self, action: str, value: str = "", command_context: str = "") -> bool:
+        with self._command_lock:
+            if not self._connected or (self.pilot_match and not command_context):
+                return False
+            try:
+                self._commands.put_nowait((action, value, command_context))
+                return True
+            except queue.Full:
+                return False
 
     def stop(self) -> None:
         self._stopping = True
-        if self._active_client is not None:
-            self._active_client.close()
-        self.wait(3000)
+        if self.pilot_match:
+            self.pilot_match.stop()
+        client = self._active_client
+        if client is not None:
+            client.interrupt()
+        self.wait()
 
     def _discard_queued_commands(self) -> None:
         while True:
@@ -82,7 +90,13 @@ class NetworkWorker(QThread):
             )
             self._active_client = client
             try:
-                client.connect()
+                if self.pilot_match:
+                    identity = self.pilot_match.current()
+                    client.connect(lambda tag, secret: self.pilot_match.wait_for_offer(identity, tag, secret))
+                    self.pilot_match.check(identity)
+                    self.match_identity = identity
+                else:
+                    client.connect()
                 self._connected = True
                 self.link_changed.emit(True, "Authenticated")
                 next_status = 0.0
@@ -99,15 +113,18 @@ class NetworkWorker(QThread):
                 filters_supported = False
                 range_supported = False
                 while not self._stopping:
-                    action, value = "", ""
+                    if self.pilot_match:
+                        self.pilot_match.check(identity)
+                    action, value, context = "", "", ""
                     if time.monotonic() >= next_command:
                         try:
-                            action, value = self._commands.get_nowait()
+                            action, value, context = self._commands.get_nowait()
                         except queue.Empty:
                             pass
                     if action:
                         try:
-                            result = client.request("SET", action, value)
+                            result = (client.request("SET", action, value, command_context=context)
+                                      if context else client.request("SET", action, value))
                             if action == "waypoint":
                                 self.waypoint_received.emit(value, result if isinstance(result, dict) else {})
                             ok = bool(result.get("ok", False)) if isinstance(result, dict) else False
@@ -117,7 +134,7 @@ class NetworkWorker(QThread):
                             if action == "waypoint":
                                 self.waypoint_received.emit(value, {"ok":False,"message":str(exc)})
                             self.command_finished.emit(action, value, False, str(exc))
-                            if "Rate limited" in str(exc):
+                            if str(exc) in {"Rate limited", "Aircraft context changed", "No server-confirmed aircraft"}:
                                 pass
                             else:
                                 raise
@@ -201,8 +218,12 @@ class NetworkWorker(QThread):
                         next_dlink = time.monotonic() + retry_interval
                     self.msleep(25)
             except Exception as exc:
+                with self._command_lock:
+                    self._connected = False
+                    self.match_identity = None
+                    self._discard_queued_commands()
+                client.close()
                 self.link_changed.emit(False, str(exc))
-                self._discard_queued_commands()
                 if not self._stopping:
                     for _ in range(20):
                         if self._stopping:

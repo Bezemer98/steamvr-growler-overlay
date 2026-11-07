@@ -1,6 +1,4 @@
 import json
-import contextlib
-import io
 from pathlib import Path
 import tempfile
 import time
@@ -72,12 +70,11 @@ class NativeRelayTests(unittest.TestCase):
         self.assertEqual(self.relay.jet.records[0]['playerName'],'Pilot Alpha')
 
     def test_gui_health_is_reported_separately_from_server_connection(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+        with self.assertLogs("overlay.native_panel", level="INFO") as output:
             self.call(ui_ready=False, ui_error='Invalid bounds')
             self.call(id=2, ui_ready=False, ui_error='Invalid bounds')
             self.call(id=3, ui_ready=True, ui_error='')
-        text = output.getvalue()
+        text = "\n".join(output.output)
         self.assertEqual(text.count('GUI creation failed: Invalid bounds'), 1)
         self.assertIn('GUI ready; in DCS press Ctrl+Shift+J', text)
 

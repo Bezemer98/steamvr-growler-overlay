@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,75 @@ import unittest
 
 @unittest.skipUnless(os.name=='nt','Windows installer')
 class NativeInstallerTests(unittest.TestCase):
+    def test_automation_repair_and_uninstall_preserve_credentials(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(dir=root) as temporary:
+            folder = Path(temporary)
+            scripts = folder / "scripts"
+            scripts.mkdir()
+            for name in ("install-network-automation.ps1", "growler-task.ps1"):
+                shutil.copyfile(root / "scripts" / name, scripts / name)
+            with (scripts / "growler-task.ps1").open("a") as file:
+                file.write("\nfunction Suspend-GrowlerTask($Task, $ConfigPath) { $global:paused++ }\n")
+            profile = folder / "DCS.release_server"
+            profile.mkdir()
+            config = folder / "config"
+            config.mkdir()
+            for name in ("DCS_server.exe", "python.exe", "pythonw.exe", "server.crt", "server.key"):
+                (folder / name).write_text("test file")
+            wrapper = folder / "task-test.ps1"
+            wrapper.write_text("""
+$ErrorActionPreference = 'Stop'
+$global:registered = $null
+$global:paused = 0
+$global:started = 0
+function global:Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction) $global:registered }
+function global:New-ScheduledTaskTrigger { param([switch]$AtStartup) if (-not $AtStartup) { throw 'Expected boot trigger' } }
+function global:New-ScheduledTaskPrincipal {
+    param($UserId,$LogonType,$RunLevel)
+    if ($LogonType -ne 'S4U' -or $RunLevel -ne 'Limited') { throw 'Expected limited S4U principal' }
+}
+function global:New-ScheduledTaskAction {
+    param($Execute,$Argument,$WorkingDirectory)
+    [pscustomobject]@{ Arguments=$Argument; Execute=$Execute; WorkingDirectory=$WorkingDirectory }
+}
+function global:New-ScheduledTaskSettingsSet {
+    param($MultipleInstances,$ExecutionTimeLimit,$RestartCount,$RestartInterval,[switch]$StartWhenAvailable,
+          [switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries)
+    if ($MultipleInstances -ne 'IgnoreNew' -or $ExecutionTimeLimit -ne [TimeSpan]::Zero) { throw 'Invalid task settings' }
+}
+function global:Register-ScheduledTask {
+    param($TaskPath,$TaskName,$Action,$Trigger,$Principal,$Settings,$Description,[switch]$Force)
+    $global:registered = [pscustomobject]@{ TaskName=$TaskName; Actions=@($Action) }
+}
+function global:Start-ScheduledTask { param($TaskPath,$TaskName) $global:started++ }
+function global:Unregister-ScheduledTask { param($InputObject,$Confirm) $global:registered = $null }
+$installer = Join-Path $PSScriptRoot 'scripts/install-network-automation.ps1'
+$paths = @{
+    DcsExecutable=(Join-Path $PSScriptRoot 'DCS_server.exe')
+    DcsProfile=(Join-Path $PSScriptRoot 'DCS.release_server')
+    Python=(Join-Path $PSScriptRoot 'python.exe')
+    Certificate=(Join-Path $PSScriptRoot 'server.crt')
+    PrivateKey=(Join-Path $PSScriptRoot 'server.key')
+}
+& $installer -Role Server @paths
+$first = $global:registered
+& $installer -Role Server @paths
+if ($global:registered.TaskName -ne 'Growler-DCS-Server' -or $first.Actions[0].Arguments -ne $global:registered.Actions[0].Arguments) {
+    throw 'Repair changed the task identity'
+}
+if ($global:started -ne 2 -or $global:paused -ne 1) { throw 'Repair did not coordinate the existing task' }
+& $installer -Role Server -Action Uninstall
+if ($global:registered -or $global:paused -ne 2) { throw 'Uninstall did not remove the owned task' }
+""")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((folder / "server.key").read_text(), "test file")
+            self.assertFalse((config / "growler-server.local.json").exists())
+
     def test_bundled_export_install_is_idempotent_and_preserves_existing_exporters(self):
         root=Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory(dir=root) as temporary:

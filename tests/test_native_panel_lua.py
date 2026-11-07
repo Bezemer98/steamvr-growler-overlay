@@ -71,7 +71,13 @@ class NativePanelLuaTests(unittest.TestCase):
           log={INFO=1,ERROR=2,write=function() end}
           DCS={setUserCallbacks=function(h) hook=h end,
                lockKeyboardInput=function() forbidden=forbidden+1 end}
-          net={lua2json=encode,json2lua=function() return response end}
+          rpcEvents={}
+          net={lua2json=encode,json2lua=function() return response end,
+               get_server_id=function() return 1 end, get_server_host=function() return serverEndpoint end,
+               send_rpc_request=function() end, send_chat=function() error('Unexpected chat') end}
+          package.loaded.RPC={method={},sendEvent=function(to,name,id)
+            rpcEvents[#rpcEvents+1]={to=to,name=name,id=id}
+          end}
           package.loaded['socket']={gettime=function() return now end,udp=function() return {
             setpeername=function(self,ip,port) assert(ip=='127.0.0.1' and port==44324); return true end,
             settimeout=function() end,send=function() end,
@@ -106,6 +112,39 @@ class NativePanelLuaTests(unittest.TestCase):
         ''')
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
+
+    def test_rpc_probe_only_targets_configured_endpoint_and_ignores_foreign_offers(self):
+        self.lua.globals().session = self.requests[-1]['session']
+        self.lua.globals().reply_id = self.requests[-1]['id']
+        self.lua.execute("""
+          serverEndpoint='192.0.2.2:10308'
+          tag=string.rep('b',32); secret=string.rep('c',32)
+          response={v=1,session=session,id=reply_id,status={},targets={},
+                    match_id=tag,match_endpoint='192.0.2.1:10308'}
+          incoming={'data'}
+          hook.onSimulationFrame()
+          assert(#rpcEvents==0)
+          serverEndpoint='192.0.2.1:10308'
+          hook.onNetConnect()
+        """)
+        self.lua.globals().session = self.requests[-1]['session']
+        self.lua.globals().reply_id = self.requests[-1]['id']
+        self.lua.execute("""
+          response.session=session; response.id=reply_id; incoming={'data'}
+          hook.onSimulationFrame()
+          assert(#rpcEvents==1 and rpcEvents[1].to==1 and rpcEvents[1].id==tag)
+          package.loaded.RPC.method.GrowlerMatchOfferV1(4,tag,secret)
+          now=now+0.3; hook.onSimulationFrame()
+        """)
+        self.assertNotIn("match_offer", self.requests[-1])
+        self.lua.execute("""
+          package.loaded.RPC.method.GrowlerMatchOfferV1(1,tag,secret)
+          now=now+0.3; hook.onSimulationFrame()
+        """)
+        self.assertEqual(self.requests[-1]["match_offer"], "c"*32)
+        self.lua.execute("hook.onNetDisconnect()")
+        self.assertNotIn("match_offer", self.requests[-1])
+        self.assertEqual(self.requests[-1]["dcs_endpoint"], "")
 
     def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state", jet=None, dlink=None):
         session = self.requests[-1]['session']

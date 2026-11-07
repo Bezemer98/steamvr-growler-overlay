@@ -4,35 +4,33 @@ Install 64-bit Python 3.11 or newer. In this checkout:
 
 ```powershell
 python -m venv .venv-client
-uv pip install --python .\.venv-client\Scripts\python.exe -r requirements.txt
+.\.venv-client\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Close DCS and the old overlay, then install the native panel on the VR PC:
 
 ```powershell
-.\scripts\install-native-panel.ps1
+.\scripts\install-native-panel.ps1 -DcsExecutable 'C:\Program Files\Eagle Dynamics\DCS World\bin\DCS.exe'
 ```
 
-For a different Saved Games profile, supply `-DcsProfile` with its actual path.
+Replace the executable path with the one used by your normal DCS shortcut.
+For a non-default Saved Games profile, pass its path as `-DcsProfile` and
+the profile name used by the shortcut's `-w` argument as `-ProfileSelector`.
 The installer backs up this project's old mouse-disabling hook and adds the
-native GUI hook and its dialog. Restart DCS afterward.
-
-Start the windowless connection relay:
-
-```powershell
-.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
-```
-
-The existing `overlay.ui --config ...` launch command also defaults to native
-mode. Do not launch the old external overlay alongside the relay.
+native GUI hook and its dialog. It registers `Growler-DCS-Client` for your
+Windows account. Start DCS with your usual shortcut. The task starts the relay
+in the background and stops it when DCS exits.
 
 In DCS, press **Ctrl+Shift+J** to show/hide the panel. Click with the native DCS
 mouse. No capture toggle, head-aim activation, or replacement cursor is used.
 
-The server remains 192.168.1.76:44321. Existing pinned TLS and `/growler` chat
-pairing are reused. Occupy an eligible Growler unit. Keep generated pilot and
-native relay keys private. The new range filters and SEND TO JET require an
-updated server hook and mission adapter. See [SEND TO JET](FA18-SEND-TO-JET.md)
+Join the configured DCS server at `192.168.1.76:10308` and occupy an eligible
+Growler unit. Matching uses DCS multiplayer RPC and the TLS bridge at
+`192.168.1.76:44321`. It requires the current server hook and embedded mission
+adapter v1.6. The multiplayer RPC path still needs live acceptance on the
+installed DCS builds. See [network automation](NETWORK-AUTOMATION.md).
+
+Keep generated pilot and native relay keys private. See [SEND TO JET](FA18-SEND-TO-JET.md)
 for the bundled waypoint component, installed by the same native installer.
 
 See [native setup and VR-PC acceptance](NATIVE-DCS-PANEL.md) in the ZIP, or

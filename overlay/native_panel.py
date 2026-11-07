@@ -7,6 +7,7 @@ import argparse
 from collections import OrderedDict
 import hmac
 import json
+import logging
 from pathlib import Path
 import socket
 import signal
@@ -16,6 +17,9 @@ import time
 
 from .settings import load_settings
 from .jet_transfer import JetTransfer
+from .pilot_match import PilotMatch
+
+LOG = logging.getLogger(__name__)
 
 
 VALUES = {
@@ -35,10 +39,11 @@ VALUES = {
 class NativePanelRelay:
     PORT = 44324
 
-    def __init__(self, worker, token, port=PORT):
+    def __init__(self, worker, token, port=PORT, *, pilot_match=None):
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
         self.worker, self.token = worker, token
+        self.pilot_match = pilot_match
         self.connected = False
         self.status, self.targets = {}, []
         self.message = "Waiting for authenticated server connection"
@@ -57,6 +62,8 @@ class NativePanelRelay:
         self._map_wanted_at = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             self._socket.bind(("127.0.0.1", port))
             self._socket.setblocking(False)
         except Exception:
@@ -65,6 +72,8 @@ class NativePanelRelay:
 
     def link_changed(self, connected, detail):
         with self._lock:
+            if (connected, detail) != (self.connected, self.message):
+                LOG.info("Server link: %s", detail)
             self.connected = connected
             self.message = detail
             if not connected:
@@ -80,6 +89,7 @@ class NativePanelRelay:
     def status_received(self, status):
         with self._lock:
             if (status.get("unit") != self.status.get("unit") or status.get("player") != self.status.get("player")
+                    or status.get("commandContext") != self.status.get("commandContext")
                     or not status.get("ready")):
                 self._manual_requested = False
                 self.jet.cancel()
@@ -101,7 +111,9 @@ class NativePanelRelay:
             elif self.connected and status.get('ready') and status.get('unit') and not self._manual_requested:
                 # Existing missions start in AUTO. Set this pilot's occupied
                 # aircraft to MANUAL once and wait for server confirmation.
-                self._manual_requested = self.worker.submit('targeting','MANUAL')
+                context = status.get("commandContext", "")
+                self._manual_requested = (self.worker.submit("targeting", "MANUAL", context)
+                                          if context else self.worker.submit("targeting", "MANUAL"))
 
     def targets_received(self, targets):
         with self._lock:
@@ -161,6 +173,8 @@ class NativePanelRelay:
         if scope not in ("FLIGHT", "GLOBAL") or req.get("map_visible") is not True:
             scope = "OFF"
         with self._lock:
+            pilot_match = self.pilot_match
+            probe = pilot_match.observe(req, address) if pilot_match else None
             if "dlink_scope" in req:
                 self.worker.set_dlink_scope(scope)
             if req.get("map_visible") is True:
@@ -180,9 +194,12 @@ class NativePanelRelay:
                     self._ui_report = report
                     detail = "GUI ready; in DCS press Ctrl+Shift+J" if report[0] else (
                         "GUI creation failed: " + report[1] if report[1] else "GUI initializing")
-                    print("DCS native hook connected: " + detail, flush=True)
-            fresh = self.connected and time.monotonic() - self._state_time <= 4.0
+                    LOG.info("DCS native hook: %s", detail)
+            fresh = (self.connected and time.monotonic() - self._state_time <= 4.0
+                     and (not pilot_match or pilot_match.belongs_to(self.worker.match_identity, req, address)))
             ready = bool(fresh and self.status.get("ready"))
+            context = self.status.get("commandContext", "") if pilot_match else ""
+            command_ready = ready and (not pilot_match or bool(context and req.get("command_context") == context))
             accepted = None
             if req.get("kind") in ("jet_send", "jet_cancel"):
                 key = (address, session)
@@ -201,9 +218,9 @@ class NativePanelRelay:
                         eligible = type(names) is list and all(isinstance(n,str) and n in known for n in names)
                         limit=req.get("map_range",100)
                         limit=limit if type(limit) is int and limit in (20,40,60,80,100) else 100
-                        accepted = bool(ready and self.status.get("waypointExport") is True and eligible and
+                        accepted = bool(command_ready and self.status.get("waypointExport") is True and eligible and
                             self.jet.start(names, req.get("waypoint_start"), self.status.get("unit"), limit,
-                                           self.status.get("player")))
+                                           self.status.get("player"), command_context=context))
                         if not accepted and not self.jet.busy:
                             self.jet.message = "Transfer rejected: update server or check slot, emitters and waypoint capacity"
                 else:
@@ -226,7 +243,8 @@ class NativePanelRelay:
                             and any(t.get("name") == value for t in self.targets))
                         if action == 'xmit' and value == 'ON' and self.status.get('targetingMode') != 'MANUAL':
                             valid = False
-                    accepted = bool(ready and valid and self.worker.submit(action, value))
+                    accepted = bool(command_ready and valid and (self.worker.submit(action, value, context)
+                                    if context else self.worker.submit(action, value)))
                     self.message = "Command queued" if accepted else "Command rejected: link, slot or value unavailable"
                 else:
                     accepted = False
@@ -247,6 +265,9 @@ class NativePanelRelay:
                             {"available": False, "message": "Waiting for transmitter coordinates"},
                         "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
                             {"available": False, "message": "Waiting for fresh tactical positions"}}
+            if probe:
+                response["match_id"] = probe
+                response["match_endpoint"] = pilot_match.endpoint
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             if len(encoded) > 60000 and response["dlink"]:
                 response["dlink"] = {}
@@ -280,21 +301,23 @@ class NativePanelRelay:
         self._socket.close()
 
 
-def run(settings, config):
+def run(settings, config, *, stop_event=None):
     # QCoreApplication provides timers/signals, with no desktop/SteamVR window.
     from PySide6.QtCore import QCoreApplication, QTimer
     from .worker import NetworkWorker
 
     key_file = config.with_name("native-panel.local.json")
     if not key_file.exists():
-        print("Run scripts/install-native-panel.ps1 on the VR PC with DCS closed, then restart DCS.", file=sys.stderr)
+        LOG.error("Native panel key missing. Run scripts/install-native-panel.ps1 with DCS closed.")
         return 2
     app = QCoreApplication(sys.argv[:1])
     worker = NetworkWorker(settings)
     try:
-        relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"])
+        worker.pilot_match = PilotMatch(settings.get("dcs_endpoint"))
+        relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"],
+                                 pilot_match=worker.pilot_match)
     except (ValueError, KeyError, OSError) as exc:
-        print(f"Native panel setup: {exc}", file=sys.stderr)
+        LOG.error("Native panel setup: %s", exc)
         return 2
     worker.link_changed.connect(relay.link_changed)
     worker.status_received.connect(relay.status_received)
@@ -305,14 +328,13 @@ def run(settings, config):
     worker.waypoint_received.connect(relay.waypoint_received)
     timer = QTimer()
     timer.timeout.connect(relay.poll)
+    if stop_event is not None:
+        timer.timeout.connect(lambda: app.quit() if stop_event.is_set() else None)
     timer.start(30)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     worker.start()
-    print("Native DCS panel relay running. In DCS press Ctrl+Shift+J; use the DCS mouse.", flush=True)
-    print("Waiting for the DCS client hook; a server connection alone does not confirm the GUI is loaded.", flush=True)
-    if settings.get("pair_code"):
-        print(f"Pair through DCS chat when needed: /growler {settings['pair_code']}", flush=True)
+    LOG.info("Native DCS panel relay listening on loopback")
     try:
         return app.exec()
     finally:
@@ -321,6 +343,7 @@ def run(settings, config):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser(description="Growler native DCS panel, without a desktop window")
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()

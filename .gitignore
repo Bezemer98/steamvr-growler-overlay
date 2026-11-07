@@ -12,6 +12,8 @@ venv/
 config/local.*
 config/secrets.*
 config/*.local.json
+config/growler-*.local.stop
+config/growler-*.local*.log.*
 config/private/
 *.mapping.local.lua
 dcs/Growler_AEA_VR_Users.lua

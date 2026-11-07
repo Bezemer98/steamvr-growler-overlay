@@ -64,7 +64,14 @@ class PairingTests(unittest.TestCase):
               hook.onGameEvent('user_event',unpack(event))
             end
           end
-          DCS = {setUserCallbacks=function(value) hook=value end}
+          DCS = {setUserCallbacks=function(value) hook=value end, isServer=function() return true end}
+          net.get_server_id=function() return 1 end
+          net.send_rpc_request=function() end
+          offers={}
+          rpc={method={},sendEvent=function(to,method,id,secret)
+            offers[#offers+1]={to=to,method=method,id=id,secret=secret}
+          end}
+          package.loaded.RPC=rpc
           local listener = {
             listen=function() return true end, settimeout=function() end,
             accept=function() return table.remove(incomingClients,1) end
@@ -97,6 +104,80 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.globals.hook.onPlayerTrySendChat(player, f"/growler {code}", -1), "")
         self.assertEqual(self.globals.send(client, f"AUTH|1|{token}"), "AUTH_OK|1\n")
         return client
+
+    def start_match(self, token, tag, secret):
+        client = self.globals.newClient()
+        self.assertEqual(self.globals.send(client, f"AUTO|1|{token}|{tag}|{secret}"), "AUTO_PENDING|1\n")
+        return client
+
+    def test_automatic_match_isolates_duplicate_names_ucids_and_occupied_aircraft(self):
+        self.lua.execute("""
+          players[2]={ucid='',name='Same',side=0}
+          players[3]={ucid='',name='Same',side=2,slot=123}
+          DCS.UNIT_NAME=1
+          DCS.getUnitProperty=function(slot) return '[EA-18G] '..slot end
+          sandbox.GROWLER_AEA_VR_API.slotIdentityVersion=1
+          sandbox.GROWLER_AEA_VR_API.status=function(player,slot)
+            calls[#calls+1]=slot
+            return '{"ready":true}'
+          end
+        """)
+        first = self.start_match("a"*32, "c"*32, "e"*32)
+        second = self.start_match("b"*32, "d"*32, "f"*32)
+        probe = self.globals.rpc.method.GrowlerMatchProbeV1
+        probe(2, "c"*32)
+        probe(3, "d"*32)
+        self.assertEqual(self.globals.offers[1].to, 2)
+        self.assertEqual(self.globals.offers[2].to, 3)
+        self.assertEqual(self.globals.send(first, "AUTO_CONFIRM|1|"+"e"*32), "AUTO_OK|1\n")
+        self.assertEqual(self.globals.send(second, "AUTO_CONFIRM|1|"+"f"*32), "AUTO_OK|1\n")
+        self.assertIn("Occupy", self.globals.send(first, "REQ|1|STATUS"))
+        self.assertIn("commandContext", self.globals.send(second, "REQ|1|STATUS"))
+        self.assertEqual(self.globals.calls[1], "[EA-18G] 123")
+        self.globals.hook.onPlayerChangeSlot(3)
+        self.assertIn("context", self.globals.send(second, "REQ|2|SET|power|HIGH|0:0:123"))
+        self.assertIsNone(self.globals.calls[2])
+        self.globals.now += 1
+        self.assertIn("%22ok%22%3Atrue", self.globals.send(second, "REQ|3|SET|power|HIGH|0:1:123"))
+        self.globals.hook.onPlayerDisconnect(3)
+        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertIsNone(self.globals.messages[1])
+
+    def test_automatic_match_rejects_competing_replayed_and_expired_proofs(self):
+        probe = self.globals.rpc.method.GrowlerMatchProbeV1
+        first = self.start_match("a"*32, "c"*32, "e"*32)
+        probe(2, "malformed")
+        probe(1, "c"*32)
+        probe(2, "c"*32)
+        probe(3, "c"*32)
+        self.assertIsNone(self.globals.offers[2])
+        self.assertEqual(self.globals.send(first, "AUTO_CONFIRM|1|"+"e"*32), "AUTO_OK|1\n")
+
+        competing = self.start_match("b"*32, "d"*32, "f"*32)
+        probe(2, "d"*32)
+        self.globals.send(competing, "AUTO_CONFIRM|1|"+"f"*32)
+        self.assertTrue(competing.closed)
+        self.assertFalse(first.closed)
+
+        replay = self.globals.newClient()
+        self.globals.send(replay, "AUTO_CONFIRM|1|"+"e"*32)
+        self.assertTrue(replay.closed)
+        late = self.start_match("b"*32, "d"*32, "f"*32)
+        probe(3, "d"*32)
+        self.globals.now += 9
+        self.globals.send(late, "AUTO_CONFIRM|1|"+"f"*32)
+        self.assertTrue(late.closed)
+
+    def test_player_id_reuse_discards_outstanding_match(self):
+        client = self.start_match("a"*32, "c"*32, "e"*32)
+        self.globals.rpc.method.GrowlerMatchProbeV1(2, "c"*32)
+        self.globals.hook.onPlayerDisconnect(2)
+        self.globals.hook.onPlayerConnect(2)
+        self.assertTrue(client.closed)
+        replacement = self.start_match("a"*32, "d"*32, "f"*32)
+        self.globals.rpc.method.GrowlerMatchProbeV1(2, "d"*32)
+        self.assertEqual(self.globals.send(replacement, "AUTO_CONFIRM|1|"+"f"*32), "AUTO_OK|1\n")
 
     def test_confirmed_slot_event_supplies_slot_when_player_info_omits_it(self):
         self.lua.execute("""

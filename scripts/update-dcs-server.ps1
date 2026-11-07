@@ -2,13 +2,17 @@ param(
     [string]$DcsProfile = (Join-Path $env:USERPROFILE 'Saved Games\DCS.release_server'),
     [string]$Mission,
     [switch]$SkipPull,
-    [switch]$NoPrompt
+    [switch]$NoPrompt,
+    [string]$DcsExecutable,
+    [string]$ProfileSelector,
+    [string]$Python,
+    [string]$Certificate,
+    [string]$PrivateKey
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Update this project's integration only. Keep other hooks, keys, config and
-# the separately managed TLS bridge intact.
+# Manual bridges remain independent. Pause an owned supervisor before updating.
 function Get-RunningDcs {
     @(Get-Process -Name DCS,DCS_server -ErrorAction SilentlyContinue)
 }
@@ -83,6 +87,19 @@ try {
         [void](Read-Host 'Press Enter after DCS has closed, or Ctrl+C to cancel')
     }
 
+    . (Join-Path $PSScriptRoot 'growler-task.ps1')
+    $automationConfig = Get-GrowlerTaskConfig $projectRoot Server
+    $managedTask = $null
+    $resumeTask = $false
+    if (Test-Path -LiteralPath $automationConfig) {
+        $automation = Get-Content -LiteralPath $automationConfig -Raw | ConvertFrom-Json
+        if ($automation.dcs_profile -ine $DcsProfile) { throw 'The installed supervisor uses another Saved Games profile.' }
+        $managedTask = Get-OwnedGrowlerTask Server $automationConfig
+        if ($managedTask -and $managedTask.Settings.Enabled) {
+            Suspend-GrowlerTask $managedTask $automationConfig
+            $resumeTask = $true
+        }
+    }
     Push-Location -LiteralPath $projectRoot
     try {
         if (-not $SkipPull) {
@@ -134,12 +151,19 @@ try {
             Write-Output 'Copying this Lua file alone does not update an embedded mission script.'
         }
         Write-Output ''
-        Write-Output 'Start DCS Server and load the updated mission. Leave the existing TLS bridge running.'
+        if ($DcsExecutable) {
+            & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Server -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Certificate $Certificate -PrivateKey $PrivateKey
+        } elseif ($resumeTask) {
+            Resume-GrowlerTask $managedTask
+        }
+        Write-Output 'Start DCS Server normally and load the updated mission. A registered supervisor starts its bridge automatically.'
         Write-Output 'Check dcs.log for: Mission sandbox/API round trip verified'
         Write-Output ('Confirm dcs.log says: [GrowlerAEA] Mission adapter v' + $missionVersion + ' loaded')
-        Write-Output 'After a server restart, pilots may need to pair again through /growler in chat.'
     } finally { Pop-Location }
 } catch {
     Write-Error -Message $_.Exception.Message -ErrorAction Continue
+    if (Get-Variable resumeTask -ValueOnly -ErrorAction SilentlyContinue) {
+        Write-Warning 'The server supervisor was paused for this update. After repairing the installation, rerun with -DcsExecutable to re-enable it.'
+    }
     exit 1
 }

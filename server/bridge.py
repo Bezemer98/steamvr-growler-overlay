@@ -13,7 +13,6 @@ import logging
 import socket
 import ssl
 import threading
-from typing import BinaryIO
 
 LOG = logging.getLogger("growler_bridge")
 MAX_CLIENTS = 64
@@ -65,7 +64,7 @@ def _serve_client(raw_client: socket.socket, context: ssl.SSLContext,
         _slots.release()
 
 
-def main() -> None:
+def main(argv=None, *, stop_event=None) -> None:
     parser = argparse.ArgumentParser(description="TLS relay for Growler DCS controls")
     parser.add_argument("--bind", default="0.0.0.0", help="public interface to bind")
     parser.add_argument("--port", type=int, default=44321, help="public TLS port")
@@ -73,22 +72,30 @@ def main() -> None:
     parser.add_argument("--relay-port", type=int, default=44322, help="DCS hook port")
     parser.add_argument("--cert", required=True, help="TLS certificate PEM chain")
     parser.add_argument("--key", required=True, help="TLS private key PEM")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certfile=args.cert, keyfile=args.key)
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind((args.bind, args.port))
     listener.listen(MAX_CLIENTS)
+    if stop_event is not None:
+        listener.settimeout(0.5)
     LOG.info("TLS listener %s:%d -> %s:%d", args.bind, args.port,
              args.relay_host, args.relay_port)
 
     try:
-        while True:
-            client, address = listener.accept()
+        while stop_event is None or not stop_event.is_set():
+            try:
+                client, address = listener.accept()
+            except TimeoutError:
+                continue
             if not _slots.acquire(blocking=False):
                 LOG.warning("Rejected connection from %s: client limit reached", address)
                 client.close()

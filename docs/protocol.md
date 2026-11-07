@@ -6,7 +6,7 @@ Inside DCS, the hook wraps allow-listed mission API calls in
 `net.dostring_in("mission", "...a_do_script(...)...")`. The mission returns JSON
 through `trigger.action.userEvent("GrowlerAEA.VR.reply.v1", requestId, ok, payload)`.
 The hook correlates that event to the pending TCP request and returns the existing
-`RES` record. The overlay protocol is unchanged. Empty Lua wrapper return values
+`RES` record. Empty Lua wrapper return values
 are expected and do not indicate success or failure; only the matching event
 completes the request. The event timeout is 3 seconds and payload limit is 4096
 bytes, so percent-encoded responses fit the client's 16 KiB record limit. One
@@ -15,7 +15,38 @@ mission cancels pending work; late responses are discarded.
 
 Each record is UTF-8, ends in `\n`, and contains pipe-separated fields. Variable text is percent-encoded as UTF-8 bytes before it is placed in a field. Tokens are random hex strings and never include `|`.
 
-## Authentication
+## Native automatic matching
+
+1. The relay waits for an authenticated local hook heartbeat reporting the exact
+   configured DCS game endpoint and RPC support. It verifies the TLS bridge,
+   then sends `AUTO|1|<pilot-token>|<probe-id>|<offer-secret>`. The probe ID
+   and offer secret are independently generated with Python's OS-backed RNG.
+2. The updated server hook accepts the pending attempt on that TCP connection
+   and sends `AUTO_PENDING|1`. The local relay gives the native hook only the
+   probe ID and expected game endpoint.
+3. The native hook rechecks the current game endpoint and sends
+   `GrowlerMatchProbeV1` via DCS RPC. The server records the RPC sender and
+   server-observed UCID. It sends `GrowlerMatchOfferV1` with the ID and secret
+   directly to that DCS sender. The native hook accepts an offer from the
+   current DCS host for its current probe only.
+4. The native hook passes the offer to the local relay. After comparing the
+   secret, the relay sends `AUTO_CONFIRM|1|<offer-secret>` on the same TLS
+   connection. The hook consumes the attempt and replies `AUTO_OK|1`.
+
+Attempts expire after eight seconds and are bounded by the hook's 32-client
+limit. Probe retries are limited to once per second per attempt. An existing
+live automatic match wins over competing claims. DCS player connect and
+disconnect callbacks revoke matches and pending offers for that player ID.
+The pilot token travels only over verified TLS and server loopback. No RPC
+payload enters chat. The native relay requires an updated server hook and
+reports a missing capability without attempting legacy pairing.
+
+The server resolves occupancy from the matched player ID and its live slot.
+Automatic `SET` records append `|<command-context>` using the
+`commandContext` from STATUS. The hook rejects stale mission or slot contexts.
+The current embedded mission adapter verifies the named aircraft and its pilot.
+
+## Legacy desktop authentication
 
 In-game pairing begins with `PAIR|1|<token>|<pair-code>`. Both values are
 independent random 32-hex strings generated on the pilot PC. The hook returns

@@ -62,7 +62,7 @@ class ConnectionTests(unittest.TestCase):
             prepare(self.directory, "127.0.0.1", 44321, self.ucid)
         self.settings = json.loads((self.directory / f"pilot-{self.ucid}.local.json").read_text())
 
-    def start_server(self, pairing=""):
+    def start_server(self, pairing="", automatic=False):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.directory / "server.crt", self.directory / "server.key")
         listener = socket.socket()
@@ -88,7 +88,15 @@ class ConnectionTests(unittest.TestCase):
                             if not auth:
                                 return
                             self.received.append(auth)
-                            secure.sendall(b"AUTH_OK|1\n")
+                            if automatic:
+                                secure.sendall(b"AUTO_PENDING|1\n")
+                                confirmation = reader.readline()
+                                if not confirmation:
+                                    return
+                                self.received.append(confirmation)
+                                secure.sendall(b"AUTO_OK|1\n")
+                            else:
+                                secure.sendall(b"AUTH_OK|1\n")
                             self.received.append(reader.readline())
                             payload = quote(json.dumps({"ready": True}), safe="")
                             secure.sendall(f"RES|1|OK|{payload}\n".encode())
@@ -99,6 +107,37 @@ class ConnectionTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 6)
         return listener.getsockname()[1], thread
+
+    def test_automatic_matching_over_pinned_tls_uses_one_attempt_and_never_sends_pair(self):
+        port, thread = self.start_server(automatic=True)
+        client = BridgeClient("127.0.0.1", port, self.settings["token"],
+                              cert_sha256=self.settings["cert_sha256"], pair_code="a"*32)
+        self.addCleanup(client.close)
+        offers = []
+        client.connect(lambda tag, secret: offers.append((tag, secret)))
+        tag, secret = offers[0]
+        self.assertRegex(tag, r"^[a-f0-9]{32}$")
+        self.assertRegex(secret, r"^[a-f0-9]{32}$")
+        self.assertNotEqual(tag, secret)
+        self.assertEqual(client.request("SET", "power", "LOW", command_context="0:1:123"), {"ready": True})
+        thread.join(6)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.received, [
+            f"AUTO|1|{self.settings['token']}|{tag}|{secret}\n".encode(),
+            f"AUTO_CONFIRM|1|{secret}\n".encode(),
+            b"REQ|1|SET|power|LOW|0:1:123\n",
+        ])
+
+    def test_automatic_client_never_falls_back_to_pairing_with_old_hook(self):
+        port, thread = self.start_server()
+        client = BridgeClient("127.0.0.1", port, self.settings["token"],
+                              cert_sha256=self.settings["cert_sha256"], pair_code="a"*32)
+        with self.assertRaisesRegex(BridgeError, "check or update the server hook"):
+            client.connect(lambda *_: self.fail("Old hook must not produce an RPC probe"))
+        thread.join(6)
+        self.assertEqual(len(self.received), 2)
+        self.assertTrue(self.received[0].startswith(b"AUTO|1|"))
+        self.assertEqual(self.received[1], b"")
 
     def test_pinned_certificate_allows_ip_connection(self):
         port, thread = self.start_server()

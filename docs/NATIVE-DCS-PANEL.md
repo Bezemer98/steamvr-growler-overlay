@@ -16,43 +16,37 @@ restarting DCS restores the default. Hidden panels have no active resize handles
 
 ## Update the VR PC
 
-Close DCS and the old overlay, then run from the Git checkout:
+Close DCS and any manually launched relay. Update the checkout, then rerun the
+native installer from the same folder:
 
 ```powershell
 git pull --ff-only
-.\scripts\install-native-panel.ps1
+.\scripts\install-native-panel.ps1 -DcsExecutable 'C:\Program Files\Eagle Dynamics\DCS World\bin\DCS.exe'
 ```
 
 For another Saved Games profile:
 
 ```powershell
-.\scripts\install-native-panel.ps1 -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta"
+.\scripts\install-native-panel.ps1 -DcsExecutable 'C:\path\DCS.exe' -DcsProfile "$env:USERPROFILE\Saved Games\DCS.openbeta" -ProfileSelector 'DCS.openbeta'
 ```
 
 The installer adds `Scripts/Hooks/Growler_NativePanel.lua`, a dialog under
 `Scripts/GrowlerNativePanel`, and matching private relay keys. It moves only
 this project's old `Growler_VR_MouseGate.lua` into `Scripts/GrowlerVRBackups` so
 the mouse-disabling helper is no longer loaded. Other hooks are untouched.
-Run it from the checkout you launch. Keep `local.key` and
+Use the actual executable and the profile selected by your shortcut. Keep `local.key` and
 `config/native-panel.local.json` private.
 
-Restart DCS and run:
-
-```powershell
-.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
-```
-
-The existing `python -m overlay.ui --config config/connection.lan.json` command
-also starts the native relay by default. `--desktop` opens the desktop test
-panel; `--legacy-steamvr` explicitly opts into the old external overlay.
-Close the old overlay before launching the relay: both use the same pilot
-connection, and the old overlay can still capture input if explicitly enabled.
+Start DCS normally. The installer registers a per-login task that starts and
+stops the relay in the background. For task repair, removal, and diagnostics,
+see [network automation](NETWORK-AUTOMATION.md).
 
 ## Use and troubleshooting
 
-Join the server and occupy an eligible Growler slot. Existing `/growler` chat
-pairing, pinned TLS, and pilot isolation are reused. The relay console and native
-panel show the pairing command when needed.
+Join the configured multiplayer server and occupy an eligible Growler slot.
+The native relay attempts to match your live DCS session over RPC and pinned
+TLS. The server hook and the mission's embedded adapter must support automatic
+matching. The RPC exchange still needs live validation on the installed DCS builds.
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
@@ -65,7 +59,7 @@ the HSD AUTO toggle have been removed. The relay requests MANUAL for your occupi
 aircraft, including after a jammer-settings reset, and waits for server
 confirmation before allowing transmit/start. PICK MANUALLY / ENABLE MANUAL are
 recovery controls, never switches to automatic selection. This uses the existing
-mission API; the baseline mission script and server hook are unchanged.
+mission API. Automatic matching requires the current hook and adapter v1.6.
 
 Pick targets in MANUAL PICK mode. For a closer
 view, press EXPAND x4, then choose an entity. Expand selections do not change
@@ -93,17 +87,19 @@ and embedded mission adapter as well as the VR-PC update.
 
 - No panel: verify the Saved Games profile and restart DCS. Check `Logs/dcs.log`
   for `GrowlerNativePanel` and `Native DCS widgets ready; toggle Ctrl+Shift+J`.
-  The relay should also print `DCS native hook connected: GUI ready`. If it prints
+  The runtime log should also show `DCS native hook: GUI ready`. If it shows
   `GUI creation failed`, the remainder of that line is the actual loader error.
   A connected server does not confirm the DCS client hook or GUI loaded.
-- Relay unavailable: launch it from the installer's checkout. Stale/disconnected
-  state disables commands.
-- Waiting for slot: complete pairing and occupy an eligible Growler unit.
-- Old `VR MOUSE` badge/green ring: close the legacy overlay and launch the native relay.
+- Relay offline: check the `Growler-DCS-Client` task and the supervisor log.
+- Server offline: check the panel detail for the TLS error, endpoint mismatch,
+  or server hook update requirement.
+- Matching pilot: the relay is waiting for the configured server's RPC offer.
+- No Growler slot: occupy an eligible aircraft on the configured server.
+- Old `VR MOUSE` badge or green ring: close the legacy overlay.
 
 The local relay listens only on loopback UDP 44324, checks a random token and
-named action values, and uses the existing TLS server connection. Normal controls
-need no additional server changes; initial HSD position support needs the server
+named action values, and uses the existing TLS server connection. Native controls
+need the automatic-matching server hook and mission adapter. HSD position support needs the server
 updates linked above.
 No new firewall or mission-sandbox changes are required. Commands are not retried.
 

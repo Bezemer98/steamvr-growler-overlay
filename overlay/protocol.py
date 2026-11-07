@@ -8,6 +8,7 @@ import hmac
 import socket
 import ssl
 import re
+import secrets
 from urllib.parse import quote, unquote
 
 
@@ -28,7 +29,7 @@ class BridgeClient:
         self._reader = None
         self._sequence = 0
 
-    def connect(self) -> None:
+    def connect(self, automatic_match=None) -> None:
         if len(self.token) != 32 or any(c not in "0123456789abcdef" for c in self.token):
             raise BridgeError("Pilot token must be 32 hexadecimal characters")
         if self.cert_sha256:
@@ -50,6 +51,20 @@ class BridgeClient:
                     raise BridgeError("Server certificate fingerprint does not match")
             secure.settimeout(5)
             self._reader = secure.makefile("rb")
+            if automatic_match is not None:
+                tag, secret = secrets.token_hex(16), secrets.token_hex(16)
+                secure.sendall(f"AUTO|1|{self.token}|{tag}|{secret}\n".encode("ascii"))
+                try:
+                    reply = self._read_fields()
+                except BridgeError as exc:
+                    raise BridgeError("Automatic matching unavailable: check or update the server hook") from exc
+                if reply != ["AUTO_PENDING", "1"]:
+                    raise BridgeError("Automatic matching unavailable: check or update the server hook")
+                automatic_match(tag, secret)
+                secure.sendall(f"AUTO_CONFIRM|1|{secret}\n".encode("ascii"))
+                if self._read_fields() != ["AUTO_OK", "1"]:
+                    raise BridgeError("Server rejected automatic pilot matching")
+                return
             if self.pair_code:
                 if len(self.pair_code) != 32 or any(c not in "0123456789abcdef" for c in self.pair_code):
                     raise BridgeError("Invalid pairing code")
@@ -83,13 +98,25 @@ class BridgeClient:
             except OSError:
                 pass
 
-    def request(self, kind: str, action: str = "", value: str = "") -> object:
+    def interrupt(self) -> None:
+        """Unblock the worker's socket read without closing its buffered reader."""
+        secure = self._socket
+        if secure is not None:
+            try:
+                secure.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def request(self, kind: str, action: str = "", value: str = "", *, command_context: str = "") -> object:
         if self._socket is None:
             raise BridgeError("Not connected")
         self._sequence += 1
         sequence = self._sequence
         if kind == "SET":
-            line = f"REQ|{sequence}|SET|{quote(action, safe='')}|{quote(value, safe='')}\n"
+            if command_context and not re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+", command_context):
+                raise BridgeError("Invalid aircraft context")
+            context = f"|{command_context}" if command_context else ""
+            line = f"REQ|{sequence}|SET|{quote(action, safe='')}|{quote(value, safe='')}{context}\n"
         elif kind == "MAP" and re.fullmatch(r"PAGE(?:_(?:EWR|SAM|SHORAD|SEA|OTHER))?(?:_R(?:20|40|60|80|100))?", action):
             if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 1000:
                 raise BridgeError("Invalid coordinate page")

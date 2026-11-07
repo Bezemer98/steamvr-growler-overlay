@@ -70,16 +70,15 @@ The prepared `config/connection.lan.json` profile connects the VR PC to
 do not install or manually verify a CRT. The DCS hook stays on server loopback
 `127.0.0.1:44322`. See the LAN and external-pilot sections in the install guide.
 
-No manual UCID entry is needed. The overlay generates a private credential and
-shows a `/growler <code>` command to enter in DCS chat. The server uses the chat
-sender's DCS identity and follows their occupied unit. The existing `[EA-18G]`
-unit-name prefix and per-unit jammer initialization determine eligibility. Each
-eligible aircraft keeps an independent jammer instance. Pair again after a DCS
-server restart; ordinary overlay reconnects retain pairing while the hook runs.
+The Windows installers can start the bridge and relay automatically with DCS.
+The native panel uses a DCS RPC exchange over the configured multiplayer
+session to match each relay to its pilot, then follows server-confirmed
+aircraft occupancy. The `[EA-18G]` unit-name prefix determines eligibility.
+See [network automation and live acceptance](docs/NETWORK-AUTOMATION.md).
 
-See [installation steps](docs/install-and-configuration.md). Tests cover local
-TLS, pairing expiry, multiple pilots, slot changes, and overlay replacement.
-Live DCS/SteamVR testing is still required.
+See [installation steps](docs/install-and-configuration.md). Automated tests
+cover local TLS, proof expiry, multiple pilots and slot changes. Live
+DCS multiplayer and SteamVR acceptance are still required.
 
 - The supplied v2.0 Lua file is preserved unchanged at the project root.
 - A mission-side UI adapter is in `dcs/Growler_AEA_Script.lua`; it validates controls and reads state while leaving the existing jamming model intact.

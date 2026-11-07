@@ -1869,7 +1869,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.5"
+local VR_MISSION_VERSION = "1.6"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2497,6 +2497,7 @@ local function vrDlink(playerName,scope,slotUnit)
 end
 
 GROWLER_AEA_VR_API={
+  slotIdentityVersion=1,
   version=1,
   missionVersion=VR_MISSION_VERSION,
   command=vrCommand,

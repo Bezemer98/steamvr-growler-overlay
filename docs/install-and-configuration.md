@@ -71,7 +71,9 @@ into:
 
 `C:\Users\koenb\Saved Games\DCS.release_server\Scripts\Hooks\Growler_AEA_Hook.lua`
 
-You do not need a Growler_AEA_VR_Users.lua file for normal in-game pairing.
+Automatic matching requires the current hook and mission adapter. The server
+updater can install both and register the startup task in one invocation.
+See [network automation](NETWORK-AUTOMATION.md).
 
 In the test mission, replace the original Growler script-load action with this
 project's `dcs\Growler_AEA_Script.lua`. This is the adapted mission script.
@@ -98,17 +100,17 @@ Preserve other settings and entries already present. See [DCS notes](../dcs/READ
 Keep any extra destinations needed by your other installed tools; the replacement
 Growler hook itself requires only `mission` as a destination.
 
-## 3. Server: start the bridge and allow the VR PC
+## 3. Server: register the bridge and allow the VR PC
 
-From this project folder in PowerShell:
+If you installed the hook and mission manually, register the bridge from
+elevated PowerShell under the DCS server's Windows account:
 
 ```powershell
-.\.venv-server\Scripts\python.exe -m server.bridge --cert config/private/server.crt --key config/private/server.key
+.\scripts\install-network-automation.ps1 -Role Server -DcsExecutable 'C:\Program Files\Eagle Dynamics\DCS World Server\bin\DCS_server.exe'
 ```
 
-Leave this terminal running. The bridge listens on TCP 44321 on the server's
-network interfaces. Restart the dedicated server to load the new hook, and load
-the updated test mission.
+Start the dedicated server normally and load the updated test mission. The
+supervisor starts the bridge on TCP 44321.
 
 About 12 seconds after mission start, inspect the DCS log for
 `Mission sandbox/API round trip verified`. This confirms the mission/API event
@@ -156,7 +158,7 @@ The client requirements install PySide6 and OpenVR. Keep the extracted folder
 writable so the overlay can save this PC's private credential alongside the
 connection profile.
 
-## 5. First connection: desktop test, then VR
+## 5. First connection: native panel
 
 On the VR PC, while DCS server and the bridge are running, check TCP reachability:
 
@@ -166,48 +168,29 @@ Test-NetConnection 192.168.1.76 -Port 44321
 
 Expect `TcpTestSucceeded : True`. This checks network reachability only.
 
-From C:\GrowlerVR, launch the desktop panel first:
+From C:\GrowlerVR, with client DCS closed, install the native hook and relay
+startup task using the executable path from your normal shortcut:
 
 ```powershell
-.\.venv-client\Scripts\python.exe -m overlay.ui --config config/connection.lan.json --desktop
+.\scripts\install-native-panel.ps1 -DcsExecutable 'C:\Program Files\Eagle Dynamics\DCS World\bin\DCS.exe'
 ```
 
-Join the DCS multiplayer server from the VR PC and occupy an eligible aircraft.
-Keep the overlay connecting. It displays `/growler <code>`; enter that complete
-command in DCS multiplayer chat. The server should confirm pairing, and the
-panel should show the occupied aircraft's state. No UCID needs entering.
-
-The first launch creates `config\connection.lan.pilot.local.json`. Keep it on
-that PC; it contains private pilot credentials. Pair again after a DCS server
-restart. Closing and reopening the overlay normally reuses the pairing while
-the server hook remains loaded. Pending pairing requests expire in 120 seconds;
-the connecting overlay renews them after expiry.
-
-Once the desktop panel works, close it. Start SteamVR, use SteamVR as DCS's
-active runtime, and relaunch without --desktop:
-
-```powershell
-.\.venv-client\Scripts\python.exe -m overlay.ui --config config/connection.lan.json
-```
-
-The overlay should appear through SteamVR. Ctrl+Shift+F9 toggles it while the
-app has keyboard focus. Verify a control change, the existing F10 fallback,
-spectator behavior, and slot changes. Controls should follow your current
-eligible unit. A second pilot in a different eligible unit should get separate
-jammer state.
+Start DCS normally, join the configured multiplayer server and open the panel
+with **Ctrl+Shift+J**. Occupy an eligible aircraft. The relay creates
+`config\connection.lan.pilot.local.json` on first launch. Keep it private.
+Follow the [live acceptance checklist](NETWORK-AUTOMATION.md#live-acceptance)
+to verify matching, slot changes and independent controls for multiple pilots.
 
 ## 6. Normal startup after installation
 
-Server PC: start DCS dedicated server with the updated mission, and run the
-Python bridge command from step 3.
-
-VR PC: start SteamVR and DCS, join the server, and run the overlay command from
-step 5 without --desktop. Pair in DCS chat if the server has restarted.
+Start DCS Server with the updated mission. On the VR PC, start SteamVR and
+DCS, join the configured server and open the native panel.
 
 ## 7. External pilots later
 
 Copy config/connection.lan.json to config/connection.external.local.json and
-change only host to your public IP or DNS name. Keep the port and fingerprint.
+change `host` to your public IP or DNS name and set `dcs_endpoint` to the IPv4
+address and DCS game port external pilots join. Keep the TLS port and fingerprint.
 Distribute that profile with the client through a trusted channel. Forward TCP
 44321 to 192.168.1.76:44321 and configure an appropriate server firewall rule;
 the LAN test rule above allows only 192.168.1.75. Preserve the two PCs' LAN
@@ -228,7 +211,7 @@ cert_sha256 field. The generated self-signed identity uses the pinned mode.
 ## Development verification
 
 ```powershell
-python -m pip install -r requirements-test.txt
+python -m pip install -r requirements-test.txt -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
