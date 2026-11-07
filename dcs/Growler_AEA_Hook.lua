@@ -52,6 +52,7 @@ end
 
 local pendingPairs = {}
 local sessionTokens = {}
+local pairedPlayers = {}
 local PAIR_TIMEOUT = 120
 local function isToken(value)
   return type(value) == "string" and #value == 32 and value:match("^%x+$") ~= nil
@@ -92,8 +93,8 @@ local function closeClient(client, clients)
   clients[client] = nil
 end
 
-local function playerNameForUcid(ucid)
-  local ids = net.get_player_list() or {}
+local function playerNameForUcid(ucid, pairedPlayer)
+  local ids = pairedPlayer and {pairedPlayer} or (net.get_player_list() or {})
   for _, id in ipairs(ids) do
     local info = net.get_player_info(id)
     if info and info.ucid == ucid and type(info.name) == "string" then
@@ -106,9 +107,9 @@ local function playerNameForUcid(ucid)
       if not slot and occupied and occupied.ucid==ucid then slot=occupied.slot end
       if slot and slot>0 and type(DCS.getUnitProperty)=="function" and DCS.UNIT_NAME then
         local ok,unitName=pcall(DCS.getUnitProperty,slot,DCS.UNIT_NAME)
-        if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName,slot end
+        if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName,slot,id end
       end
-      return info.name,nil,slot
+      return info.name,nil,slot,id
     end
   end
   return nil
@@ -219,12 +220,14 @@ local function handleRequest(client, state, line, now)
   end
   if fields[1] == "AUTH" then
     if state.ucid or fields[2] ~= "1" or not fields[3] then return false end
-    local ucid = tokenToUcid[fields[3]:lower()]
+    local token = fields[3]:lower()
+    local ucid = tokenToUcid[token]
     if not ucid then
       sendLine(client, "ERROR|AUTH")
       return false
     end
     state.ucid = ucid
+    state.token = token
     state.lastSequence = 0
     state.lastStatusAt = 0
     state.lastTargetsAt = 0
@@ -253,7 +256,7 @@ local function handleRequest(client, state, line, now)
   end
   state[lastKey] = now
 
-  local playerName, slotUnit, slotId = playerNameForUcid(state.ucid)
+  local playerName, slotUnit, slotId, playerId = playerNameForUcid(state.ucid,pairedPlayers[state.token])
   if not playerName then
     return response(client, sequence, false, "Pilot is not connected")
   end
@@ -302,7 +305,7 @@ local function handleRequest(client, state, line, now)
   end
 
   queueMissionRequest(client, state, sequence, expression, now, kind=="STATUS" and
-    ("slot="..tostring(slotId or "unavailable").." unit="..tostring(slotUnit or "unresolved")) or nil)
+    ("playerId="..tostring(playerId).." slot="..tostring(slotId or "unavailable").." unit="..tostring(slotUnit or "unresolved")) or nil)
   return true
 end
 
@@ -419,9 +422,21 @@ function GrowlerAeaVrHook.onPlayerChangeSlot(playerId)
   end
 end
 
+local function revokePairing(playerId)
+  local token=sessionTokens[playerId]
+  if not token then return end
+  sessionTokens[playerId]=nil
+  pairedPlayers[token]=nil
+  tokenToUcid[token]=nil
+  for client,state in pairs(clients) do
+    if state.token==token then closeClient(client,clients) end
+  end
+end
+
 function GrowlerAeaVrHook.onPlayerDisconnect(playerId)
   occupiedSlots[playerId]=nil
   requestedSlots[playerId]=nil
+  revokePairing(playerId)
 end
 
 function GrowlerAeaVrHook.onSimulationStop()
@@ -446,15 +461,10 @@ function GrowlerAeaVrHook.onPlayerTrySendChat(playerId, message, to)
   local info = net.get_player_info(playerId)
   if pending and pending.expires >= socket.gettime() and info and info.ucid then
     -- Use DCS's authenticated sender identity, never an identity supplied over TCP.
-    local previous = sessionTokens[info.ucid]
-    if previous then
-      tokenToUcid[previous] = nil
-      for client, state in pairs(clients) do
-        if state.ucid == info.ucid then closeClient(client, clients) end
-      end
-    end
+    revokePairing(playerId)
     tokenToUcid[pending.token] = info.ucid
-    sessionTokens[info.ucid] = pending.token
+    pairedPlayers[pending.token] = playerId
+    sessionTokens[playerId] = pending.token
     pendingPairs[code:lower()] = nil
     net.send_chat_to("Growler VR paired. Controls follow your occupied [EA-18G] aircraft.", playerId)
   else

@@ -144,6 +144,20 @@ class PairingTests(unittest.TestCase):
         self.globals.send(client,'REQ|3|STATUS')
         self.assertIsNone(self.globals.calls[3].slot)
 
+    def test_pairing_binds_each_relay_to_its_chat_sender_even_with_duplicate_ucids(self):
+        self.lua.execute("players[2].ucid=''; players[3].ucid=''")
+        first=self.pair(2,'a'*32,'c'*32)
+        second=self.pair(3,'b'*32,'d'*32)
+        self.globals.send(first,'REQ|1|STATUS')
+        self.globals.send(second,'REQ|1|STATUS')
+        self.assertEqual(self.globals.calls[1],'status("Alpha")')
+        self.assertEqual(self.globals.calls[2],'status("Bravo")')
+        self.globals.hook.onPlayerDisconnect(3)
+        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        replacement=self.globals.newClient()
+        self.assertEqual(self.globals.send(replacement,'AUTH|1|'+'b'*32),'ERROR|AUTH\n')
+
     def test_multiple_pilots_resolve_to_their_own_dcs_sessions(self):
         a = self.pair(2, "a" * 32, "c" * 32)
         b = self.pair(3, "b" * 32, "d" * 32)
