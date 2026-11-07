@@ -98,6 +98,27 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.globals.send(client, f"AUTH|1|{token}"), "AUTH_OK|1\n")
         return client
 
+    def test_confirmed_slot_event_supplies_slot_when_player_info_omits_it(self):
+        self.lua.execute("""
+          DCS.UNIT_NAME=1
+          DCS.getUnitProperty=function(slot,property)
+            if slot==9011 and property==DCS.UNIT_NAME then return "[EA-18G] 1-2" end
+          end
+          sandbox.GROWLER_AEA_VR_API.status=function(player,slot)
+            calls[#calls+1]={player=player,slot=slot}
+            return '{"ready":true}'
+          end
+        """)
+        client=self.pair(3,'b'*32,'d'*32)
+        self.globals.hook.onGameEvent('change_slot',3,'9011',0)
+        self.globals.send(client,'REQ|1|STATUS')
+        self.assertEqual(self.globals.calls[1].player,'Bravo')
+        self.assertEqual(self.globals.calls[1].slot,'[EA-18G] 1-2')
+        self.globals.hook.onGameEvent('change_slot',3,'',2)
+        self.globals.now+=1
+        self.globals.send(client,'REQ|2|STATUS')
+        self.assertIsNone(self.globals.calls[2].slot)
+
     def test_multiple_pilots_resolve_to_their_own_dcs_sessions(self):
         a = self.pair(2, "a" * 32, "c" * 32)
         b = self.pair(3, "b" * 32, "d" * 32)

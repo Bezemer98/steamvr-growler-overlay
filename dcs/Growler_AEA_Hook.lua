@@ -25,6 +25,7 @@ local MISSION_REPLY_TIMEOUT = 3
 local MAX_MISSION_PAYLOAD = 4096
 local MISSION_EVENT = "GrowlerAEA.VR.reply.v1"
 local pendingMissionRequests = {}
+local occupiedSlots = {}
 local nextMissionRequest = 0
 local missionChannelVerified = false
 local missionProbeAt = nil
@@ -95,7 +96,13 @@ local function playerNameForUcid(ucid)
   for _, id in ipairs(ids) do
     local info = net.get_player_info(id)
     if info and info.ucid == ucid and type(info.name) == "string" then
-      local slot=tonumber(info.slot or net.get_player_info(id,"slot"))
+      local slot=tonumber(info.slot) or tonumber(net.get_player_info(id,"slot"))
+      if not slot and type(net.get_slot)=="function" then
+        local ok,_,current=pcall(net.get_slot,id)
+        if ok then slot=tonumber(current) end
+      end
+      local occupied=occupiedSlots[id]
+      if not slot and occupied and occupied.ucid==ucid then slot=occupied.slot end
       if slot and slot>0 and type(DCS.getUnitProperty)=="function" and DCS.UNIT_NAME then
         local ok,unitName=pcall(DCS.getUnitProperty,slot,DCS.UNIT_NAME)
         if ok and type(unitName)=="string" and unitName~="" then return info.name,unitName,slot end
@@ -316,6 +323,12 @@ local GrowlerAeaVrHook = {}
 
 function GrowlerAeaVrHook.onGameEvent(...)
   local event, tag, requestId, ok, payload = ...
+  if event=="change_slot" then
+    local playerId,slot=tag,tonumber(requestId)
+    local info=net.get_player_info(playerId)
+    occupiedSlots[playerId]=info and slot and slot>0 and {ucid=info.ucid,slot=slot} or nil
+    return
+  end
   -- Sample argument types only: never log event payloads or pilot credentials.
   if socket.gettime() <= diagnosticWatchUntil and diagnosticEventSamples < 4 then
     local relevant = event == "user_event"
@@ -385,7 +398,12 @@ local function flushMissionReplies(now)
   end
 end
 
+function GrowlerAeaVrHook.onPlayerDisconnect(playerId)
+  occupiedSlots[playerId]=nil
+end
+
 function GrowlerAeaVrHook.onSimulationStop()
+  occupiedSlots={}
   missionProbeAt = nil
   for _, request in pairs(pendingMissionRequests) do
     request.result = { ok = false, payload = "Mission stopped" }
