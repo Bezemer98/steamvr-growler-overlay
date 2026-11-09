@@ -42,6 +42,37 @@ exit $LASTEXITCODE
         self.assertEqual((self.profile/'Scripts/Hooks/Growler_EW.transport').read_text(), 'dcs-session')
         self.assertEqual((self.profile/'Scripts/Hooks/SRS.lua').read_text(), 'unrelated hook')
 
+    def test_server_autoinstall_detects_profile_and_updates_only_startup_mission(self):
+        startup = self.folder / 'Startup Growler.miz'
+        other = self.folder / 'Other mission.miz'
+        with ZipFile(startup, 'w') as archive:
+            archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',
+                             (self.root/'Growler_AEA_Script_v2_0_jam_rework.lua').read_bytes())
+        other.write_bytes(b'untouched')
+        config = self.profile / 'Config'
+        config.mkdir()
+        escape = lambda path: str(path).replace(chr(92), chr(92) * 2)
+        (config / 'serverSettings.lua').write_text(
+            f'cfg = {{\n  ["listStartIndex"] = 10,\n  ["missionList"] =\n  {{\n'
+            f'    [1] = "{escape(other)}",\n    [10] = "{escape(startup)}",\n  }},\n}}\n')
+        self.wrapper.write_text("""
+param($Installer)
+function global:Get-Process {}
+function global:Get-ScheduledTask {}
+function global:Get-ItemProperty {}
+& $Installer
+""")
+        result = subprocess.run(
+            ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(self.wrapper),
+             '-Installer',str(self.root/'scripts/autoinstall-server.ps1')],
+            env=dict(os.environ, USERPROFILE=str(self.folder)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('EW transport: dcs-session', result.stdout)
+        self.assertEqual(other.read_bytes(), b'untouched')
+        with ZipFile(startup) as archive:
+            self.assertEqual(archive.read('l10n/DEFAULT/Growler_AEA_Script.lua'),
+                             (self.root/'dcs/Growler_AEA_Script.lua').read_bytes())
+
     def test_hook_backup_and_manual_mission_instruction(self):
         result=self.run_update()
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

@@ -26,6 +26,16 @@ from both profiles after measuring it.
 
 ## Server migration
 
+On ServerPC, close DCS and run `autoinstall-server.bat` from the repository.
+It locates a Saved Games profile with server settings and updates the
+configured startup mission. If you have multiple profiles, select the one
+you use. For an explicit choice, pass
+`-DcsProfile "C:\path\to\DCS.release_server" -Mission "C:\path\to\mission.miz"`.
+The updater backs up the previous hook and mission. Start DCS Server normally.
+EW is handled inside DCS when the updated mission runs.
+
+For manual deployment and network verification, use the steps below.
+
 1. Record the existing DCS profile, game port, mission, hook hashes and
    Growler task registration. Stop DCS and the project-owned manual TLS
    bridge, if one was started manually.
