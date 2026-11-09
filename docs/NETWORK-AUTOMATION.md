@@ -1,5 +1,9 @@
 # Growler network automation
 
+For the opt-in external-client mode, see
+[DCS session migration and rollback](DCS-SESSION.md). The server task and
+listener details below describe the TLS compatibility path.
+
 ## Server installation
 
 Use a local checkout and a local Python environment. Keep the existing TLS

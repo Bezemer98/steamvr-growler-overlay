@@ -2,7 +2,9 @@
 setlocal
 if "%~1"=="" goto probe
 if /i "%~1"=="probe" goto probe
+if /i "%~1"=="native" goto native
 echo Usage: install.bat [probe] ["path to your Saved Games DCS profile"]
+echo        install.bat native ["path to DCS.exe"] ["path to your Saved Games DCS profile"]
 exit /b 2
 
 :probe
@@ -25,3 +27,35 @@ echo Read-only Growler probe installed in "%hooks%".
 echo Restart DCS, join the test server on 4G, and stay connected for 40 seconds.
 echo Report the GrowlerEWProbe lines in "%profile%\Logs\dcs.log".
 if "%~1"=="" pause
+exit /b 0
+
+:native
+set "game=%~2"
+set "profile=%~3"
+if not defined profile set "profile=%USERPROFILE%\Saved Games\DCS"
+if not defined game set "game=%ProgramFiles%\Eagle Dynamics\DCS World\bin\DCS.exe"
+if not exist "%game%" (
+    echo Supply the full path to DCS.exe as the second argument.
+    exit /b 1
+)
+if not exist "%profile%\" (
+    echo Supply the active Saved Games DCS profile as the third argument.
+    exit /b 1
+)
+set "connection=%~dp0config\connection.session.json"
+if not exist "%connection%" set "connection=%~dp0config\connection.lan.json"
+pushd "%~dp0" || exit /b 1
+if not exist ".venv-client\Scripts\python.exe" (
+    py -3 -m venv .venv-client
+    if errorlevel 1 goto failed
+)
+".venv-client\Scripts\python.exe" -m pip install -r requirements.txt
+if errorlevel 1 goto failed
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%"
+if errorlevel 1 goto failed
+popd
+exit /b 0
+
+:failed
+popd
+exit /b 1

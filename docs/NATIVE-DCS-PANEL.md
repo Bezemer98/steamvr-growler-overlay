@@ -43,7 +43,11 @@ see [network automation](NETWORK-AUTOMATION.md).
 
 ## Use and troubleshooting
 
-Join the configured multiplayer server and occupy an eligible Growler slot.
+The experimental `dcs-session` profile follows the multiplayer server
+you joined. It reports **EW NOT AVAILABLE** if that server does not answer
+the EW capability request. See [DCS session installation](DCS-SESSION.md).
+
+In TLS mode, join the configured multiplayer server and occupy an eligible Growler slot.
 The native relay attempts to match your live DCS session over RPC and pinned
 TLS. The server hook and the mission's embedded adapter must support automatic
 matching. The RPC exchange still needs live validation on the installed DCS builds.
@@ -97,9 +101,9 @@ and embedded mission adapter as well as the VR-PC update.
 - No Growler slot: occupy an eligible aircraft on the configured server.
 - Old `VR MOUSE` badge or green ring: close the legacy overlay.
 
-The local relay listens only on loopback UDP 44324, checks a random token and
-named action values, and uses the existing TLS server connection. Native controls
-need the automatic-matching server hook and mission adapter. HSD position support needs the server
+The local relay listens only on loopback UDP 44324 and checks a random token and
+named action values. It uses the explicitly selected session or TLS transport.
+Native controls need the corresponding server hook and mission adapter. HSD position support needs the server
 updates linked above.
 No new firewall or mission-sandbox changes are required. Commands are not retried.
 

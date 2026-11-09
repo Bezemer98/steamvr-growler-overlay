@@ -21,16 +21,26 @@ class ServerUpdateTests(unittest.TestCase):
         (hooks/'SRS.lua').write_text('unrelated hook')
         self.wrapper=self.folder/'invoke.ps1'
         # Isolated fake profiles do not use the live DCS processes on this PC.
-        self.wrapper.write_text('''param($Updater,$Profile,$Mission)
+        self.wrapper.write_text('''param($Updater,$Profile,$Mission,$Transport)
 function global:Get-Process { param($Name,$ErrorAction) }
-& $Updater -DcsProfile $Profile -Mission $Mission -SkipPull -NoPrompt
+function global:Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction) }
+$mode = @{}
+if ($Transport) { $mode.Transport = $Transport }
+& $Updater -DcsProfile $Profile -Mission $Mission -SkipPull -NoPrompt @mode
 exit $LASTEXITCODE
 ''')
 
-    def run_update(self, mission=''):
+    def run_update(self, mission='', transport=''):
         return subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass',
             '-File',str(self.wrapper),'-Updater',str(self.root/'scripts/update-dcs-server.ps1'),
-            '-Profile',str(self.profile),'-Mission',str(mission)],capture_output=True,text=True,timeout=30)
+            '-Profile',str(self.profile),'-Mission',str(mission),'-Transport',transport],capture_output=True,text=True,timeout=30)
+
+    def test_session_update_requires_no_runtime_or_tls_keys(self):
+        result = self.run_update(transport='dcs-session')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('No Growler bridge task is required', result.stdout)
+        self.assertEqual((self.profile/'Scripts/Hooks/Growler_EW.transport').read_text(), 'dcs-session')
+        self.assertEqual((self.profile/'Scripts/Hooks/SRS.lua').read_text(), 'unrelated hook')
 
     def test_hook_backup_and_manual_mission_instruction(self):
         result=self.run_update()

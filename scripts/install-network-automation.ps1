@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Client','Server')][string]$Role,
     [ValidateSet('Install','Uninstall')][string]$Action = 'Install',
+    [ValidateSet('tls','dcs-session')][string]$Transport,
     [string]$DcsExecutable,
     [string]$DcsProfile,
     [string]$ProfileSelector,
@@ -35,12 +36,41 @@ function Resolve-GrowlerPath([string]$Path, [string]$Label, [string]$Kind = 'Lea
 $account = [Security.Principal.WindowsIdentity]::GetCurrent()
 $defaultProfile = if ($Role -eq 'Server') { 'DCS.release_server' } else { 'DCS' }
 if (-not $DcsProfile) { $DcsProfile = Join-Path $env:USERPROFILE "Saved Games\$defaultProfile" }
+$profile = Resolve-GrowlerPath $DcsProfile 'Saved Games profile' 'Container'
+if ($Role -eq 'Server') {
+    $hookFolder = Join-Path $profile 'Scripts\Hooks'
+    $transportPath = Join-Path $hookFolder 'Growler_EW.transport'
+    if (-not $Transport) {
+        $Transport = if (Test-Path -LiteralPath $transportPath) { [IO.File]::ReadAllText($transportPath).Trim() } else { 'tls' }
+    }
+    if ($Transport -notin @('tls','dcs-session')) { throw 'Invalid installed server EW transport.' }
+    $Transport = $Transport.ToLowerInvariant()
+    if ($PSBoundParameters.ContainsKey('Transport') -and (Get-Process -Name DCS,DCS_server -ErrorAction SilentlyContinue)) {
+        throw 'Close DCS before switching EW transport.'
+    }
+    if ($task) {
+        $previous = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        if ($previous.dcs_profile -ine $profile -or $previous.owner -ine $account.User.Value) {
+            throw 'The registered server task belongs to another profile or account.'
+        }
+    }
+    if ($Transport -eq 'dcs-session') {
+        $hook = Join-Path $hookFolder 'Growler_AEA_Hook.lua'
+        if (-not (Test-Path -LiteralPath $hook -PathType Leaf) -or
+            -not [IO.File]::ReadAllText($hook).Contains('GrowlerEWRequestV1')) {
+            throw 'Update the server hook before selecting dcs-session.'
+        }
+        if ($task) { Suspend-GrowlerTask $task $configPath }
+        Set-GrowlerTransport $transportPath $Transport
+        Write-Output 'Experimental DCS session transport enabled. No Growler bridge task is required.'
+        return
+    }
+}
 if (-not $Python) {
     $venv = if ($Role -eq 'Server') { '.venv-server' } else { '.venv-client' }
     $Python = Join-Path $root "$venv\Scripts\python.exe"
 }
 $exe = Resolve-GrowlerPath $DcsExecutable 'DCS executable'
-$profile = Resolve-GrowlerPath $DcsProfile 'Saved Games profile' 'Container'
 $pythonExe = Resolve-GrowlerPath $Python 'Python runtime'
 if ((Split-Path -Leaf $pythonExe) -ine 'python.exe') { throw 'Supply the environment console runtime python.exe.' }
 $pythonw = Resolve-GrowlerPath (Join-Path (Split-Path -Parent $pythonExe) 'pythonw.exe') 'Windowless Python runtime'
@@ -77,6 +107,19 @@ if ($Role -eq 'Server') {
 } else {
     if (-not $Connection) { $Connection = Join-Path $root 'config\connection.lan.json' }
     $config.connection = Resolve-GrowlerPath $Connection 'Client connection configuration'
+    $connectionData = Get-Content -LiteralPath $config.connection -Raw | ConvertFrom-Json
+    $clientMode = if ($connectionData.transport) { $connectionData.transport } else { 'tls' }
+    if ($clientMode -cnotin @('tls','dcs-session') -or ($Transport -and $clientMode -cne $Transport)) {
+        throw 'The client connection profile and selected EW transport must agree.'
+    }
+    $clientMarker = Join-Path $profile 'Scripts\GrowlerNativePanel\transport'
+    $installedMode = if (Test-Path -LiteralPath $clientMarker) { [IO.File]::ReadAllText($clientMarker).Trim() } else { 'tls' }
+    if ($clientMode -cne $installedMode -and (Get-Process -Name DCS -ErrorAction SilentlyContinue)) {
+        throw 'Close DCS before switching EW transport.'
+    }
+    if ($clientMode -eq 'dcs-session' -and -not (Test-Path -LiteralPath (Split-Path -Parent $clientMarker))) {
+        throw 'Install the native panel before selecting dcs-session.'
+    }
     [void](Resolve-GrowlerPath (Join-Path (Split-Path -Parent $config.connection) 'native-panel.local.json') 'Native panel key')
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $account.Name
     $principal = New-ScheduledTaskPrincipal -UserId $account.User.Value -LogonType Interactive -RunLevel Limited
@@ -94,5 +137,9 @@ try {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
 }
 Register-ScheduledTask -TaskPath '\' -TaskName "Growler-DCS-$Role" -Action $taskAction -Trigger $trigger -Principal $principal -Settings $settings -Description "Growler $Role automation for $profile" -Force | Out-Null
+if ($Role -eq 'Server' -and (Test-Path -LiteralPath $hookFolder)) { Set-GrowlerTransport $transportPath 'tls' }
+if ($Role -eq 'Client' -and (Test-Path -LiteralPath (Split-Path -Parent $clientMarker))) {
+    Set-GrowlerTransport $clientMarker $clientMode
+}
 Start-ScheduledTask -TaskPath '\' -TaskName "Growler-DCS-$Role"
 Write-Output "Growler $Role automation installed. Launch DCS normally. Logs are alongside $configPath."

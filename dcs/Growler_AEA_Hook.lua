@@ -1,14 +1,33 @@
--- Growler EW SteamVR bridge for the DCS server user-hook environment.
--- Bound to loopback only. Public TLS termination is handled by server/bridge.py.
+-- Growler EW dispatch for the DCS server user-hook environment.
+-- Experimental session RPC or loopback TCP with external TLS termination.
 -- The client is never allowed to provide Lua code, a DCS player name, or a unit name.
 
-local okSocket, socket = pcall(require, "socket")
-if not okSocket then
-  log.write("GrowlerAEA", log.ERROR, "LuaSocket is unavailable; VR hook not started")
+local HOOK_DIR = lfs.writedir() .. [[Scripts\Hooks\]]
+local transportFile = io.open(HOOK_DIR .. "Growler_EW.transport", "r")
+local transport = "tls"
+if transportFile then
+  transport = transportFile:read("*l")
+  transportFile:close()
+end
+if transport ~= "tls" and transport ~= "dcs-session" then
+  log.write("GrowlerAEA", log.ERROR, "Invalid Growler EW transport configuration")
   return
 end
-
-local HOOK_DIR = lfs.writedir() .. [[Scripts\Hooks\]]
+local sessionMode = transport == "dcs-session"
+local socket
+if not sessionMode then
+  local ok
+  ok, socket = pcall(require, "socket")
+  if not ok then
+    log.write("GrowlerAEA", log.ERROR, "LuaSocket is unavailable; TLS hook not started")
+    return
+  end
+end
+local clock = sessionMode and DCS.getRealTime or (socket and socket.gettime)
+if type(clock) ~= "function" then
+  log.write("GrowlerAEA", log.ERROR, "EW transport clock unavailable")
+  return
+end
 local CONFIG_PATH = HOOK_DIR .. [[Growler_AEA_VR_Users.lua]]
 local LOCAL_HOST = "127.0.0.1"
 local LOCAL_PORT = 44322
@@ -54,6 +73,9 @@ end
 
 local pendingPairs = {}
 local clients = {}
+local sessions = {}
+local HELLO, REQUEST, REPLY = "GrowlerEWHelloV1", "GrowlerEWRequestV1", "GrowlerEWReplyV1"
+local nextSession = 0
 local sessionTokens = {}
 local pairedPlayers = {}
 local PAIR_TIMEOUT = 120
@@ -61,7 +83,7 @@ local AUTO_TIMEOUT = 8
 local AUTO_PROBE = "GrowlerMatchProbeV1"
 local AUTO_OFFER = "GrowlerMatchOfferV1"
 local rpcOk, rpc = pcall(require, "RPC")
-local autoAvailable = rpcOk and type(rpc) == "table" and type(rpc.method) == "table" and type(rpc.sendEvent) == "function"
+local autoAvailable = not sessionMode and rpcOk and type(rpc) == "table" and type(rpc.method) == "table" and type(rpc.sendEvent) == "function"
   and type(net.send_rpc_request) == "function" and type(net.get_server_id) == "function"
   and rpc.method[AUTO_PROBE] == nil
 local function isToken(value)
@@ -133,7 +155,7 @@ end
 
 -- Execute in the DO SCRIPT sandbox. Replies travel through DCS user events,
 -- not a_do_script's return value (which is empty on affected DCS versions).
-local function queueMissionRequest(client, state, sequence, expression, now, slotStatus)
+local function queueMissionRequest(client, state, sequence, expression, now, slotStatus, slotUnit, slotId, kind)
   nextMissionRequest = nextMissionRequest + 1
   -- DCS can coerce numeric-looking event strings ("1") into numbers. A prefix
   -- preserves the string type across the native mission-to-hook boundary.
@@ -142,6 +164,8 @@ local function queueMissionRequest(client, state, sequence, expression, now, slo
     client = client, state = state, sequence = sequence,
     deadline = now + MISSION_REPLY_TIMEOUT,
     diagnostic = client == nil, slotStatus = slotStatus,
+    missionGeneration = missionGeneration, slotRevision = slotRevisions[state.autoPlayer],
+    slotUnit = slotUnit, slotId = slotId, kind = kind,
   }
   pendingMissionRequests[requestId] = request
   state.pendingMissionRequest = requestId
@@ -209,9 +233,132 @@ return "GROWLER_DISPATCHED"
 end
 
 local function response(client, sequence, ok, payload)
+  if sessionMode then
+    local state = sessions[client]
+    return state and pcall(rpc.sendEvent, client, REPLY, 1, state.generation, sequence, ok, payload)
+  end
   local status = ok and "OK" or "ERROR"
   return sendLine(client, table.concat({ "RES", tostring(sequence), status,
     percentEncode(payload) }, "|"))
+end
+
+local actionValues = {
+  xmit="ON OFF", targeting="MANUAL", preset="OFFENSIVE BALANCED DEFENSIVE",
+  f10_markers="ON OFF", display="COMPACT FULL",
+  loadout="1xALQ99 2xALQ99 3xALQ99 2xALQ249 2xALQ249_1xALQ99", power="LOW NORM HIGH",
+  band="BOTH S-BAND X-BAND", offensive_bias="AUTO FORWARD LEFT RIGHT AFT",
+  defensive_sector="ANY FORWARD LEFT RIGHT AFT", messages="LOW NORM DEBUG",
+}
+local function validAction(action, value)
+  if action == "target" or action == "waypoint" then
+    return #value > 0 and #value <= 256 and not value:find("%z")
+  end
+  if action == "clear_targets" or action == "reset_defaults" then
+    return value == ""
+  end
+  local values = actionValues[action]
+  return values and value ~= "" and not value:find("%s")
+    and (" " .. values .. " "):find(" " .. value .. " ", 1, true) ~= nil
+end
+
+local function dispatchRequest(client, state, fields, now)
+  if fields[1] ~= "REQ" or not state.ucid or #fields < 3 then return false end
+  local sequence = tonumber(fields[2])
+  if not sequence or sequence <= state.lastSequence or sequence % 1 ~= 0 then return false end
+  if state.pendingMissionRequest then return false end
+  state.lastSequence = sequence
+  local kind = fields[3]
+  local minInterval = kind == "STATUS" and STATUS_INTERVAL
+    or kind == "TARGETS" and TARGETS_INTERVAL
+    or (kind == "MAP" or kind == "DLINK") and MAP_INTERVAL
+    or COMMAND_INTERVAL
+  local lastKey = kind == "STATUS" and "lastStatusAt"
+    or kind == "TARGETS" and "lastTargetsAt"
+    or kind == "MAP" and "lastMapAt"
+    or kind == "DLINK" and "lastDlinkAt"
+    or "lastCommandAt"
+  if state[lastKey] and now - state[lastKey] < minInterval then
+    return response(client, sequence, false, "Rate limited")
+  end
+  state[lastKey] = now
+
+  local playerName, slotUnit, slotId, playerId = playerNameForUcid(
+    state.ucid,state.autoPlayer or pairedPlayers[state.token],state.autoPlayer ~= nil)
+  if not playerName then
+    return response(client, sequence, false, "Pilot is not connected")
+  end
+  if state.autoPlayer and not slotUnit then
+    if kind == "STATUS" then
+      return response(client, sequence, true, '{"ready":false,"message":"Occupy an eligible Growler aircraft"}')
+    end
+    if kind == "TARGETS" then return response(client, sequence, true, '[]') end
+    if kind == "MAP" or kind == "DLINK" then return response(client, sequence, true, '{"available":false}') end
+    return response(client, sequence, false, "No server-confirmed aircraft")
+  end
+  local escapedPlayer = string.format("%q", playerName)
+  local slotArg = slotUnit and ("," .. string.format("%q",slotUnit)) or ""
+  local context = state.autoPlayer and table.concat({missionGeneration,slotRevisions[playerId] or 0,slotId}, ":")
+  if context and sessionMode then context = context .. ":" .. state.generation end
+  local expression
+
+  if kind == "STATUS" and #fields == 3 then
+    -- Advertise the limit enforced by this hook, even with an older mission adapter.
+    local prefix = '{"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    if context then prefix = prefix .. '"commandContext":"' .. context .. '",' end
+    expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
+      .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"
+  elseif kind == "TARGETS" and #fields == 3 then
+    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. slotArg .. ")"
+  elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
+    local page=0
+    local filter="ALL"
+    local rangeNm=100
+    if #fields==5 then
+      page=tonumber(fields[5])
+      local action=fields[4]
+      local ranged,limit=action:match("^(PAGE_?%u*)_R(%d+)$")
+      if ranged then action=ranged; rangeNm=tonumber(limit) end
+      filter=action=="PAGE" and "ALL" or action:match("^PAGE_(%u+)$")
+      if not ({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] or not ({[20]=true,[40]=true,[60]=true,[80]=true,[100]=true})[rangeNm] or not page or page%1~=0 or page<1 or page>1000 then
+        return response(client,sequence,false,"Invalid coordinate page")
+      end
+    end
+    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or ",nil,nil,nil") .. slotArg .. ") or "
+      .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
+  elseif kind == "DLINK" and #fields == 5 then
+    local scope=fields[4]
+    if (scope~="FLIGHT" and scope~="GLOBAL") or fields[5]~="" then
+      return response(client,sequence,false,"Invalid datalink scope")
+    end
+    expression = "(type(GROWLER_AEA_VR_API.dlink) == 'function' and GROWLER_AEA_VR_API.dlink("
+      .. escapedPlayer .. "," .. string.format("%q",scope) .. slotArg .. ") or "
+      .. string.format("%q",'{"available":false,"unsupported":true}') .. ")"
+  elseif kind == "SET" and (#fields == 5 or context and #fields == 6) then
+    if context and fields[6] ~= context then
+      return response(client, sequence, false, "Aircraft context changed")
+    end
+    local action = fields[4]
+    local value = fields[5]
+    if #action > 40 or #value > 256 then return false end
+    if sessionMode and not validAction(action, value) then
+      return response(client, sequence, false, "Invalid command")
+    end
+    expression = "GROWLER_AEA_VR_API.command(" .. escapedPlayer .. ","
+      .. string.format("%q", action) .. "," .. string.format("%q", value) .. slotArg .. ")"
+  else
+    return response(client, sequence, false, "Unsupported request")
+  end
+
+  if context then
+    local oldAdapter = kind == "TARGETS" and "[]" or
+      '{"ready":false,"available":false,"ok":false,"message":"Update Growler mission adapter for automatic matching"}'
+    expression = "(function() if GROWLER_AEA_VR_API.slotIdentityVersion ~= 1 then return "
+      .. string.format("%q",oldAdapter) .. " end; return " .. expression .. " end)()"
+  end
+  queueMissionRequest(client, state, sequence, expression, now, kind=="STATUS" and
+    ("playerId="..tostring(playerId).." slot="..tostring(slotId or "unavailable").." unit="..tostring(slotUnit or "unresolved")) or nil,
+    slotUnit, slotId, kind)
+  return true
 end
 
 local function handleRequest(client, state, line, now)
@@ -274,111 +421,100 @@ local function handleRequest(client, state, line, now)
     return sendLine(client, "AUTH_OK|1")
   end
 
-  if fields[1] ~= "REQ" or not state.ucid or #fields < 3 then return false end
-  local sequence = tonumber(fields[2])
-  if not sequence or sequence <= state.lastSequence or sequence % 1 ~= 0 then return false end
-  if state.pendingMissionRequest then return false end
-  state.lastSequence = sequence
-  local kind = fields[3]
-  local minInterval = kind == "STATUS" and STATUS_INTERVAL
-    or kind == "TARGETS" and TARGETS_INTERVAL
-    or (kind == "MAP" or kind == "DLINK") and MAP_INTERVAL
-    or COMMAND_INTERVAL
-  local lastKey = kind == "STATUS" and "lastStatusAt"
-    or kind == "TARGETS" and "lastTargetsAt"
-    or kind == "MAP" and "lastMapAt"
-    or kind == "DLINK" and "lastDlinkAt"
-    or "lastCommandAt"
-  if now - (state[lastKey] or 0) < minInterval then
-    return response(client, sequence, false, "Rate limited")
-  end
-  state[lastKey] = now
-
-  local playerName, slotUnit, slotId, playerId = playerNameForUcid(
-    state.ucid,state.autoPlayer or pairedPlayers[state.token],state.autoPlayer ~= nil)
-  if not playerName then
-    return response(client, sequence, false, "Pilot is not connected")
-  end
-  if state.autoPlayer and not slotUnit then
-    if kind == "STATUS" then
-      return response(client, sequence, true, '{"ready":false,"message":"Occupy an eligible Growler aircraft"}')
-    end
-    if kind == "TARGETS" then return response(client, sequence, true, '[]') end
-    if kind == "MAP" or kind == "DLINK" then return response(client, sequence, true, '{"available":false}') end
-    return response(client, sequence, false, "No server-confirmed aircraft")
-  end
-  local escapedPlayer = string.format("%q", playerName)
-  local slotArg = slotUnit and ("," .. string.format("%q",slotUnit)) or ""
-  local context = state.autoPlayer and table.concat({missionGeneration,slotRevisions[playerId] or 0,slotId}, ":")
-  local expression
-
-  if kind == "STATUS" and #fields == 3 then
-    -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
-    if context then prefix = prefix .. '"commandContext":"' .. context .. '",' end
-    expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
-      .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"
-  elseif kind == "TARGETS" and #fields == 3 then
-    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. slotArg .. ")"
-  elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
-    local page=0
-    local filter="ALL"
-    local rangeNm=100
-    if #fields==5 then
-      page=tonumber(percentDecode(fields[5]))
-      local action=percentDecode(fields[4])
-      local ranged,limit=action:match("^(PAGE_?%u*)_R(%d+)$")
-      if ranged then action=ranged; rangeNm=tonumber(limit) end
-      filter=action=="PAGE" and "ALL" or action:match("^PAGE_(%u+)$")
-      if not ({ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true})[filter] or not ({[20]=true,[40]=true,[60]=true,[80]=true,[100]=true})[rangeNm] or not page or page%1~=0 or page<1 or page>1000 then
-        return response(client,sequence,false,"Invalid coordinate page")
-      end
-    end
-    expression = "(type(GROWLER_AEA_VR_API.map) == \"function\" and GROWLER_AEA_VR_API.map(" .. escapedPlayer .. (page>0 and (","..tostring(page)..","..string.format("%q",filter)..","..tostring(rangeNm)) or ",nil,nil,nil") .. slotArg .. ") or "
-      .. string.format("%q", '{"available":false,"unsupported":true,"message":"Update server mission adapter for tactical MAP"}') .. ")"
-  elseif kind == "DLINK" and #fields == 5 then
-    local scope=percentDecode(fields[4])
-    if (scope~="FLIGHT" and scope~="GLOBAL") or fields[5]~="" then
-      return response(client,sequence,false,"Invalid datalink scope")
-    end
-    expression = "(type(GROWLER_AEA_VR_API.dlink) == 'function' and GROWLER_AEA_VR_API.dlink("
-      .. escapedPlayer .. "," .. string.format("%q",scope) .. slotArg .. ") or "
-      .. string.format("%q",'{"available":false,"unsupported":true}') .. ")"
-  elseif kind == "SET" and (#fields == 5 or context and #fields == 6) then
-    if context and fields[6] ~= context then
-      return response(client, sequence, false, "Aircraft context changed")
-    end
-    local action = percentDecode(fields[4])
-    local value = percentDecode(fields[5])
-    if #action > 40 or #value > 256 then return false end
-    expression = "GROWLER_AEA_VR_API.command(" .. escapedPlayer .. ","
-      .. string.format("%q", action) .. "," .. string.format("%q", value) .. slotArg .. ")"
-  else
-    return response(client, sequence, false, "Unsupported request")
-  end
-
-  if context then
-    local oldAdapter = kind == "TARGETS" and "[]" or
-      '{"ready":false,"available":false,"ok":false,"message":"Update Growler mission adapter for automatic matching"}'
-    expression = "(function() if GROWLER_AEA_VR_API.slotIdentityVersion ~= 1 then return "
-      .. string.format("%q",oldAdapter) .. " end; return " .. expression .. " end)()"
-  end
-  queueMissionRequest(client, state, sequence, expression, now, kind=="STATUS" and
-    ("playerId="..tostring(playerId).." slot="..tostring(slotId or "unavailable").." unit="..tostring(slotUnit or "unresolved")) or nil)
-  return true
+  if fields[4] then fields[4] = percentDecode(fields[4]) end
+  if fields[5] then fields[5] = percentDecode(fields[5]) end
+  return dispatchRequest(client, state, fields, now)
 end
 
-local listener, bindErr = socket.bind(LOCAL_HOST, LOCAL_PORT)
-if not listener then
-  log.write("GrowlerAEA", log.ERROR, "Could not bind local VR bridge: " .. tostring(bindErr))
-  return
+local listener
+if not sessionMode then
+  local bindErr
+  listener, bindErr = socket.bind(LOCAL_HOST, LOCAL_PORT)
+  if not listener then
+    log.write("GrowlerAEA", log.ERROR, "Could not bind local VR bridge: " .. tostring(bindErr))
+    return
+  end
+  listener:settimeout(0)
 end
-listener:settimeout(0)
+
+local function cancelSession(playerId)
+  local state = sessions[playerId]
+  if state and state.pendingMissionRequest then
+    pendingMissionRequests[state.pendingMissionRequest] = nil
+    state.pendingMissionRequest = nil
+  end
+end
+
+if sessionMode then
+  if not rpcOk or type(rpc) ~= "table" or type(rpc.method) ~= "table" or type(rpc.sendEvent) ~= "function"
+    or type(net.get_server_id) ~= "function" or type(net.send_rpc_request) ~= "function"
+    or rpc.method[HELLO] ~= nil or rpc.method[REQUEST] ~= nil then
+    log.write("GrowlerAEA", log.ERROR, "DCS session RPC unavailable or names already registered")
+    return
+  end
+  local function player(sender)
+    if not DCS.isServer() or type(sender) ~= "number" or sender == net.get_server_id() then return end
+    local info = net.get_player_info(sender)
+    if info and type(info.ucid) == "string" and info.ucid ~= "" then return info end
+  end
+  rpc.method[HELLO] = function(sender, version, challenge)
+    if version ~= 1 or not isToken(challenge) then return end
+    local info = player(sender)
+    if not info then return end
+    local old = sessions[sender]
+    local now = clock()
+    if old and now - old.helloAt < 1 then return end
+    if old and old.challenge == challenge then
+      old.helloAt = now
+      pcall(rpc.sendEvent, sender, REPLY, 1, challenge, 0, true, old.generation)
+      return
+    end
+    if not old then
+      local count = 0
+      for _, state in pairs(sessions) do count = count + 1 end
+      if count >= MAX_CLIENTS then return end
+    end
+    cancelSession(sender)
+    nextSession = nextSession + 1
+    local generation = "g" .. nextSession .. "-" .. challenge
+    sessions[sender] = {generation=generation, challenge=challenge, helloAt=now, activity=now,
+      ucid=info.ucid, autoPlayer=sender, lastSequence=0}
+    if not old then log.write("GrowlerAEA", log.INFO, "DCS EW session v1 negotiated") end
+    pcall(rpc.sendEvent, sender, REPLY, 1, challenge, 0, true, generation)
+  end
+  rpc.method[REQUEST] = function(sender, version, generation, id, kind, action, value, context)
+    if version ~= 1 or type(sender) ~= "number" or type(generation) ~= "string" or #generation > 64
+      or type(id) ~= "number" or id < 1 or id > 2147483647 or id % 1 ~= 0
+      or type(kind) ~= "string" or #kind > 7 or type(action) ~= "string" or #action > 40
+      or type(value) ~= "string" or #value > 256 or type(context) ~= "string" or #context > 128
+      or (kind ~= "SET" and context ~= "") then return end
+    local state = sessions[sender]
+    local info = state and player(sender)
+    if not info or info.ucid ~= state.ucid or state.generation ~= generation or id <= state.lastSequence then return end
+    local now = clock()
+    state.activity = now
+    if state.pendingMissionRequest then
+      state.lastSequence = id
+      return
+    end
+    local fields = {"REQ", id, kind}
+    if kind == "SET" then
+      fields[4], fields[5], fields[6] = action, value, context
+    elseif kind == "DLINK" or (kind == "MAP" and action ~= "") then
+      fields[4], fields[5] = action, value
+    elseif action ~= "" or value ~= "" or not ({STATUS=true,TARGETS=true,MAP=true})[kind] then
+      state.lastSequence = id
+      return
+    end
+    dispatchRequest(sender, state, fields, now)
+  end
+  log.write("GrowlerAEA", log.INFO, "Experimental DCS session EW RPC handlers registered")
+end
 
 if autoAvailable then
   rpc.method[AUTO_PROBE] = function(sender, id)
     if not DCS.isServer() or not isToken(id) or sender == net.get_server_id() then return end
-    local now, candidate = socket.gettime()
+    local now, candidate = clock()
     for _, state in pairs(clients) do
       local match = state.match
       if match and match.id == id and match.expires >= now then
@@ -395,9 +531,9 @@ if autoAvailable then
   end
   log.write("GrowlerAEA", log.INFO, "Automatic pilot matching RPC handler registered")
 end
-log.write("GrowlerAEA", log.INFO,
+if listener then log.write("GrowlerAEA", log.INFO,
   string.format("VR hook listening on %s:%d with %d pilot credentials", LOCAL_HOST,
-    LOCAL_PORT, (function() local n=0 for _ in pairs(tokenToUcid) do n=n+1 end return n end)()))
+    LOCAL_PORT, (function() local n=0 for _ in pairs(tokenToUcid) do n=n+1 end return n end)())) end
 log.write("GrowlerAEA", log.INFO, "Mission bridge: a_do_script commands / user-event replies (v1)")
 log.write("GrowlerAEA", log.INFO, "Startup diagnostics v2 enabled (server-only; no pilot needed)")
 
@@ -405,15 +541,16 @@ local GrowlerAeaVrHook = {}
 
 function GrowlerAeaVrHook.onGameEvent(...)
   local event, tag, requestId, ok, payload = ...
-  if event=="change_slot" then
+  if event=="change_slot" and type(tag)=="number" then
     local playerId,slot=tag,tonumber(requestId)
+    cancelSession(playerId)
     local info=net.get_player_info(playerId)
     occupiedSlots[playerId]=info and slot and slot>0 and {ucid=info.ucid,slot=slot} or nil
     if playerId then slotRevisions[playerId]=(slotRevisions[playerId] or 0)+1 end
     return
   end
   -- Sample argument types only: never log event payloads or pilot credentials.
-  if socket.gettime() <= diagnosticWatchUntil and diagnosticEventSamples < 4 then
+  if clock() <= diagnosticWatchUntil and diagnosticEventSamples < 4 then
     local relevant = event == "user_event"
     local types = {}
     for i = 1, math.min(select("#", ...), 10) do
@@ -429,14 +566,14 @@ function GrowlerAeaVrHook.onGameEvent(...)
     end
   end
   if event == "user_event" and tag == MISSION_PROBE_EVENT
-    and socket.gettime() <= diagnosticWatchUntil then
+    and clock() <= diagnosticWatchUntil then
     log.write("GrowlerAEA", log.INFO, "Diagnostic: fixed scalar user event received by hook")
     return
   end
   if event ~= "user_event" or tag ~= MISSION_EVENT then return end
   if type(requestId) ~= "string" then return end
   local request = pendingMissionRequests[requestId]
-  if not request or request.result or socket.gettime() > request.deadline then return end
+  if not request or request.result or clock() > request.deadline then return end
   if type(ok) ~= "boolean" or type(payload) ~= "string" then return end
   if #payload > MAX_MISSION_PAYLOAD then return end
   if ok and not payload:match("^%s*[%[{]") then return end
@@ -451,7 +588,9 @@ local function flushMissionReplies(now)
   for requestId, request in pairs(pendingMissionRequests) do
     local result = request.result
     if not result and now >= request.deadline then
-      result = { ok = false, payload = "Mission reply timed out; check userEvent support and mission script" }
+      result = { ok = false, payload = sessionMode and request.kind == "SET"
+        and "Command outcome unknown; refreshing status"
+        or "Mission reply timed out; check userEvent support and mission script" }
       log.write("GrowlerAEA", log.ERROR, "Mission reply timed out; no correlated user event received")
     end
     if result then
@@ -461,7 +600,13 @@ local function flushMissionReplies(now)
         log.write("GrowlerAEA", result.ok and log.INFO or log.ERROR,
           result.ok and "Mission sandbox/API round trip verified"
             or "Mission sandbox/API self-test failed; check mission script and userEvent support")
-      elseif clients[request.client] == request.state then
+      elseif clients[request.client] == request.state or sessions[request.client] == request.state then
+        local valid = true
+        if sessionMode then
+          local _, unit, slot = playerNameForUcid(request.state.ucid, request.client, true)
+          valid = request.missionGeneration == missionGeneration
+            and request.slotRevision == slotRevisions[request.client] and unit == request.slotUnit and slot == request.slotId
+        end
         if request.slotStatus and result.ok and type(net.json2lua)=="function" then
           local decoded,status=pcall(net.json2lua,result.payload)
           if decoded and type(status)=="table" then
@@ -473,8 +618,8 @@ local function flushMissionReplies(now)
             request.state.slotIssue=issue
           end
         end
-        if not response(request.client, request.sequence, result.ok, result.payload) then
-          closeClient(request.client, clients)
+        if valid and not response(request.client, request.sequence, result.ok, result.payload) then
+          if not sessionMode then closeClient(request.client, clients) end
         end
       end
     end
@@ -491,6 +636,7 @@ function GrowlerAeaVrHook.onPlayerTryChangeSlot(playerId, side, slotId)
 end
 
 function GrowlerAeaVrHook.onPlayerChangeSlot(playerId)
+  cancelSession(playerId)
   slotRevisions[playerId]=(slotRevisions[playerId] or 0)+1
   local requested=requestedSlots[playerId]
   requestedSlots[playerId]=nil
@@ -514,6 +660,8 @@ local function revokePairing(playerId)
 end
 
 local function resetPlayer(playerId)
+  cancelSession(playerId)
+  sessions[playerId] = nil
   occupiedSlots[playerId]=nil
   requestedSlots[playerId]=nil
   slotRevisions[playerId]=nil
@@ -530,26 +678,28 @@ GrowlerAeaVrHook.onPlayerConnect = resetPlayer
 
 function GrowlerAeaVrHook.onSimulationStop()
   missionGeneration=missionGeneration+1
+  for playerId in pairs(sessions) do cancelSession(playerId) end
+  sessions = {}
   occupiedSlots={}
   requestedSlots={}
   missionProbeAt = nil
   for _, request in pairs(pendingMissionRequests) do
     request.result = { ok = false, payload = "Mission stopped" }
   end
-  flushMissionReplies(socket.gettime())
+  flushMissionReplies(clock())
   missionChannelVerified = false
 end
 
 function GrowlerAeaVrHook.onSimulationStart()
-  missionProbeAt = socket.gettime() + 12
+  missionProbeAt = clock() + 12
 end
 
 function GrowlerAeaVrHook.onPlayerTrySendChat(playerId, message, to)
-  if type(message) ~= "string" or not message:match("^/growler%s") then return end
+  if sessionMode or type(message) ~= "string" or not message:match("^/growler%s") then return end
   local code = message:match("^/growler%s+(%x+)%s*$")
   local pending = code and pendingPairs[code:lower()]
   local info = net.get_player_info(playerId)
-  if pending and pending.expires >= socket.gettime() and info and info.ucid then
+  if pending and pending.expires >= clock() and info and info.ucid then
     -- Use DCS's authenticated sender identity, never an identity supplied over TCP.
     revokePairing(playerId)
     tokenToUcid[pending.token] = info.ucid
@@ -564,11 +714,21 @@ function GrowlerAeaVrHook.onPlayerTrySendChat(playerId, message, to)
 end
 
 local function pumpClients()
-  flushMissionReplies(socket.gettime())
-  if missionProbeAt and socket.gettime() >= missionProbeAt then
+  flushMissionReplies(clock())
+  if missionProbeAt and clock() >= missionProbeAt then
     missionProbeAt = nil
     queueMissionRequest(nil, {}, 0,
-      'GROWLER_AEA_VR_API.status("__growler_bridge_selftest_no_pilot__")', socket.gettime())
+      'GROWLER_AEA_VR_API.status("__growler_bridge_selftest_no_pilot__")', clock())
+  end
+  if sessionMode then
+    local now = clock()
+    for playerId, state in pairs(sessions) do
+      if now - state.activity > CLIENT_IDLE_TIMEOUT then
+        cancelSession(playerId)
+        sessions[playerId] = nil
+      end
+    end
+    return
   end
   local accepted = listener:accept()
   if accepted then
@@ -576,12 +736,12 @@ local function pumpClients()
       accepted:close()
     else
       accepted:settimeout(0)
-      local acceptedAt = socket.gettime()
+      local acceptedAt = clock()
       clients[accepted] = { buffer = "", connectedAt = acceptedAt, lastActivityAt = acceptedAt }
     end
   end
 
-  local now = socket.gettime()
+  local now = clock()
   for client, state in pairs(clients) do
     local ok, keep = pcall(function()
       local chunk, err, partial = client:receive(4096)
@@ -610,14 +770,14 @@ local function pumpClients()
       closeClient(client, clients)
     end
   end
-  flushMissionReplies(socket.gettime())
+  flushMissionReplies(clock())
 end
 
 local lastFrameErrorAt = 0
 function GrowlerAeaVrHook:onSimulationFrame()
   local ok, err = pcall(pumpClients)
   if not ok then
-    local now = socket.gettime()
+    local now = clock()
     if now - lastFrameErrorAt >= 5 then
       log.write("GrowlerAEA", log.ERROR, "VR bridge frame error: " .. tostring(err))
       lastFrameErrorAt = now

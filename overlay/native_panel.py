@@ -1,4 +1,4 @@
-"""Windowless relay between DCS native widgets and the existing TLS worker.
+"""Windowless relay between DCS native widgets and the EW worker.
 
 This process neither creates a window nor installs input hooks. DCS owns all
 mouse hit testing and drawing; the relay carries state and named actions only.
@@ -18,6 +18,7 @@ import time
 from .settings import load_settings
 from .jet_transfer import JetTransfer
 from .pilot_match import PilotMatch
+from .session_transport import SessionChannel
 
 LOG = logging.getLogger(__name__)
 
@@ -39,11 +40,12 @@ VALUES = {
 class NativePanelRelay:
     PORT = 44324
 
-    def __init__(self, worker, token, port=PORT, *, pilot_match=None):
+    def __init__(self, worker, token, port=PORT, *, pilot_match=None, session_channel=None):
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
         self.worker, self.token = worker, token
         self.pilot_match = pilot_match
+        self.session_channel = session_channel
         self.connected = False
         self.status, self.targets = {}, []
         self.message = "Waiting for authenticated server connection"
@@ -92,6 +94,8 @@ class NativePanelRelay:
                     or status.get("commandContext") != self.status.get("commandContext")
                     or not status.get("ready")):
                 self._manual_requested = False
+                if self.session_channel and self.status:
+                    self.targets = []
                 self.jet.cancel()
                 self._map = {"available": False, "message": "Waiting for this aircraft's tactical positions"}
                 self._map_time = 0.0
@@ -155,7 +159,8 @@ class NativePanelRelay:
                 self._dlink = {}
 
     def handle(self, raw, address):
-        if address[0] != "127.0.0.1" or len(raw) > 4096:
+        limit = 16384 if self.session_channel else 4096
+        if address[0] != "127.0.0.1" or len(raw) > limit:
             return None
         try:
             req = json.loads(raw)
@@ -166,7 +171,7 @@ class NativePanelRelay:
         if not req["token"].isascii() or not hmac.compare_digest(req["token"], self.token):
             return None
         seq, session = req.get("id"), req.get("session")
-        if (req.get("v") != 1 or type(seq) is not int or not 1 <= seq <= 2**31 - 1
+        if (type(req.get("v")) is not int or req["v"] != 1 or type(seq) is not int or not 1 <= seq <= 2**31 - 1
                 or not isinstance(session, str) or not 1 <= len(session) <= 64):
             return None
         scope = req.get("dlink_scope")
@@ -174,7 +179,11 @@ class NativePanelRelay:
             scope = "OFF"
         with self._lock:
             pilot_match = self.pilot_match
+            channel = self.session_channel
+            if channel and not channel.observe(req, address):
+                return None
             probe = pilot_match.observe(req, address) if pilot_match else None
+            identity_source = channel or pilot_match
             if "dlink_scope" in req:
                 self.worker.set_dlink_scope(scope)
             if req.get("map_visible") is True:
@@ -196,10 +205,10 @@ class NativePanelRelay:
                         "GUI creation failed: " + report[1] if report[1] else "GUI initializing")
                     LOG.info("DCS native hook: %s", detail)
             fresh = (self.connected and time.monotonic() - self._state_time <= 4.0
-                     and (not pilot_match or pilot_match.belongs_to(self.worker.match_identity, req, address)))
+                     and (not identity_source or identity_source.belongs_to(self.worker.match_identity, req, address)))
             ready = bool(fresh and self.status.get("ready"))
-            context = self.status.get("commandContext", "") if pilot_match else ""
-            command_ready = ready and (not pilot_match or bool(context and req.get("command_context") == context))
+            context = self.status.get("commandContext", "") if identity_source else ""
+            command_ready = ready and (not identity_source or bool(context and req.get("command_context") == context))
             accepted = None
             if req.get("kind") in ("jet_send", "jet_cancel"):
                 key = (address, session)
@@ -268,6 +277,9 @@ class NativePanelRelay:
             if probe:
                 response["match_id"] = probe
                 response["match_endpoint"] = pilot_match.endpoint
+            if channel:
+                response["ew_token"] = self.token
+                response["ew_request"] = channel.outbound(req, address)
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             if len(encoded) > 60000 and response["dlink"]:
                 response["dlink"] = {}
@@ -286,7 +298,7 @@ class NativePanelRelay:
             self._map_wanted_at = 0.0
         for _ in range(32):
             try:
-                raw, address = self._socket.recvfrom(4097)
+                raw, address = self._socket.recvfrom(65535)
             except (BlockingIOError, ConnectionResetError):
                 break
             response = self.handle(raw, address)
@@ -313,9 +325,12 @@ def run(settings, config, *, stop_event=None):
     app = QCoreApplication(sys.argv[:1])
     worker = NetworkWorker(settings)
     try:
-        worker.pilot_match = PilotMatch(settings.get("dcs_endpoint"))
+        if settings.get("transport") == "dcs-session":
+            worker.session_channel = SessionChannel()
+        else:
+            worker.pilot_match = PilotMatch(settings.get("dcs_endpoint"))
         relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"],
-                                 pilot_match=worker.pilot_match)
+                                 pilot_match=worker.pilot_match, session_channel=worker.session_channel)
     except (ValueError, KeyError, OSError) as exc:
         LOG.error("Native panel setup: %s", exc)
         return 2

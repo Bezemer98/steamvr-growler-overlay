@@ -89,6 +89,14 @@ class Supervisor:
             self.report(f"Started owned {self.role} runtime for DCS PID {identity[0]}")
 
 
+def server_bridge_enabled(config):
+    marker = Path(config["dcs_profile"]) / "Scripts" / "Hooks" / "Growler_EW.transport"
+    try:
+        return marker.read_text(encoding="ascii").strip() == "tls"
+    except FileNotFoundError:
+        return True  # Existing TLS installations have no marker.
+
+
 def run_child(config, job):
     join_child_job(job)
     stop = threading.Event()
@@ -102,6 +110,8 @@ def run_child(config, job):
 
     threading.Thread(target=watch_parent, daemon=True).start()
     if config["role"] == "server":
+        if not server_bridge_enabled(config):
+            return
         from server.bridge import main as bridge
 
         bridge(["--cert", config["certificate"], "--key", config["private_key"]], stop_event=stop)
@@ -121,6 +131,9 @@ def supervise(config, path):
         LOG.info("Supervising %s for Saved Games profile %s", config["dcs_executable"], config["dcs_profile"])
         try:
             while not stop_file.exists():
+                if config["role"] == "server" and not server_bridge_enabled(config):
+                    LOG.info("Growler TLS bridge disabled by the server EW transport selection")
+                    break
                 try:
                     instances = find_instances(config)
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:

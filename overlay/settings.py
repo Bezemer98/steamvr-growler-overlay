@@ -6,6 +6,11 @@ import secrets
 
 def load_settings(path: Path) -> dict:
     settings = json.loads(path.read_text(encoding="utf-8"))
+    transport = settings.get("transport", "tls")
+    if transport == "dcs-session":
+        return settings
+    if transport != "tls":
+        raise ValueError(f"Invalid transport in {path}")
     if not settings.get("host"):
         raise ValueError(f"Missing 'host' in {path}")
     if not settings.get("token"):

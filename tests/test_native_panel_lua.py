@@ -110,8 +110,51 @@ class NativePanelLuaTests(unittest.TestCase):
             error('Control missing: '..action..'/'..value)
           end
         ''')
-        self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
+        self.load_hook()
         self.lua.execute('hook.onSimulationStart(); hook.onSimulationFrame()')
+
+    def load_hook(self):
+        self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
+
+    def test_session_rpc_validates_local_key_and_current_server_sender(self):
+        self.lua.execute("""
+          local openKey=io.open
+          io.open=function(path)
+            if path:sub(-9)=='transport' then
+              return {read=function() return 'dcs-session' end,close=function() end}
+            end
+            return openKey(path)
+          end
+          serverEndpoint='198.51.100.1:10308'
+        """)
+        self.load_hook()
+        self.lua.execute("hook.onSimulationStart(); hook.onSimulationFrame()")
+        self.lua.globals().session = self.requests[-1]["session"]
+        self.lua.globals().reply_id = self.requests[-1]["id"]
+        self.lua.execute("""
+          challenge=string.rep('b',32)
+          reply=package.loaded.RPC.method.GrowlerEWReplyV1
+          response={v=1,session=session,id=reply_id,status={},targets={},
+                    ew_request={id=0,ticket=challenge}}
+          incoming={'bad-key'}; hook.onSimulationFrame()
+          assert(#rpcEvents==0)
+          response.ew_token=string.rep('a',64)
+          incoming={'valid'}; hook.onSimulationFrame()
+          assert(#rpcEvents==1 and rpcEvents[1].name=='GrowlerEWHelloV1' and rpcEvents[1].to==1)
+          reply(3,1,challenge,0,true,'foreign')
+          reply(1,1,'old-challenge',0,true,'stale')
+          now=now+0.3; hook.onSimulationFrame()
+        """)
+        self.assertNotIn("ew_reply", self.requests[-1])
+        self.lua.execute("""
+          reply(1,1,challenge,0,true,'g1-'..challenge)
+          now=now+0.3; hook.onSimulationFrame()
+        """)
+        self.assertEqual(dict(self.requests[-1]["ew_reply"]), {
+            "ticket": "b"*32, "ok": True, "payload": "g1-"+"b"*32})
+        self.lua.execute("hook.onNetDisconnect(); reply(1,1,challenge,0,true,'late')")
+        self.assertNotIn("ew_reply", self.requests[-1])
+        self.assertFalse(self.requests[-1]["ew_active"])
 
     def test_rpc_probe_only_targets_configured_endpoint_and_ignores_foreign_offers(self):
         self.lua.globals().session = self.requests[-1]['session']

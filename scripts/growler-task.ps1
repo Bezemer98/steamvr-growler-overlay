@@ -41,3 +41,14 @@ function Resume-GrowlerTask($Task) {
     Enable-ScheduledTask -InputObject $Task | Out-Null
     Start-ScheduledTask -InputObject $Task
 }
+
+function Set-GrowlerTransport([string]$Path, [string]$Transport) {
+    $temporary = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary, $Transport, [Text.Encoding]::ASCII)
+        if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $Path) }
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+    }
+}

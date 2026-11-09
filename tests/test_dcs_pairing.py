@@ -95,8 +95,11 @@ class PairingTests(unittest.TestCase):
             return client.out[#client.out]
           end
         ''')
-        self.lua.execute(Path("dcs/Growler_AEA_Hook.lua").read_text(encoding="utf-8"))
+        self.load_hook()
         self.globals = self.lua.globals()
+
+    def load_hook(self):
+        self.lua.execute(Path("dcs/Growler_AEA_Hook.lua").read_text(encoding="utf-8"))
 
     def pair(self, player, token, code):
         client = self.globals.newClient()

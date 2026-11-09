@@ -9,6 +9,7 @@ import time
 from PySide6.QtCore import QThread, Signal
 
 from .protocol import BridgeClient, BridgeError
+from .session_transport import DcsSessionClient
 
 
 class NetworkWorker(QThread):
@@ -31,8 +32,9 @@ class NetworkWorker(QThread):
         self._connected = False
         self._command_lock = threading.Lock()
         self.pilot_match = None
+        self.session_channel = None
         self.match_identity = None
-        self._active_client: BridgeClient | None = None
+        self._active_client: BridgeClient | DcsSessionClient | None = None
         self._map_enabled = False
         self._map_request = (0, "ALL")
         self._map_range = 100
@@ -54,7 +56,7 @@ class NetworkWorker(QThread):
 
     def submit(self, action: str, value: str = "", command_context: str = "") -> bool:
         with self._command_lock:
-            if not self._connected or (self.pilot_match and not command_context):
+            if not self._connected or ((self.pilot_match or self.session_channel) and not command_context):
                 return False
             try:
                 self._commands.put_nowait((action, value, command_context))
@@ -80,7 +82,7 @@ class NetworkWorker(QThread):
 
     def run(self) -> None:
         while not self._stopping:
-            client = BridgeClient(
+            client = DcsSessionClient(self.session_channel) if self.session_channel else BridgeClient(
                 host=self.settings["host"],
                 port=self.settings.get("port", 44321),
                 token=self.settings["token"],
@@ -97,8 +99,10 @@ class NetworkWorker(QThread):
                     self.match_identity = identity
                 else:
                     client.connect()
+                    if self.session_channel:
+                        self.match_identity = client.identity
                 self._connected = True
-                self.link_changed.emit(True, "Authenticated")
+                self.link_changed.emit(True, "DCS EW session connected" if self.session_channel else "Authenticated")
                 next_status = 0.0
                 next_targets = 0.0
                 next_map = 0.0
@@ -115,6 +119,8 @@ class NetworkWorker(QThread):
                 while not self._stopping:
                     if self.pilot_match:
                         self.pilot_match.check(identity)
+                    elif self.session_channel:
+                        client.check()
                     action, value, context = "", "", ""
                     if time.monotonic() >= next_command:
                         try:

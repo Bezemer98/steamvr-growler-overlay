@@ -14,11 +14,19 @@ if (Get-Process -Name DCS -ErrorAction SilentlyContinue) {
   throw 'Close DCS on the VR PC before installing the native panel.'
 }
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'growler-task.ps1')
 $DcsProfile = (Resolve-Path -LiteralPath $DcsProfile).ProviderPath
 $configFolder = if ($Connection) {
   Split-Path -Parent (Resolve-Path -LiteralPath $Connection).ProviderPath
 } elseif ($RelayConfigFolder) { $RelayConfigFolder } else { Join-Path $projectRoot 'config' }
 if ($Connection -and $RelayConfigFolder) { throw 'Specify either -Connection or -RelayConfigFolder.' }
+$selectedConnection = if ($Connection) { $Connection } else { Join-Path $configFolder 'connection.lan.json' }
+$transport = 'tls'
+if (Test-Path -LiteralPath $selectedConnection -PathType Leaf) {
+  $connectionData = Get-Content -LiteralPath $selectedConnection -Raw | ConvertFrom-Json
+  if ($connectionData.transport) { $transport = $connectionData.transport }
+}
+if ($transport -cnotin @('tls','dcs-session')) { throw 'Invalid client EW transport.' }
 $managedConfig = Join-Path $projectRoot 'config\growler-client.local.json'
 if (Test-Path -LiteralPath $managedConfig) {
   $previous = Get-Content -LiteralPath $managedConfig -Raw | ConvertFrom-Json
@@ -95,9 +103,9 @@ New-Item -ItemType Directory -Path $configFolder -Force | Out-Null
 @{token=$nativeToken} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $configFolder 'native-panel.local.json') -Encoding UTF8
 Write-Output ('Native DCS panel installed in: ' + $DcsProfile)
 if ($DcsExecutable) {
-  if (-not $Connection) { $Connection = Join-Path $configFolder 'connection.lan.json' }
-  & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Client -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Connection $Connection
+  & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Client -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Connection $selectedConnection -Transport $transport
 } else {
+  Set-GrowlerTransport (Join-Path $panelFolder 'transport') $transport
   Write-Output 'Hook files installed. Supply -DcsExecutable to also register automatic relay startup.'
 }
 Write-Output 'In DCS: Ctrl+Shift+J shows/hides the native panel. Use the normal DCS mouse.'

@@ -1,0 +1,85 @@
+# Experimental DCS session transport
+
+The native Growler panel can carry EW operations inside its current DCS
+multiplayer session. Its local relay still binds UDP 44324 on `127.0.0.1`.
+Session mode uses the server's existing DCS game listener and disables both
+Growler TCP listeners. Live 4G acceptance is pending. Existing TLS installs
+remain the default unless the operator explicitly selects session mode.
+
+## Read-only feasibility test
+
+Copy `dcs/Growler_EWSessionProbe.lua` into the dedicated server's
+`Saved Games\DCS.release_server\Scripts\Hooks`. On the client run `install.bat`
+from the extracted repository to copy the same hook into the default DCS
+profile. Use `install.bat probe "C:\path\to\profile"` for another profile.
+Restart both applications. Join from the 4G hotspot with the home LAN and
+VPN disconnected. Stay joined for 40 seconds. The client sends a short
+Unicode/escaping sample, a 4096-byte sample and a 4096-byte escaping-heavy
+sample, twice each. The log records RPC envelope sizes, payload matches,
+round-trip times, timeouts and late replies. Repeat during a mission restart,
+after reconnecting and on a server without the probe.
+
+Collect the `GrowlerEWProbe` lines from both `Logs\dcs.log` files and the
+installed DCS versions. Keep host addresses, player identifiers and
+credentials out of published evidence. Remove the temporary probe hook
+from both profiles after measuring it.
+
+## Server migration
+
+1. Record the existing DCS profile, game port, mission, hook hashes and
+   Growler task registration. Stop DCS and the project-owned manual TLS
+   bridge, if one was started manually.
+2. In the server checkout run:
+
+   ```powershell
+   .\scripts\update-dcs-server.ps1 -SkipPull -Transport dcs-session -Mission 'C:\path\to\test.miz'
+   ```
+
+   Pass `-DcsProfile` if the server uses a different profile. The updater backs
+   up the hook and optional mission archive. The installer stops and disables
+   only the server task owned by that checkout and profile. It writes the
+   mode atomically to `Scripts\Hooks\Growler_EW.transport`, shared by the hook
+   and server supervisor. Session mode needs no server Python runtime, TLS
+   certificate or LuaSocket.
+3. Remove the old router forwarding and Windows firewall allowance for
+   TCP 44321 if you previously created them. Preserve the existing DCS game
+   port and independently configured integrations.
+4. Launch DCS Server normally. Check `dcs.log` for
+   `Experimental DCS session EW RPC handlers registered` and
+   `Mission sandbox/API round trip verified`. Confirm that TCP 44321 and
+   44322 have no listeners while DCS is running:
+
+   ```powershell
+   Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 44321,44322 }
+   ```
+
+## Client installation
+
+Build with `python scripts/package-vr-client.py` and extract
+`dist\Growler-VR-client-Session-Experimental.zip` on the client. Close DCS and
+run `install.bat native` for a default Eagle Dynamics installation and default
+Saved Games profile. It prepares the Python environment, installs the hooks
+and local cockpit exporter, and registers the client relay. See the
+[client install guide](CLIENT-INSTALL.md) for a custom executable or profile.
+The `config/connection.session.json` profile selects session transport
+without a separate EW address or pilot credential.
+
+Join the test server and press **Ctrl+Shift+J**. Check spectator controls,
+enter an eligible aircraft and confirm **READY**. Test one deliberate
+non-transmitting setting change and check authoritative status. Exercise
+emitters and coordinate pages, HSD, flight/global DLINK, F10 marker
+visibility and SEND TO JET. Rejoin, change slots and coalitions, and restart
+the mission. Verify two-player isolation with another client if available.
+On an unsupported host expect **EW NOT AVAILABLE** and disabled controls.
+The client attempts another capability check after 30 seconds. If a SET
+reply is interrupted, inspect the refreshed STATUS before submitting again.
+
+## Explicit TLS rollback
+
+With DCS closed, use the server updater with `-Transport tls`,
+`-DcsExecutable` and the prior certificate, key, runtime and profile paths.
+It re-registers the existing managed server task. Reinstall the native
+client against the previous TLS connection profile. The optional
+`python scripts/package-vr-client.py --tls` command builds the legacy LAN ZIP.
+Restore only the TLS network access you deliberately need. Keep saved TLS
+credentials private during the migration.

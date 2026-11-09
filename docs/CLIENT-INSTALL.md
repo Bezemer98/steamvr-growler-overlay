@@ -1,5 +1,12 @@
 # Growler native DCS panel: VR client
 
+For the **experimental external DCS session package**, see
+[DCS session installation and 4G acceptance](DCS-SESSION.md).
+Run `install.bat native` from that ZIP for the default DCS installation.
+For a custom executable or profile, use the PowerShell command below with
+`-Connection .\config\connection.session.json` and the actual paths.
+The following steps describe the existing TLS compatibility installation.
+
 Install 64-bit Python 3.11 or newer. In this checkout:
 
 ```powershell

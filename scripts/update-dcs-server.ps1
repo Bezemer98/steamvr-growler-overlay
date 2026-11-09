@@ -6,6 +6,7 @@ param(
     [string]$DcsExecutable,
     [string]$ProfileSelector,
     [string]$Python,
+    [ValidateSet('tls','dcs-session')][string]$Transport,
     [string]$Certificate,
     [string]$PrivateKey
 )
@@ -151,12 +152,17 @@ try {
             Write-Output 'Copying this Lua file alone does not update an embedded mission script.'
         }
         Write-Output ''
-        if ($DcsExecutable) {
-            & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Server -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Certificate $Certificate -PrivateKey $PrivateKey
-        } elseif ($resumeTask) {
+        $transportPath = Join-Path $hooksFolder 'Growler_EW.transport'
+        $installedTransport = if (Test-Path -LiteralPath $transportPath) { [IO.File]::ReadAllText($transportPath).Trim() } else { 'tls' }
+        if ($DcsExecutable -or $Transport) {
+            $modeOption = @{}
+            if ($Transport) { $modeOption.Transport = $Transport }
+            & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Server -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Certificate $Certificate -PrivateKey $PrivateKey @modeOption
+            if ($Transport) { $installedTransport = $Transport }
+        } elseif ($resumeTask -and $installedTransport -eq 'tls') {
             Resume-GrowlerTask $managedTask
         }
-        Write-Output 'Start DCS Server normally and load the updated mission. A registered supervisor starts its bridge automatically.'
+        Write-Output ('Start DCS Server normally and load the updated mission. EW transport: ' + $installedTransport)
         Write-Output 'Check dcs.log for: Mission sandbox/API round trip verified'
         Write-Output ('Confirm dcs.log says: [GrowlerAEA] Mission adapter v' + $missionVersion + ' loaded')
     } finally { Pop-Location }
