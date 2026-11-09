@@ -62,7 +62,14 @@ On restart, the server registered the session RPC handlers, loaded adapter
 v1.6 and passed the mission sandbox/API round trip. ServerPC observed the
 dedicated process listening on UDP 10308 and no TCP 44321 or 44322 listeners.
 
-Full EW operation over 4G remains pending, including spectator/slot
-authorization, a deliberate command, emitter and map state, DLINK, F10,
-SEND TO JET, restart and reconnect, unsupported hosts, and two-pilot
-isolation.
+## Full panel connection over 4G
+
+The operator reported the panel connected after manually launching the
+relay with the session profile. ServerPC logged `DCS EW session v1
+negotiated` at 19:17:56 UTC and observed an established DCS TCP connection
+on 10308 with neither Growler TCP listener present.
+
+Automatic relay startup and the interaction checks remain pending.
+These cover spectator and slot authorization, an authoritative command
+change, emitters and HSD, DLINK, F10, SEND TO JET, restart and reconnect,
+unsupported hosts, and two-pilot isolation.
