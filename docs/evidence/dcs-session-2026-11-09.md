@@ -33,9 +33,36 @@ without a Python runtime or TLS key. All 316 tests passed with Windows
 loopback access enabled for the TLS tests. The experimental session and
 explicit TLS ZIPs passed archive integrity and credential exclusion checks.
 
-## Live verification pending
+## Read-only probe over 4G
 
-The 4G operator will join and return client probe logs. Payload sizes,
-latency, delivery, restart behavior, actual gameplay and coexistence during
-traffic, and EW operation with both server TCP listeners absent remain
-unverified. No router or firewall change was made for the probe.
+The operator installed the probe, joined from the 4G PC and supplied the
+client log. Both machines reported DCS `2.9.31.29434`. The server log
+showed one directed reply for each of the six client request IDs.
+
+| Payload | RPC JSON envelope | Client round-trip times |
+| --- | ---: | --- |
+| Unicode and escaping sample (54 bytes) | 81 bytes | 55 ms, 67 ms |
+| Padded sample (4096 bytes) | 4123 bytes | 67 ms, 49 ms |
+| Escaping-heavy sample (4096 bytes) | 8165 bytes | 68 ms, 54 ms |
+
+All six payloads matched. The client recorded no timeouts, duplicates or
+late replies in this run. Its log also recorded mission load, simulation
+start, stop and disconnect. The exchange ran after simulation start. The
+machine clocks differed, so the timings above come from the client's
+round-trip measurements. No router or firewall change was made for the
+probe.
+
+## Experimental session deployment
+
+Codex installed revision `8e0aab5` on ServerPC, selected `dcs-session`
+and updated the active test mission to embedded adapter v1.6. The updater
+backed up the hook and mission. Installed server hook SHA-256 was
+`c4b0ec1db78460768a444cd1da310558aefcc34f984a22513b015555e6823a7c`.
+On restart, the server registered the session RPC handlers, loaded adapter
+v1.6 and passed the mission sandbox/API round trip. ServerPC observed the
+dedicated process listening on UDP 10308 and no TCP 44321 or 44322 listeners.
+
+Full EW operation over 4G remains pending, including spectator/slot
+authorization, a deliberate command, emitter and map state, DLINK, F10,
+SEND TO JET, restart and reconnect, unsupported hosts, and two-pilot
+isolation.
