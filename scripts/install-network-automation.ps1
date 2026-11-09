@@ -122,7 +122,7 @@ if ($Role -eq 'Server') {
     }
     [void](Resolve-GrowlerPath (Join-Path (Split-Path -Parent $config.connection) 'native-panel.local.json') 'Native panel key')
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $account.Name
-    $principal = New-ScheduledTaskPrincipal -UserId $account.User.Value -LogonType Interactive -RunLevel Limited
+    $principal = New-ScheduledTaskPrincipal -UserId $account.Name -LogonType Interactive -RunLevel Limited
 }
 
 $taskAction = New-ScheduledTaskAction -Execute $pythonw -Argument ('-m overlay.supervisor "' + $configPath + '"') -WorkingDirectory $root

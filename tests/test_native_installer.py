@@ -22,9 +22,13 @@ class NativeInstallerTests(unittest.TestCase):
                 file.write("\nfunction Suspend-GrowlerTask($Task, $ConfigPath) { $global:paused++ }\n")
             profile = folder / "DCS.release_server"
             profile.mkdir()
+            client_panel = folder / "DCS/Scripts/GrowlerNativePanel"
+            client_panel.mkdir(parents=True)
             config = folder / "config"
             config.mkdir()
-            for name in ("DCS_server.exe", "python.exe", "pythonw.exe", "server.crt", "server.key"):
+            (config / "connection.session.json").write_text('{"transport":"dcs-session"}')
+            (config / "native-panel.local.json").touch()
+            for name in ("DCS.exe", "DCS_server.exe", "python.exe", "pythonw.exe", "server.crt", "server.key"):
                 (folder / name).write_text("test file")
             wrapper = folder / "task-test.ps1"
             wrapper.write_text("""
@@ -33,10 +37,20 @@ $global:registered = $null
 $global:paused = 0
 $global:started = 0
 function global:Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction) $global:registered }
-function global:New-ScheduledTaskTrigger { param([switch]$AtStartup) if (-not $AtStartup) { throw 'Expected boot trigger' } }
+function global:Get-Process { param($Name,$ErrorAction) }
+function global:New-ScheduledTaskTrigger {
+    param([switch]$AtStartup,[switch]$AtLogOn,$User)
+    if ($AtLogOn -and $User -ceq [Security.Principal.WindowsIdentity]::GetCurrent().Name) { return }
+    if (-not $AtStartup) { throw 'Expected a boot trigger or a named user logon trigger' }
+}
 function global:New-ScheduledTaskPrincipal {
     param($UserId,$LogonType,$RunLevel)
-    if ($LogonType -ne 'S4U' -or $RunLevel -ne 'Limited') { throw 'Expected limited S4U principal' }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($RunLevel -eq 'Limited' -and (
+        ($LogonType -eq 'S4U' -and $UserId -ceq $identity.User.Value) -or
+        ($LogonType -eq 'Interactive' -and $UserId -ceq $identity.Name)
+    )) { return }
+    throw 'Unexpected task principal'
 }
 function global:New-ScheduledTaskAction {
     param($Execute,$Argument,$WorkingDirectory)
@@ -70,6 +84,16 @@ if ($global:registered.TaskName -ne 'Growler-DCS-Server' -or $first.Actions[0].A
 if ($global:started -ne 2 -or $global:paused -ne 1) { throw 'Repair did not coordinate the existing task' }
 & $installer -Role Server -Action Uninstall
 if ($global:registered -or $global:paused -ne 2) { throw 'Uninstall did not remove the owned task' }
+$client = @{
+    DcsExecutable=(Join-Path $PSScriptRoot 'DCS.exe')
+    DcsProfile=(Join-Path $PSScriptRoot 'DCS')
+    Python=(Join-Path $PSScriptRoot 'python.exe')
+    Connection=(Join-Path $PSScriptRoot 'config/connection.session.json')
+}
+& $installer -Role Client @client
+if ($global:registered.TaskName -ne 'Growler-DCS-Client' -or $global:started -ne 3) {
+    throw 'Client task was not registered and started'
+}
 """)
             result = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
@@ -78,6 +102,7 @@ if ($global:registered -or $global:paused -ne 2) { throw 'Uninstall did not remo
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((folder / "server.key").read_text(), "test file")
             self.assertFalse((config / "growler-server.local.json").exists())
+            self.assertEqual((client_panel / "transport").read_text(), "dcs-session")
 
     def test_bundled_export_install_is_idempotent_and_preserves_existing_exporters(self):
         root=Path(__file__).resolve().parents[1]
