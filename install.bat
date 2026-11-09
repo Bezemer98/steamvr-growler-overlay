@@ -58,7 +58,17 @@ set "runtime=%LOCALAPPDATA%\Growler\native-venv"
 set "python=%runtime%\Scripts\python.exe"
 pushd "%~dp0" || exit /b 1
 if not exist "%python%" (
-    py -3 -m venv "%runtime%"
+    where py.exe >nul 2>&1
+    if not errorlevel 1 (
+        py -3 -m venv "%runtime%"
+    ) else (
+        python -c "import sys; sys.exit(not (sys.version_info >= (3, 11) and sys.maxsize > 2**32))" >nul 2>&1
+        if errorlevel 1 (
+            echo Install 64-bit Python 3.11 or newer, add it to PATH, and reopen PowerShell.
+            goto failed
+        )
+        python -m venv "%runtime%"
+    )
     if errorlevel 1 goto failed
 )
 "%python%" -m pip install -r requirements.txt
