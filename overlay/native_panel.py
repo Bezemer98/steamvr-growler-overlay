@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 from pathlib import Path
+import secrets
 import socket
 import signal
 import sys
@@ -16,6 +17,7 @@ import threading
 import time
 
 from .settings import load_settings
+from .hotas import Controllers, binding_path, load_binding
 from .jet_transfer import JetTransfer
 from .session_transport import SessionChannel
 
@@ -39,11 +41,15 @@ VALUES = {
 class NativePanelRelay:
     PORT = 44324
 
-    def __init__(self, worker, token, port=PORT, *, session_channel=None):
+    def __init__(self, worker, token, port=PORT, *, session_channel=None, hotas_path=None):
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
         self.worker, self.token = worker, token
         self.session_channel = session_channel
+        self._controllers = None
+        self._hotas_binding = None
+        self._hotas_epoch = secrets.token_hex(8)
+        self._hotas_count = 0
         self.connected = False
         self.status, self.targets = {}, []
         self.message = "Waiting for authenticated server connection"
@@ -69,6 +75,14 @@ class NativePanelRelay:
         except Exception:
             self._socket.close()
             raise
+        if hotas_path is not None:
+            try:
+                self._hotas_binding = load_binding(hotas_path)
+                if self._hotas_binding:
+                    self._controllers = Controllers()
+                    LOG.info("Panel toggle assigned to %s", self._hotas_binding.label)
+            except (ImportError, AttributeError, ValueError, TypeError, OSError, RuntimeError) as exc:
+                LOG.warning("Controller toggle unavailable: %s", exc)
 
     def link_changed(self, connected, detail):
         with self._lock:
@@ -272,6 +286,9 @@ class NativePanelRelay:
             if channel:
                 response["ew_token"] = self.token
                 response["ew_request"] = channel.outbound(req, address)
+                if self._controllers:
+                    response["hotas_epoch"] = self._hotas_epoch
+                    response["hotas_count"] = self._hotas_count
             encoded = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             if len(encoded) > 60000 and response["dlink"]:
                 response["dlink"] = {}
@@ -282,6 +299,10 @@ class NativePanelRelay:
             return encoded
 
     def poll(self):
+        if self._controllers:
+            for button in self._controllers.presses():
+                if self._controllers.matches(self._hotas_binding, button):
+                    self._hotas_count += 1
         with self._lock:
             fresh=self.connected and time.monotonic()-self._state_time<=4.0 and self.status.get("ready")
             self.jet.poll(fresh, self.status.get("unit"), self.status.get("player"))
@@ -301,6 +322,8 @@ class NativePanelRelay:
                     pass  # A closed DCS client must not stop the relay.
 
     def close(self):
+        if self._controllers:
+            self._controllers.close()
         self.jet.close()
         self._socket.close()
 
@@ -319,7 +342,7 @@ def run(settings, config, *, stop_event=None):
     worker = NetworkWorker(channel)
     try:
         relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"],
-                                 session_channel=channel)
+                                 session_channel=channel, hotas_path=binding_path(config))
     except (ValueError, KeyError, OSError) as exc:
         LOG.error("Native panel setup: %s", exc)
         return 2

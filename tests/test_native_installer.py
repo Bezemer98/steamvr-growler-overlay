@@ -33,6 +33,12 @@ class NativeInstallerTests(unittest.TestCase):
             fake_pip.mkdir(parents=True)
             (fake_pip / "__init__.py").touch()
             (fake_pip / "__main__.py").write_text('import sys; assert sys.argv[1:3] == ["install", "-r"]')
+            fake_overlay = folder / "overlay"
+            fake_overlay.mkdir()
+            (fake_overlay / "__init__.py").touch()
+            (fake_overlay / "hotas_setup.py").write_text(
+                'import sys; from pathlib import Path; '
+                'assert Path(sys.argv[1]).name == "connection.session.json"; print("Opened controller setup")')
             (scripts / "install-native-panel.ps1").write_text("""
 param($DcsExecutable, $DcsProfile, $Python, $Connection)
 if ($DcsExecutable -ine $env:EXPECTED_DCS -or $DcsProfile -ine $env:EXPECTED_PROFILE -or
@@ -56,6 +62,7 @@ function global:Get-Command {}
                                     capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Selected expected DCS installation", result.stdout)
+            self.assertIn("Opened controller setup", result.stdout)
 
     def test_automation_repair_and_uninstall_preserve_credentials(self):
         root = Path(__file__).resolve().parents[1]

@@ -79,4 +79,10 @@ if ($uv) { & $uv.Source pip install --python $python -r $requirements }
 else { & $python -m pip install -r $requirements }
 if ($LASTEXITCODE -ne 0) { throw 'Could not install the native relay dependencies.' }
 
+Push-Location -LiteralPath $root
+try {
+    & $python -m overlay.hotas_setup $connection
+    if ($LASTEXITCODE -ne 0) { throw 'Could not open the controller binding dialog.' }
+} finally { Pop-Location }
+
 & (Join-Path $PSScriptRoot 'install-native-panel.ps1') -DcsExecutable $exe -DcsProfile $profilePath -Python $python -Connection $connection

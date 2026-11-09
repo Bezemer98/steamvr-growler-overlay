@@ -895,6 +895,7 @@ local function boot()
     ew.generation=ew.generation+1
     session=tostring(socket.gettime())..':'..ew.generation
     ew.pending,ew.reply,ew.host,ew.slot=nil,nil,currentEndpoint(),nil
+    ew.hotasEpoch,ew.hotasCount=nil,nil
     ready=false; linkUp=false; lastReply=0
     state={}; targets={}; hsd.dlink={}; hsd.pending={}
   end
@@ -952,6 +953,16 @@ local function boot()
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now; hsd.relayStale=false
+          local epoch,count=data.hotas_epoch,data.hotas_count
+          if type(epoch)=='string' and #epoch==16 and type(count)=='number' and count>=0 and count%1==0 then
+            if ew.hotasEpoch~=epoch then
+              ew.hotasEpoch,ew.hotasCount=epoch,count
+            elseif count>ew.hotasCount then
+              local toggle=(count-ew.hotasCount)%2==1
+              ew.hotasCount=count
+              if toggle and running and uiReady then setShown(not shown) end
+            end
+          end
           sendSessionRequest(data.ew_request,now)
           ew.linkStatus=data.connected==true and 'DCS SESSION' or tostring(data.message or '')
           if data.accepted==false then

@@ -36,3 +36,8 @@ once, then includes its RPC reply in subsequent polls until another operation
 arrives. Dropped local datagrams can recover without resending the WAN
 operation. The local client-to-relay datagram cap is 16384 bytes in session
 mode and the relay-to-client cap is 60000 bytes. The local key remains on the pilot PC.
+
+When a controller toggle is configured, the relay also includes
+`hotas_epoch` and `hotas_count` in its authenticated local replies.
+The panel treats a new epoch as a baseline and toggles on an odd increase
+in the count. The button press stays on the pilot PC.

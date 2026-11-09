@@ -105,7 +105,7 @@ if ($panel) {
 }
 
 $configFolder = Split-Path -Parent $configPath
-foreach ($name in @('growler-client.local.json','growler-client.local.stop','native-panel.local.json')) {
+foreach ($name in @('growler-client.local.json','growler-client.local.stop','native-panel.local.json','hotas.local.json')) {
     $path = Join-Path $configFolder $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
 }

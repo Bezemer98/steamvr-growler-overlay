@@ -189,6 +189,26 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertFalse(self.lua.eval("findButton('DL INFO').enabled"))
         self.lua.execute("findButton('DL GLOBAL').click()")
         self.assertEqual(self.requests[-1]['dlink_scope'],'OFF')
+
+    def test_hotas_counter_toggles_once_and_ignores_relay_restart_baseline(self):
+        self.update()
+        self.lua.execute("""
+          function hotas(epoch,count)
+            now=now+0.3; hook.onSimulationFrame()
+            response.id=response.id+1
+            response.hotas_epoch=string.rep(epoch,16)
+            response.hotas_count=count
+            incoming={'reply'}; hook.onSimulationFrame()
+          end
+        """)
+        self.lua.execute("hotas('a',0)")
+        self.assertFalse(self.lua.eval("findButton('HIDE').visible"))
+        self.lua.execute("hotas('a',1)")
+        self.assertTrue(self.lua.eval("findButton('HIDE').visible"))
+        self.lua.execute("hotas('a',1); hotas('b',9)")
+        self.assertTrue(self.lua.eval("findButton('HIDE').visible"))
+        self.lua.execute("hotas('b',10)")
+        self.assertFalse(self.lua.eval("findButton('HIDE').visible"))
         self.assertEqual(self.requests[-1]['kind'],'poll')
 
     def test_native_button_event_sends_named_command_without_input_capture(self):
