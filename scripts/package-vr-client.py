@@ -30,6 +30,9 @@ def main():
     for path in sorted((root / "dcs/vendor/dcs-dtc").glob("*")):
         if path.is_file():
             files.append((path, path.relative_to(root).as_posix()))
+    if not args.tls:
+        for name in ("autoinstall.bat", "scripts/autoinstall-client.ps1"):
+            files.append((root / name, name))
     # Keep the package's existing entry-point guides, plus docs at their repo
     # paths so relative links in the guides continue to resolve.
     for path in sorted((root / "docs").glob("*.md")):

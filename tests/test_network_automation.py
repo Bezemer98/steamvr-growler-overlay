@@ -55,6 +55,12 @@ class SupervisorTests(unittest.TestCase):
             self.assertFalse(matches_profile(args, "dcs.test"))
         self.assertFalse(matches_profile(["-w", "dcs.test"], ""))
 
+    def test_client_accepts_default_launch_and_checks_explicit_profile(self):
+        self.assertTrue(matches_profile(["--force_enable_VR"], "DCS.openbeta", allow_default=True))
+        self.assertTrue(matches_profile(["-w", "DCS"], "", allow_default=True))
+        self.assertFalse(matches_profile(["-w", "DCS"], "DCS.openbeta", allow_default=True))
+        self.assertFalse(matches_profile(["-w"], "DCS.openbeta", allow_default=True))
+
 
 class LocalMatchingTests(unittest.TestCase):
     def setUp(self):

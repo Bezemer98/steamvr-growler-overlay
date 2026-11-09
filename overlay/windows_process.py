@@ -41,12 +41,13 @@ def _argv(command_line):
         kernel.LocalFree(argv)
 
 
-def matches_profile(args, selector):
+def matches_profile(args, selector, *, allow_default=False):
     switches = [index for index, arg in enumerate(args) if arg.lower() == "-w"]
     if not switches:
-        return not selector
-    return bool(selector and len(switches) == 1 and switches[0] + 1 < len(args)
-                and args[switches[0] + 1].casefold() == selector.casefold())
+        return allow_default or not selector
+    expected = selector or ("DCS" if allow_default else "")
+    return bool(expected and len(switches) == 1 and switches[0] + 1 < len(args)
+                and args[switches[0] + 1].casefold() == expected.casefold())
 
 
 def find_instances(config):
@@ -65,7 +66,10 @@ def find_instances(config):
         args = [arg.lower() for arg in _argv(row["commandLine"])[1:]]
         if Path(row["executable"]).name.lower() == "dcs.exe" and ("--server" in args) != (config["role"] == "server"):
             continue
-        if matches_profile(args, config["profile_selector"]):
+        # The executable and Windows owner still have to match. For a normal
+        # client launch, only the installed profile's authenticated hook can
+        # activate the relay, even if DCS defaults to a different profile.
+        if matches_profile(args, config["profile_selector"], allow_default=config["role"] == "client"):
             result.append((row["pid"], row["created"]))
     return result
 

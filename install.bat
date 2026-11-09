@@ -79,7 +79,6 @@ if defined profileSelector (
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%"
 )
 if errorlevel 1 goto failed
-if defined profileSelector echo Launch DCS with -w "%profileSelector%" so the relay finds this profile.
 popd
 exit /b 0
 

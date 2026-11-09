@@ -69,7 +69,9 @@ relay with the session profile. ServerPC logged `DCS EW session v1
 negotiated` at 19:17:56 UTC and observed an established DCS TCP connection
 on 10308 with neither Growler TCP listener present.
 
-Automatic relay startup and the interaction checks remain pending.
-These cover spectator and slot authorization, an authoritative command
-change, emitters and HSD, DLINK, F10, SEND TO JET, restart and reconnect,
-unsupported hosts, and two-pilot isolation.
+The operator later confirmed automatic relay startup on the 4G PC after
+repairing the scheduled task to watch the executable used by the normal
+shortcut. The operator saw the LAN VR aircraft on the 4G panel's HSD
+datalink and confirmed that the VR relay worked when DCS was launched
+with its explicit OpenBeta profile. Live VR startup with the normal
+shortcut and the remaining interaction checks are pending.

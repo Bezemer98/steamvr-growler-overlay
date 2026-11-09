@@ -4,12 +4,58 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 @unittest.skipUnless(os.name=='nt','Windows installer')
 class NativeInstallerTests(unittest.TestCase):
+    def test_autoinstall_finds_custom_executable_from_openbeta_profile_log(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            scripts = folder / "scripts"
+            scripts.mkdir()
+            shutil.copyfile(root / "scripts/autoinstall-client.ps1", scripts / "autoinstall-client.ps1")
+            profile = folder / "Saved Games/DCS.openbeta"
+            (profile / "Logs").mkdir(parents=True)
+            exe = folder / "Custom Game/bin/DCS.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            (profile / "Logs/dcs.log").write_text(f'INFO APP (Main): Command line: "{exe}"\n')
+            (folder / "config").mkdir()
+            (folder / "config/connection.session.json").touch()
+            runtime = folder / "app/Growler/native-venv"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(runtime)], check=True)
+            fake_pip = folder / "modules/pip"
+            fake_pip.mkdir(parents=True)
+            (fake_pip / "__init__.py").touch()
+            (fake_pip / "__main__.py").write_text('import sys; assert sys.argv[1:3] == ["install", "-r"]')
+            (scripts / "install-native-panel.ps1").write_text("""
+param($DcsExecutable, $DcsProfile, $Python, $Connection)
+if ($DcsExecutable -ine $env:EXPECTED_DCS -or $DcsProfile -ine $env:EXPECTED_PROFILE -or
+    $Python -ine $env:EXPECTED_PYTHON -or (Split-Path -Leaf $Connection) -ne 'connection.session.json') {
+    throw 'Unexpected autoinstall selection'
+}
+Write-Output 'Selected expected DCS installation'
+""")
+            wrapper = folder / "invoke.ps1"
+            wrapper.write_text("""
+function global:Get-ItemProperty {}
+function global:Get-PSDrive {}
+function global:Get-Process {}
+function global:Get-Command {}
+& (Join-Path $PSScriptRoot 'scripts/autoinstall-client.ps1')
+""")
+            env = dict(os.environ, USERPROFILE=str(folder), LOCALAPPDATA=str(folder / "app"),
+                       PYTHONPATH=str(fake_pip.parent), EXPECTED_DCS=str(exe), EXPECTED_PROFILE=str(profile),
+                       EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"))
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Selected expected DCS installation", result.stdout)
+
     def test_automation_repair_and_uninstall_preserve_credentials(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory(dir=root) as temporary:

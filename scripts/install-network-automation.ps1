@@ -79,7 +79,8 @@ if ($Role -eq 'Client' -and (Split-Path -Leaf $exe) -ine 'DCS.exe') { throw 'The
 if ($ProfileSelector) {
     if ($ProfileSelector -ine (Split-Path -Leaf $profile)) { throw 'ProfileSelector must match the Saved Games profile directory name used with -w.' }
 } elseif ((Split-Path -Leaf $profile) -ine $defaultProfile) {
-    throw "For a non-default profile, supply -ProfileSelector and start DCS with the corresponding -w option."
+    if ($Role -eq 'Server') { throw 'For a non-default server profile, supply -ProfileSelector and launch DCS with that -w option.' }
+    $ProfileSelector = Split-Path -Leaf $profile
 }
 if ($Role -eq 'Server' -and (Split-Path -Leaf $exe) -ieq 'DCS.exe' -and -not $ProfileSelector) {
     throw 'When hosting with DCS.exe, supply -ProfileSelector and run DCS with --server and the corresponding -w option.'

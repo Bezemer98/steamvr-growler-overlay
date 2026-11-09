@@ -57,14 +57,17 @@ from both profiles after measuring it.
 
 Build with `python scripts/package-vr-client.py` and extract
 `dist\Growler-VR-client-Session-Experimental.zip` on the client. Close DCS and
-run `install.bat native` for a default Eagle Dynamics installation and default
-Saved Games profile. It prepares the Python environment, installs the hooks
-and local cockpit exporter, and registers the client relay. See the
+run `autoinstall.bat`. It looks for the executable in existing DCS logs,
+registry entries and common installation folders. If it finds multiple
+matches, select the executable or Saved Games profile you normally use.
+It prepares the Python environment, installs the hooks and local cockpit
+exporter, and registers the client relay. See the
 [client install guide](CLIENT-INSTALL.md) for more installation options.
 For a custom executable or profile, run
 `install.bat native "C:\path\to\DCS.exe" "C:\path\to\Saved Games\DCS.openbeta"`.
-When using a profile other than `DCS`, include `-w DCS.openbeta` (or the
-selected folder name) in the DCS shortcut.
+Start DCS with your usual shortcut. If DCS normally opens the installed
+profile, the relay works without a `-w` argument. When a shortcut explicitly
+selects a profile with `-w`, the selection must match the installed profile.
 The batch installer puts its Python environment in
 `%LOCALAPPDATA%\Growler\native-venv` to leave room for Qt's nested files.
 The `config/connection.session.json` profile selects session transport

@@ -2,7 +2,7 @@
 
 For the **experimental external DCS session package**, see
 [DCS session installation and 4G acceptance](DCS-SESSION.md).
-Run `install.bat native` from that ZIP for the default DCS installation.
+Run `autoinstall.bat` from that ZIP to detect the DCS installation and profile.
 For a custom executable or profile, use the PowerShell command below with
 `-Connection .\config\connection.session.json` and the actual paths.
 The following steps describe the existing TLS compatibility installation.
@@ -21,8 +21,8 @@ Close DCS and the old overlay, then install the native panel on the VR PC:
 ```
 
 Replace the executable path with the one used by your normal DCS shortcut.
-For a non-default Saved Games profile, pass its path as `-DcsProfile` and
-the profile name used by the shortcut's `-w` argument as `-ProfileSelector`.
+For a non-default Saved Games profile, pass its path as `-DcsProfile`.
+The relay recognizes a normal launch or an explicit `-w` for that profile.
 The installer backs up this project's old mouse-disabling hook and adds the
 native GUI hook and its dialog. It registers `Growler-DCS-Client` for your
 Windows account. Start DCS with your usual shortcut. The task starts the relay
