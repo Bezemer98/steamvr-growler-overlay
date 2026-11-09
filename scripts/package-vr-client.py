@@ -17,7 +17,7 @@ def main():
         raise ValueError("The shared connection profile contains fields excluded from the package")
     files = [(path, path.relative_to(root).as_posix())
              for path in sorted((root / "overlay").glob("*.py"))]
-    for name in ("requirements.txt", profile_name, "install.bat", "dcs/Growler_EWSessionProbe.lua",
+    for name in ("requirements.txt", profile_name, "install.bat", "uninstall.bat", "dcs/Growler_EWSessionProbe.lua",
                  "dcs/Growler_VR_MouseGate.lua", "scripts/install-vr-mouse-gate.ps1",
                  "dcs/Growler_NativePanel.lua", "dcs/Growler_NativePanel.dlg",
                  "dcs/Growler_NativeTheme.lua",
@@ -25,7 +25,7 @@ def main():
                  "dcs/Growler_JetExport.lua",
                  "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapBackground.lua", "dcs/Growler_MapPixel.png",
                  "scripts/install-native-panel.ps1", "scripts/install-network-automation.ps1",
-                 "scripts/growler-task.ps1"):
+                 "scripts/growler-task.ps1", "scripts/uninstall-native-panel.ps1"):
         files.append((root / name, name))
     for path in sorted((root / "dcs/vendor/dcs-dtc").glob("*")):
         if path.is_file():

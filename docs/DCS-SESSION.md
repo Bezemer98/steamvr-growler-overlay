@@ -83,6 +83,17 @@ On an unsupported host expect **EW NOT AVAILABLE** and disabled controls.
 The client attempts another capability check after 30 seconds. If a SET
 reply is interrupted, inspect the refreshed STATUS before submitting again.
 
+## Client uninstall
+
+Close DCS and any manually started relay, then run `uninstall.bat` from
+the checkout that installed the client. It uses the registered Saved Games
+profile or searches Saved Games for installed Growler hooks. You can pass
+an explicit profile path for a hook-only installation. The uninstaller removes
+the owned client task, native panel and probe files, Growler's export block,
+local relay credentials and logs, and the dedicated one-click Python environments.
+DCS settings, other exporters, backups, TLS pilot credentials and separately
+managed Python environments remain available.
+
 ## Explicit TLS rollback
 
 With DCS closed, use the server updater with `-Transport tls`,

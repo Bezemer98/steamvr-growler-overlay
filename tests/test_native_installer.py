@@ -18,6 +18,7 @@ class NativeInstallerTests(unittest.TestCase):
             scripts = folder / "scripts"
             scripts.mkdir()
             shutil.copyfile(root / "scripts/autoinstall-client.ps1", scripts / "autoinstall-client.ps1")
+            shutil.copyfile(root / "scripts/growler-task.ps1", scripts / "growler-task.ps1")
             profile = folder / "Saved Games/DCS.openbeta"
             (profile / "Logs").mkdir(parents=True)
             exe = folder / "Custom Game/bin/DCS.exe"
@@ -187,3 +188,41 @@ exit $LASTEXITCODE
             install()
             self.assertEqual((scripts/'Export.lua').read_bytes(),after)
             self.assertEqual((panel/'local.key').read_text(),key)
+
+            uninstall_scripts = folder / 'scripts'
+            uninstall_scripts.mkdir()
+            for name in ('growler-task.ps1', 'uninstall-native-panel.ps1'):
+                shutil.copyfile(root / 'scripts' / name, uninstall_scripts / name)
+            (folder / 'config').mkdir()
+            (scripts / 'Hooks/SRS.lua').write_text('unrelated hook')
+            (profile / 'options.lua').write_text('user options')
+            (scripts / 'Hooks/Growler_EWSessionProbe.lua').touch()
+            runtime = folder / 'app/Growler/native-venv312'
+            runtime.mkdir(parents=True)
+            (runtime / 'pyvenv.cfg').touch()
+            wrapper.write_text(r"""
+$ErrorActionPreference = 'Stop'
+function global:Get-Process {}
+function global:Get-ScheduledTask {}
+@{
+    role='client'
+    owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    dcs_profile=$env:TEST_DCS_PROFILE
+    connection=(Join-Path $PSScriptRoot 'relay-config/connection.session.json')
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'config/growler-client.local.json')
+& (Join-Path $PSScriptRoot 'scripts/uninstall-native-panel.ps1')
+& (Join-Path $PSScriptRoot 'scripts/uninstall-native-panel.ps1') -DcsProfile $env:TEST_DCS_PROFILE
+""")
+            env = dict(os.environ, LOCALAPPDATA=str(folder / 'app'), TEST_DCS_PROFILE=str(profile))
+            result = subprocess.run(
+                ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(wrapper)],
+                capture_output=True,text=True,timeout=30,env=env)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertEqual((scripts/'Export.lua').read_bytes(), existing)
+            self.assertTrue((scripts/'Hooks/SRS.lua').is_file())
+            self.assertTrue((profile/'options.lua').is_file())
+            self.assertFalse((scripts/'Hooks/Growler_NativePanel.lua').exists())
+            self.assertFalse((scripts/'Hooks/Growler_EWSessionProbe.lua').exists())
+            self.assertFalse((config/'native-panel.local.json').exists())
+            self.assertFalse(panel.exists())
+            self.assertFalse(runtime.exists())

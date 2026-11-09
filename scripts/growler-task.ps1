@@ -3,6 +3,25 @@ function Get-GrowlerTaskConfig([string]$Root, [string]$Role) {
     Join-Path $Root ('config\growler-' + $Role.ToLowerInvariant() + '.local.json')
 }
 
+function Get-GrowlerSavedGames {
+    $settings = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue
+    $redirected = $settings.'{4C5C32FF-BB9D-43B0-BF7D-1D2E2B764E7A}'
+    if ($redirected) { return [Environment]::ExpandEnvironmentVariables($redirected) }
+    Join-Path $env:USERPROFILE 'Saved Games'
+}
+
+function Select-GrowlerCandidate([string[]]$Items, [string]$Label) {
+    if ($Items.Count -eq 0) { throw "No $Label found. Supply its path explicitly." }
+    if ($Items.Count -eq 1) { return $Items[0] }
+    Write-Host "Select the $Label."
+    for ($i = 0; $i -lt $Items.Count; $i++) { Write-Host "[$($i + 1)] $($Items[$i])" }
+    $choice = 0
+    if (-not [int]::TryParse((Read-Host 'Number'), [ref]$choice) -or $choice -lt 1 -or $choice -gt $Items.Count) {
+        throw 'Invalid selection. Rerun to select a path.'
+    }
+    $Items[$choice - 1]
+}
+
 function Get-OwnedGrowlerTask([string]$Role, [string]$ConfigPath) {
     $task = Get-ScheduledTask -TaskPath '\' -TaskName "Growler-DCS-$Role" -ErrorAction SilentlyContinue
     if ($task -and (@($task.Actions).Count -ne 1 -or

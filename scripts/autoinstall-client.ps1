@@ -1,24 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'growler-task.ps1')
 $connection = Join-Path $root 'config\connection.session.json'
 if (-not (Test-Path -LiteralPath $connection -PathType Leaf)) { throw 'The DCS session connection profile is missing.' }
 
-function Select-GrowlerCandidate([string[]]$Items, [string]$Label) {
-    if ($Items.Count -eq 0) { throw "No $Label found. Launch DCS once, or use install.bat native with explicit paths." }
-    if ($Items.Count -eq 1) { return $Items[0] }
-    Write-Host "Select the $Label you normally use."
-    for ($i = 0; $i -lt $Items.Count; $i++) { Write-Host "[$($i + 1)] $($Items[$i])" }
-    $choice = 0
-    if (-not [int]::TryParse((Read-Host 'Number'), [ref]$choice) -or $choice -lt 1 -or $choice -gt $Items.Count) {
-        throw 'Invalid selection. Rerun the installer to select a path.'
-    }
-    return $Items[$choice - 1]
-}
-
-$savedGames = Join-Path $env:USERPROFILE 'Saved Games'
-$folderSettings = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue
-$redirected = $folderSettings.'{4C5C32FF-BB9D-43B0-BF7D-1D2E2B764E7A}'
-if ($redirected) { $savedGames = [Environment]::ExpandEnvironmentVariables($redirected) }
+$savedGames = Get-GrowlerSavedGames
 $profiles = @(Get-ChildItem -LiteralPath $savedGames -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike 'DCS*server*' -and ($_.Name -like 'DCS*' -or
         (Test-Path -LiteralPath (Join-Path $_.FullName 'Logs\dcs.log'))) })
