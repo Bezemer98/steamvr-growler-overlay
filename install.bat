@@ -40,8 +40,13 @@ if not exist "%game%" (
 )
 if not exist "%profile%\" (
     echo Supply the active Saved Games DCS profile as the third argument.
+    echo Example: install.bat native "C:\Path\bin\DCS.exe" "%USERPROFILE%\Saved Games\DCS.openbeta"
     exit /b 1
 )
+for %%P in ("%profile%\.") do set "profile=%%~fP"
+for %%P in ("%profile%") do set "profileName=%%~nxP"
+set "profileSelector="
+if /i not "%profileName%"=="DCS" set "profileSelector=%profileName%"
 set "connection=%~dp0config\connection.session.json"
 if not exist "%connection%" set "connection=%~dp0config\connection.lan.json"
 rem Qt wheels contain deep paths. Keep the runtime outside the checkout.
@@ -58,8 +63,13 @@ if not exist "%python%" (
 )
 "%python%" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%"
+if defined profileSelector (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%" -ProfileSelector "%profileSelector%"
+) else (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%"
+)
 if errorlevel 1 goto failed
+if defined profileSelector echo Launch DCS with -w "%profileSelector%" so the relay finds this profile.
 popd
 exit /b 0
 

@@ -60,7 +60,11 @@ Build with `python scripts/package-vr-client.py` and extract
 run `install.bat native` for a default Eagle Dynamics installation and default
 Saved Games profile. It prepares the Python environment, installs the hooks
 and local cockpit exporter, and registers the client relay. See the
-[client install guide](CLIENT-INSTALL.md) for a custom executable or profile.
+[client install guide](CLIENT-INSTALL.md) for more installation options.
+For a custom executable or profile, run
+`install.bat native "C:\path\to\DCS.exe" "C:\path\to\Saved Games\DCS.openbeta"`.
+When using a profile other than `DCS`, include `-w DCS.openbeta` (or the
+selected folder name) in the DCS shortcut.
 The batch installer puts its Python environment in
 `%LOCALAPPDATA%\Growler\native-venv` to leave room for Qt's nested files.
 The `config/connection.session.json` profile selects session transport
