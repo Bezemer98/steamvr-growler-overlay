@@ -13,8 +13,7 @@ import time
 from .windows_process import ChildJob, exclusive_supervisor, find_instances, join_child_job
 
 LOG = logging.getLogger(__name__)
-PORTS = {"server": ("0.0.0.0", 44321, socket.SOCK_STREAM),
-         "client": ("127.0.0.1", 44324, socket.SOCK_DGRAM)}
+PORTS = {"client": ("127.0.0.1", 44324, socket.SOCK_DGRAM)}
 
 
 def port_available(role):
@@ -89,14 +88,6 @@ class Supervisor:
             self.report(f"Started owned {self.role} runtime for DCS PID {identity[0]}")
 
 
-def server_bridge_enabled(config):
-    marker = Path(config["dcs_profile"]) / "Scripts" / "Hooks" / "Growler_EW.transport"
-    try:
-        return marker.read_text(encoding="ascii").strip() == "tls"
-    except FileNotFoundError:
-        return True  # Existing TLS installations have no marker.
-
-
 def run_child(config, job):
     join_child_job(job)
     stop = threading.Event()
@@ -109,18 +100,11 @@ def run_child(config, job):
             stop.set()
 
     threading.Thread(target=watch_parent, daemon=True).start()
-    if config["role"] == "server":
-        if not server_bridge_enabled(config):
-            return
-        from server.bridge import main as bridge
+    from .native_panel import run
+    from .settings import load_settings
 
-        bridge(["--cert", config["certificate"], "--key", config["private_key"]], stop_event=stop)
-    else:
-        from .native_panel import run
-        from .settings import load_settings
-
-        profile = Path(config["connection"])
-        return run(load_settings(profile), profile, stop_event=stop)
+    profile = Path(config["connection"])
+    return run(load_settings(profile), profile, stop_event=stop)
 
 
 def supervise(config, path):
@@ -131,9 +115,6 @@ def supervise(config, path):
         LOG.info("Supervising %s for Saved Games profile %s", config["dcs_executable"], config["dcs_profile"])
         try:
             while not stop_file.exists():
-                if config["role"] == "server" and not server_bridge_enabled(config):
-                    LOG.info("Growler TLS bridge disabled by the server EW transport selection")
-                    break
                 try:
                     instances = find_instances(config)
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -164,6 +145,9 @@ def main():
     )
     try:
         config = json.loads(path.read_text(encoding="utf-8-sig"))
+        if config["role"] == "server":
+            LOG.info("The server relay was retired. Run autoinstall-server.bat to remove its task.")
+            return 0
         if args.child_job:
             return run_child(config, args.child_job)
         supervise(config, path)

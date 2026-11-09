@@ -1,5 +1,7 @@
 # Stable VR kneeboard and physical mouse update
 
+> Historical legacy overlay notes. Current installs use the [native DCS session panel](DCS-SESSION.md).
+
 **Historical external-overlay guide.** Use [the native DCS panel](NATIVE-DCS-PANEL.md)
 for DCS mouse support. The version below requires `--legacy-steamvr`.
 

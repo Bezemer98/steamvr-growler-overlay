@@ -43,14 +43,10 @@ see [network automation](NETWORK-AUTOMATION.md).
 
 ## Use and troubleshooting
 
-The experimental `dcs-session` profile follows the multiplayer server
-you joined. It reports **EW NOT AVAILABLE** if that server does not answer
-the EW capability request. See [DCS session installation](DCS-SESSION.md).
-
-In TLS mode, join the configured multiplayer server and occupy an eligible Growler slot.
-The native relay attempts to match your live DCS session over RPC and pinned
-TLS. The server hook and the mission's embedded adapter must support automatic
-matching. The RPC exchange still needs live validation on the installed DCS builds.
+The relay follows the multiplayer server you joined. It reports
+**EW NOT AVAILABLE** if the server does not answer the EW capability
+request. Occupy an eligible Growler slot to enable controls.
+See [DCS session installation](DCS-SESSION.md).
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
@@ -63,7 +59,7 @@ the HSD AUTO toggle have been removed. The relay requests MANUAL for your occupi
 aircraft, including after a jammer-settings reset, and waits for server
 confirmation before allowing transmit/start. PICK MANUALLY / ENABLE MANUAL are
 recovery controls, never switches to automatic selection. This uses the existing
-mission API. Automatic matching requires the current hook and adapter v1.6.
+mission API. DCS session control requires the current hook and adapter v1.6.
 
 Pick targets in MANUAL PICK mode. For a closer
 view, press EXPAND x4, then choose an entity. Expand selections do not change
@@ -95,14 +91,12 @@ and embedded mission adapter as well as the VR-PC update.
   `GUI creation failed`, the remainder of that line is the actual loader error.
   A connected server does not confirm the DCS client hook or GUI loaded.
 - Relay offline: check the `Growler-DCS-Client` task and the supervisor log.
-- Server offline: check the panel detail for the TLS error, endpoint mismatch,
-  or server hook update requirement.
-- Matching pilot: the relay is waiting for the configured server's RPC offer.
+- Server offline: check the panel detail and the installed server hook version.
 - No Growler slot: occupy an eligible aircraft on the configured server.
 - Old `VR MOUSE` badge or green ring: close the legacy overlay.
 
 The local relay listens only on loopback UDP 44324 and checks a random token and
-named action values. It uses the explicitly selected session or TLS transport.
+named action values. EW traffic uses the DCS multiplayer session.
 Native controls need the corresponding server hook and mission adapter. HSD position support needs the server
 updates linked above.
 No new firewall or mission-sandbox changes are required. Commands are not retried.
@@ -142,7 +136,7 @@ adapter's UI export ceiling is 100 NM; the original gameplay model is unchanged.
 
 **SEND TO JET**, below Clear selection, starts independent waypoint selection.
 Select emitter rows, then press **SEND n TO JET**. The WPT button chooses the
-first reserved destination from 51–58 before selection; the batch overwrites
+first reserved destination from 51â€“58 before selection; the batch overwrites
 consecutive slots through 58. Waypoint 59 is reserved for bullseye and excluded
 from transfers. The updated native installer bundles the necessary
 Hornet waypoint helpers; no separate DCS-DTC app or script install is needed.

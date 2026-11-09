@@ -20,13 +20,13 @@ $configFolder = if ($Connection) {
   Split-Path -Parent (Resolve-Path -LiteralPath $Connection).ProviderPath
 } elseif ($RelayConfigFolder) { $RelayConfigFolder } else { Join-Path $projectRoot 'config' }
 if ($Connection -and $RelayConfigFolder) { throw 'Specify either -Connection or -RelayConfigFolder.' }
-$selectedConnection = if ($Connection) { $Connection } else { Join-Path $configFolder 'connection.lan.json' }
-$transport = 'tls'
+$selectedConnection = if ($Connection) { $Connection } else { Join-Path $configFolder 'connection.session.json' }
+$transport = 'dcs-session'
 if (Test-Path -LiteralPath $selectedConnection -PathType Leaf) {
   $connectionData = Get-Content -LiteralPath $selectedConnection -Raw | ConvertFrom-Json
   if ($connectionData.transport) { $transport = $connectionData.transport }
 }
-if ($transport -cnotin @('tls','dcs-session')) { throw 'Invalid client EW transport.' }
+if ($transport -cne 'dcs-session') { throw 'Invalid client EW transport.' }
 $managedConfig = Join-Path $projectRoot 'config\growler-client.local.json'
 if (Test-Path -LiteralPath $managedConfig) {
   $previous = Get-Content -LiteralPath $managedConfig -Raw | ConvertFrom-Json

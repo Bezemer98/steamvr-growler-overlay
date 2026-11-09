@@ -7,7 +7,7 @@ Jamming controls and picks stay in the native VR panel.
 
 1. On **EMITTERS**, press **SEND TO JET**, directly below Clear selection.
 2. Choose the destination with **WPT 51** before selecting rows. It cycles
-   51–58. These are reserved by this workflow, not guaranteed empty in a mission.
+   51â€“58. These are reserved by this workflow, not guaranteed empty in a mission.
    **WPT 59 is reserved for bullseye and cannot be a transfer destination.**
 3. Select one emitter/SAM group. Its row says **TO JET**; selecting another
    row replaces that pick. This works with TX OFF and leaves jammer picks alone.
@@ -32,7 +32,7 @@ affected slots before sending again. No upload is retried automatically.
 ### One waypoint per transfer
 
 The panel, relay, export listener and uploader enforce one waypoint per send.
-WPT 51–58 remain selectable; WPT 59 stays reserved for bullseye. Update the relay
+WPT 51â€“58 remain selectable; WPT 59 stays reserved for bullseye. Update the relay
 and run the client installer, then restart DCS to load the new export component.
 
 The result explicitly says **ENTERED (not read-back verified)**. It confirms that
@@ -99,7 +99,7 @@ the same checkout/extracted folder you installed from.
 Restart DCS, then start the Growler relay normally:
 
 ```powershell
-.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
+.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.session.json
 ```
 
 There is no extra program to launch, manual file copy, DCS-DTC preset to build,
@@ -183,13 +183,13 @@ restart DCS, attempt one transfer, then inspect this record alongside the error.
 On the **server**, update both `dcs/Growler_AEA_Hook.lua` and the mission's
 embedded `dcs/Growler_AEA_Script.lua`, using the existing
 [server update procedure](TACTICAL-MAP.md#server). Restart/reload as documented.
-No changes to the Python TLS server, public ports or mission sandbox are needed.
+No additional public ports or mission sandbox changes are needed.
 This work changes source files only; nothing was installed on either PC.
 
 ## Filters and eligibility
 
-- **FILTER: type** cycles ALL → EWR → SAM → SHORAD → SEA → OTHER → ALL.
-- **RANGE** cycles 100 → 80 → 60 → 40 → 20 → 100 NM.
+- **FILTER: type** cycles ALL â†’ EWR â†’ SAM â†’ SHORAD â†’ SEA â†’ OTHER â†’ ALL.
+- **RANGE** cycles 100 â†’ 80 â†’ 60 â†’ 40 â†’ 20 â†’ 100 NM.
 - Changing either resets list pagination without changing jammer picks or jet
   selections. Hidden selections remain counted and may still be sent if the
   server confirms current eligibility within 100 NM. The range button filters
@@ -197,7 +197,7 @@ This work changes source files only; nothing was installed on either PC.
   create a separate transfer cutoff.
 - The adapter caps UI exports at 100 NM and retains enemy radar-type,
   live/active-unit, radar-emission and LOS checks. Discovery is independent of
-  effective jamming range, so the old roughly 55–60 NM list cutoff is removed.
+  effective jamming range, so the old roughly 55â€“60 NM list cutoff is removed.
   Jamming probabilities and range limits remain unchanged. Fresh coordinate
   requests recheck discovery eligibility.
 
@@ -211,7 +211,7 @@ The relay asks the existing paired mission API for a fresh, read-only `waypoint`
 snapshot for each selected group. The mission rechecks current eligibility and
 returns representative-emitter latitude, longitude, FT MSL elevation and aircraft
 unit ID. Expired, disappeared, out-of-range or invalid contacts fail the batch.
-Elevation entry currently supports 0–25,000 FT MSL; other elevations are rejected.
+Elevation entry currently supports 0â€“25,000 FT MSL; other elevations are rejected.
 Validation reports the specific failed field (range, elevation, coordinates or
 aircraft identity). The old generic **Emitter outside transfer limits** message
 was ambiguous. DCS can return aircraft IDs as numeric text: both `123.0` and

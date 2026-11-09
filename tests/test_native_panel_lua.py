@@ -117,18 +117,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute(Path('dcs/Growler_NativePanel.lua').read_text())
 
     def test_session_rpc_validates_local_key_and_current_server_sender(self):
-        self.lua.execute("""
-          local openKey=io.open
-          io.open=function(path)
-            if path:sub(-9)=='transport' then
-              return {read=function() return 'dcs-session' end,close=function() end}
-            end
-            return openKey(path)
-          end
-          serverEndpoint='198.51.100.1:10308'
-        """)
-        self.load_hook()
-        self.lua.execute("hook.onSimulationStart(); hook.onSimulationFrame()")
+        self.lua.execute("serverEndpoint='198.51.100.1:10308'; hook.onNetConnect(); hook.onSimulationFrame()")
         self.lua.globals().session = self.requests[-1]["session"]
         self.lua.globals().reply_id = self.requests[-1]["id"]
         self.lua.execute("""
@@ -156,39 +145,6 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertNotIn("ew_reply", self.requests[-1])
         self.assertFalse(self.requests[-1]["ew_active"])
 
-    def test_rpc_probe_only_targets_configured_endpoint_and_ignores_foreign_offers(self):
-        self.lua.globals().session = self.requests[-1]['session']
-        self.lua.globals().reply_id = self.requests[-1]['id']
-        self.lua.execute("""
-          serverEndpoint='192.0.2.2:10308'
-          tag=string.rep('b',32); secret=string.rep('c',32)
-          response={v=1,session=session,id=reply_id,status={},targets={},
-                    match_id=tag,match_endpoint='192.0.2.1:10308'}
-          incoming={'data'}
-          hook.onSimulationFrame()
-          assert(#rpcEvents==0)
-          serverEndpoint='192.0.2.1:10308'
-          hook.onNetConnect()
-        """)
-        self.lua.globals().session = self.requests[-1]['session']
-        self.lua.globals().reply_id = self.requests[-1]['id']
-        self.lua.execute("""
-          response.session=session; response.id=reply_id; incoming={'data'}
-          hook.onSimulationFrame()
-          assert(#rpcEvents==1 and rpcEvents[1].to==1 and rpcEvents[1].id==tag)
-          package.loaded.RPC.method.GrowlerMatchOfferV1(4,tag,secret)
-          now=now+0.3; hook.onSimulationFrame()
-        """)
-        self.assertNotIn("match_offer", self.requests[-1])
-        self.lua.execute("""
-          package.loaded.RPC.method.GrowlerMatchOfferV1(1,tag,secret)
-          now=now+0.3; hook.onSimulationFrame()
-        """)
-        self.assertEqual(self.requests[-1]["match_offer"], "c"*32)
-        self.lua.execute("hook.onNetDisconnect()")
-        self.assertNotIn("match_offer", self.requests[-1])
-        self.assertEqual(self.requests[-1]["dcs_endpoint"], "")
-
     def update(self, ready=True, status=None, targets=None, tactical=None, accepted=None, locations=None, message="Live state", jet=None, dlink=None):
         session = self.requests[-1]['session']
         self.lua.globals().session = session
@@ -208,7 +164,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().testTargets = self.lua.table_from([
             self.lua.table_from(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
         self.lua.execute('''
-          response={v=1,session=session,id=reply_id,ready=is_ready,
+          response={v=1,ew_token=string.rep('a',64),session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
                     targets=testTargets,map=testMap,locations=testLocations,message=testMessage,accepted=is_accepted,jet=testJet,dlink=testDlink}
           for key,value in pairs(extraState) do response.status[key]=value end

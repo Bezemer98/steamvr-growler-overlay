@@ -8,8 +8,7 @@ import time
 
 from PySide6.QtCore import QThread, Signal
 
-from .protocol import BridgeClient, BridgeError
-from .session_transport import DcsSessionClient
+from .session_transport import DcsSessionClient, TransportError
 
 
 class NetworkWorker(QThread):
@@ -24,17 +23,15 @@ class NetworkWorker(QThread):
     command_finished = Signal(str, str, bool, str)
     waypoint_received = Signal(str, dict)
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, session_channel) -> None:
         super().__init__()
-        self.settings = settings
         self._commands: queue.Queue[tuple[str, str, str]] = queue.Queue(maxsize=32)
         self._stopping = False
         self._connected = False
         self._command_lock = threading.Lock()
-        self.pilot_match = None
-        self.session_channel = None
+        self.session_channel = session_channel
         self.match_identity = None
-        self._active_client: BridgeClient | DcsSessionClient | None = None
+        self._active_client: DcsSessionClient | None = None
         self._map_enabled = False
         self._map_request = (0, "ALL")
         self._map_range = 100
@@ -56,7 +53,7 @@ class NetworkWorker(QThread):
 
     def submit(self, action: str, value: str = "", command_context: str = "") -> bool:
         with self._command_lock:
-            if not self._connected or ((self.pilot_match or self.session_channel) and not command_context):
+            if not self._connected or not command_context:
                 return False
             try:
                 self._commands.put_nowait((action, value, command_context))
@@ -66,8 +63,6 @@ class NetworkWorker(QThread):
 
     def stop(self) -> None:
         self._stopping = True
-        if self.pilot_match:
-            self.pilot_match.stop()
         client = self._active_client
         if client is not None:
             client.interrupt()
@@ -82,27 +77,13 @@ class NetworkWorker(QThread):
 
     def run(self) -> None:
         while not self._stopping:
-            client = DcsSessionClient(self.session_channel) if self.session_channel else BridgeClient(
-                host=self.settings["host"],
-                port=self.settings.get("port", 44321),
-                token=self.settings["token"],
-                ca_file=self.settings.get("ca_file", ""),
-                cert_sha256=self.settings.get("cert_sha256", ""),
-                pair_code=self.settings.get("pair_code", ""),
-            )
+            client = DcsSessionClient(self.session_channel)
             self._active_client = client
             try:
-                if self.pilot_match:
-                    identity = self.pilot_match.current()
-                    client.connect(lambda tag, secret: self.pilot_match.wait_for_offer(identity, tag, secret))
-                    self.pilot_match.check(identity)
-                    self.match_identity = identity
-                else:
-                    client.connect()
-                    if self.session_channel:
-                        self.match_identity = client.identity
+                client.connect()
+                self.match_identity = client.identity
                 self._connected = True
-                self.link_changed.emit(True, "DCS EW session connected" if self.session_channel else "Authenticated")
+                self.link_changed.emit(True, "DCS EW session connected")
                 next_status = 0.0
                 next_targets = 0.0
                 next_map = 0.0
@@ -117,10 +98,7 @@ class NetworkWorker(QThread):
                 filters_supported = False
                 range_supported = False
                 while not self._stopping:
-                    if self.pilot_match:
-                        self.pilot_match.check(identity)
-                    elif self.session_channel:
-                        client.check()
+                    client.check()
                     action, value, context = "", "", ""
                     if time.monotonic() >= next_command:
                         try:
@@ -136,7 +114,7 @@ class NetworkWorker(QThread):
                             ok = bool(result.get("ok", False)) if isinstance(result, dict) else False
                             message = str(result.get("message", "")) if isinstance(result, dict) else "Invalid command response"
                             self.command_finished.emit(action, value, ok, message)
-                        except BridgeError as exc:
+                        except TransportError as exc:
                             if action == "waypoint":
                                 self.waypoint_received.emit(value, {"ok":False,"message":str(exc)})
                             self.command_finished.emit(action, value, False, str(exc))
@@ -151,7 +129,7 @@ class NetworkWorker(QThread):
                     if now >= next_status:
                         try:
                             state = client.request("STATUS")
-                        except BridgeError as exc:
+                        except TransportError as exc:
                             if str(exc) != "Rate limited":
                                 raise
                             state = None
@@ -168,7 +146,7 @@ class NetworkWorker(QThread):
                     if now >= next_targets:
                         try:
                             targets = client.request("TARGETS")
-                        except BridgeError as exc:
+                        except TransportError as exc:
                             if str(exc) != "Rate limited":
                                 raise
                             targets = None
@@ -189,7 +167,7 @@ class NetworkWorker(QThread):
                             if isinstance(snapshot, dict):
                                 map_unsupported = snapshot.get("unsupported") is True
                                 self.map_received.emit(snapshot)
-                        except BridgeError as exc:
+                        except TransportError as exc:
                             if str(exc) == "Rate limited":
                                 next_map = time.monotonic() + 1.1
                                 continue
@@ -212,7 +190,7 @@ class NetworkWorker(QThread):
                             if isinstance(snapshot, dict):
                                 dlink_unsupported = snapshot.get("unsupported") is True
                                 self.dlink_received.emit(snapshot)
-                        except BridgeError as exc:
+                        except TransportError as exc:
                             if str(exc) not in {"Unsupported request", "Rate limited", "Pilot is not connected",
                                                 "Mission API unavailable or command failed"}:
                                 raise

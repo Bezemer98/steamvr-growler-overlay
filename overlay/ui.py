@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .worker import NetworkWorker
 from .settings import load_settings
 
 
@@ -451,45 +450,24 @@ class Panel(QWidget):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Growler EW native DCS panel and optional desktop/legacy views")
-    parser.add_argument("--config", type=Path, required=True, help="private pilot JSON config")
+    parser = argparse.ArgumentParser(description="Growler EW native DCS panel")
+    parser.add_argument("--config", type=Path, required=True, help="DCS session JSON config")
     parser.add_argument("--desktop", action="store_true", help="show the UI without connecting to SteamVR")
     parser.add_argument("--legacy-steamvr", action="store_true",
                         help="experimental external overlay; does not use the native DCS cursor")
     parser.add_argument("--vr-mouse-mode", choices=("toggle", "gaze"), default="toggle",
                         help="legacy SteamVR only: global Ctrl+Shift+F10 toggle, or head-direction capture")
     args = parser.parse_args()
+    if args.desktop or args.legacy_steamvr:
+        parser.error("The external overlay connection is retired. Open the native panel inside DCS.")
+    from .native_panel import run
+
     try:
         settings = load_settings(args.config)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
-
-    if not args.desktop and not args.legacy_steamvr:
-        from .native_panel import run
-        return run(settings, args.config)
-
-    app = QApplication(sys.argv[:1])
-    worker = NetworkWorker(settings)
-    panel = Panel(worker)
-    panel.show()
-    worker.start()
-    overlay = None
-    if not args.desktop:
-        try:
-            from .vr_overlay import SteamVrOverlay
-            overlay = SteamVrOverlay(panel, settings.get("vr"),
-                                     args.config.with_name(args.config.stem + ".vr.local.json"),
-                                     args.config.with_name("input-gate.local.json"),
-                                     mouse_mode=args.vr_mouse_mode)
-            panel.attach_overlay(overlay)
-        except Exception as exc:
-            panel._set_message(f"SteamVR overlay unavailable: {exc}")
-    result = app.exec()
-    worker.stop()
-    if overlay is not None:
-        overlay.close()
-    return result
+    return run(settings, args.config)
 
 
 if __name__ == "__main__":

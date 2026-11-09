@@ -82,8 +82,8 @@ shares the existing zoom/FIT scale, and stays grid-north-up. The existing roughl
 
 With MAP VIEW selected, bezel-style controls appear along the plot edges:
 
-- Left: **BRT + / BRT -**, 0–100% background brightness in 10% steps.
-- Right: **CON + / CON -**, 0–100% native background contrast in 10% steps.
+- Left: **BRT + / BRT -**, 0â€“100% background brightness in 10% steps.
+- Right: **CON + / CON -**, 0â€“100% native background contrast in 10% steps.
 - Bottom left: **CHART / ELEV / SAT**, cycling DCS's map modes.
 - Bottom right: **RESET**, restoring BRT 70, CON 100 and ELEV.
 
@@ -120,7 +120,7 @@ transmit switch, jammer power, pod loadout and effective jamming range. It scans
 live, active enemy radar emitters with LOS, up to the 100 NM UI ceiling. Contacts
 can be inspected, selected and exported before they enter jamming range. Actual
 jamming still uses the original range/probability calculations. The former
-roughly 55–60 NM contact-list cutoff inherited from jammer scoring is removed.
+roughly 55â€“60 NM contact-list cutoff inherited from jammer scoring is removed.
 
 The **FILTER: type** button cycles **ALL / EWR / SAM / SHORAD / SEA / OTHER**.
 The range button cycles **100 / 80 / 60 / 40 / 20 NM**, starting at 100.
@@ -154,7 +154,7 @@ Update **both** the VR PC and the server hook/embedded mission adapter using the
 steps below. The F10 switch, filtered coordinate pages, category metadata, height and 100 NM
 export cap need this release's server adapter and hook. Until then the F10 switch is disabled with an update
 hint; the existing HSD and jammer controls remain usable. Restart the client
-relay after updating the server. The Python TLS bridge, firewall and mission
+relay after updating the server. The firewall and mission
 sandbox do not need changes. The supplied gameplay source remains an unchanged
 byte prefix; server additions are confined to the appended UI adapter.
 
@@ -183,7 +183,7 @@ provide those positions.
 4. Restart DCS Server and load the updated mission. Pair again through chat if
    the server restart cleared its pairing state.
 
-No Python TLS bridge update, firewall opening or mission-sandbox change is needed.
+No additional firewall opening or mission-sandbox change is needed.
 
 ### VR PC
 
@@ -197,7 +197,7 @@ git pull --ff-only
 Restart DCS and launch the relay with the existing environment:
 
 ```powershell
-.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.lan.json
+.\.venv-client\Scripts\python.exe -m overlay.native_panel --config config/connection.session.json
 ```
 
 The installer copies the new `Growler_TacticalMap.lua` next to the theme and

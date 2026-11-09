@@ -1,6 +1,0 @@
-{
-  "host": "192.168.1.76",
-  "port": 44321,
-  "ca_file": "",
-  "cert_sha256": "replace-with-server-certificate-sha256"
-}

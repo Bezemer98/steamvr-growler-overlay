@@ -48,7 +48,6 @@ for %%P in ("%profile%") do set "profileName=%%~nxP"
 set "profileSelector="
 if /i not "%profileName%"=="DCS" set "profileSelector=%profileName%"
 set "connection=%~dp0config\connection.session.json"
-if not exist "%connection%" set "connection=%~dp0config\connection.lan.json"
 rem Qt wheels contain deep paths. Keep the runtime outside the checkout.
 if not defined LOCALAPPDATA (
     echo LOCALAPPDATA is unavailable. Run the installer as your usual DCS user.

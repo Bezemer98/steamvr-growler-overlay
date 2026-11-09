@@ -2,20 +2,26 @@
 import json
 import unittest
 from unittest.mock import patch
-from urllib.parse import quote, unquote
 
 from overlay.jet_transfer import JetTransfer
-from overlay.protocol import BridgeError
+from overlay.session_transport import TransportError
 from overlay.worker import NetworkWorker
-from tests import test_dcs_pairing
+from tests.dcs_hook_fixture import DcsHookFixture
 
 
 class WorkerBatchTests(unittest.TestCase):
     def run_batch(self, interval, setup_manual=False):
-        hook=test_dcs_pairing.PairingTests()
-        hook.setUp()
-        client=hook.pair(2,'a'*32,'c'*32)
-        clock=[100.0]
+        hook = DcsHookFixture()
+        g = hook.globals
+        g.players[2].slot = 123
+        g.rpc.method.GrowlerEWHelloV1(2, 1, 'a'*32)
+        generation = g.offers[1][5]
+        g.rpc.method.GrowlerEWRequestV1(2, 1, generation, 1, 'STATUS', '', '', '')
+        g.deliverEvents()
+        g.hook.onSimulationFrame()
+        context = json.loads(g.offers[2][5])['commandContext']
+        g.now += 1
+        clock=[101.0]
         requests=[]
         uploaded=[]
         hook.lua.globals().makeSnapshot=lambda player,action,value: json.dumps(dict(
@@ -25,27 +31,33 @@ class WorkerBatchTests(unittest.TestCase):
           return makeSnapshot(player,action,value) end''')
 
         class Remote:
-            sequence=0
-            def __init__(self, **kwargs): pass
+            sequence = 1
+            identity = "test-session"
+
+            def __init__(self, channel): pass
             def connect(self): pass
+            def check(self): pass
             def close(self): pass
-            def request(self, kind, action='', value=''):
-                self.sequence+=1
-                hook.lua.globals().now=clock[0]
-                fields=['REQ',str(self.sequence),kind]
-                if kind=='SET': fields += [quote(action,safe=''),quote(value,safe='')]
-                requests.append((clock[0],kind,action,value))
-                reply=hook.globals.send(client,'|'.join(fields)).strip().split('|',3)
-                message=unquote(reply[3])
-                if reply[2]!='OK': raise BridgeError(message)
-                return json.loads(message)
+
+            def request(self, kind, action='', value='', *, command_context=''):
+                self.sequence += 1
+                g.now = clock[0]
+                requests.append((clock[0], kind, action, value))
+                g.rpc.method.GrowlerEWRequestV1(2, 1, generation, self.sequence, kind, action, value, command_context)
+                g.deliverEvents()
+                g.hook.onSimulationFrame()
+                reply = g.offers[len(g.offers)]
+                assert reply[3] == self.sequence
+                if not reply[4]:
+                    raise TransportError(reply[5])
+                return json.loads(reply[5])
 
         class Worker(NetworkWorker):
             def msleep(self, milliseconds):
                 clock[0]+=milliseconds/1000
                 if clock[0]>110: raise AssertionError('Worker batch did not finish')
 
-        worker=Worker(dict(host='localhost',token='a'*32))
+        worker=Worker(None)
         worker.COMMAND_INTERVAL=interval
         jet=JetTransfer(worker,'a'*64)
         def launch():
@@ -59,10 +71,10 @@ class WorkerBatchTests(unittest.TestCase):
         worker.waypoint_received.connect(snapshot)
         def connected(ready,detail):
             if ready:
-                if setup_manual: worker.submit('targeting','MANUAL')
-                jet.start(['Site 0'],51,'Hornet',100,'Alpha')
+                if setup_manual: worker.submit('targeting','MANUAL',context)
+                jet.start(['Site 0'],51,'Hornet',100,'Alpha', command_context=context)
         worker.link_changed.connect(connected)
-        with patch('overlay.worker.BridgeClient',Remote), patch('overlay.worker.time.monotonic',lambda:clock[0]):
+        with patch('overlay.worker.DcsSessionClient',Remote), patch('overlay.worker.time.monotonic',lambda:clock[0]):
             worker.run()
         return requests,uploaded,jet
 

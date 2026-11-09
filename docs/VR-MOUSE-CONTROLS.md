@@ -1,5 +1,7 @@
 # Mouse controls for the SteamVR kneeboard
 
+> Historical legacy overlay notes. Current installs use the [native DCS session panel](DCS-SESSION.md).
+
 **Legacy mode only.** For DCS's native mouse, use the
 [native DCS panel](NATIVE-DCS-PANEL.md). The experiments below require
 `--legacy-steamvr` and use a replacement cursor.

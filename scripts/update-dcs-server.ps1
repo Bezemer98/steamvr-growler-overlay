@@ -3,12 +3,7 @@ param(
     [string]$Mission,
     [switch]$SkipPull,
     [switch]$NoPrompt,
-    [string]$DcsExecutable,
-    [string]$ProfileSelector,
-    [string]$Python,
-    [ValidateSet('tls','dcs-session')][string]$Transport,
-    [string]$Certificate,
-    [string]$PrivateKey
+    [ValidateSet('dcs-session')][string]$Transport
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -95,6 +90,9 @@ try {
     if (Test-Path -LiteralPath $automationConfig) {
         $automation = Get-Content -LiteralPath $automationConfig -Raw | ConvertFrom-Json
         if ($automation.dcs_profile -ine $DcsProfile) { throw 'The installed supervisor uses another Saved Games profile.' }
+        if ($automation.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+            throw 'The installed supervisor belongs to another Windows account.'
+        }
         $managedTask = Get-OwnedGrowlerTask Server $automationConfig
         if ($managedTask -and $managedTask.Settings.Enabled) {
             Suspend-GrowlerTask $managedTask $automationConfig
@@ -152,24 +150,15 @@ try {
             Write-Output 'Copying this Lua file alone does not update an embedded mission script.'
         }
         Write-Output ''
-        $transportPath = Join-Path $hooksFolder 'Growler_EW.transport'
-        $installedTransport = if (Test-Path -LiteralPath $transportPath) { [IO.File]::ReadAllText($transportPath).Trim() } else { 'tls' }
-        if ($DcsExecutable -or $Transport) {
-            $modeOption = @{}
-            if ($Transport) { $modeOption.Transport = $Transport }
-            & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Server -DcsExecutable $DcsExecutable -DcsProfile $DcsProfile -ProfileSelector $ProfileSelector -Python $Python -Certificate $Certificate -PrivateKey $PrivateKey @modeOption
-            if ($Transport) { $installedTransport = $Transport }
-        } elseif ($resumeTask -and $installedTransport -eq 'tls') {
-            Resume-GrowlerTask $managedTask
-        }
-        Write-Output ('Start DCS Server normally and load the updated mission. EW transport: ' + $installedTransport)
+        & (Join-Path $PSScriptRoot 'install-network-automation.ps1') -Role Server -DcsProfile $DcsProfile -Transport dcs-session
+        Write-Output 'Start DCS Server normally and load the updated mission. EW transport: dcs-session'
         Write-Output 'Check dcs.log for: Mission sandbox/API round trip verified'
         Write-Output ('Confirm dcs.log says: [GrowlerAEA] Mission adapter v' + $missionVersion + ' loaded')
     } finally { Pop-Location }
 } catch {
     Write-Error -Message $_.Exception.Message -ErrorAction Continue
     if (Get-Variable resumeTask -ValueOnly -ErrorAction SilentlyContinue) {
-        Write-Warning 'The server supervisor was paused for this update. After repairing the installation, rerun with -DcsExecutable to re-enable it.'
+        Write-Warning 'The retired server supervisor was paused. Repair the installation and rerun the server updater to remove the old task.'
     }
     exit 1
 }

@@ -7,7 +7,8 @@ import threading
 import time
 from collections import deque
 
-from .protocol import BridgeError
+class TransportError(RuntimeError):
+    pass
 
 
 class SessionChannel:
@@ -74,9 +75,9 @@ class DcsSessionClient:
     def _check(self):
         channel = self.channel
         if self.stopped or channel.identity != self.identity or not channel.active:
-            raise BridgeError("No current multiplayer session")
+            raise TransportError("No current multiplayer session")
         if time.monotonic() - channel.seen_at > 2:
-            raise BridgeError("Native relay heartbeat stale")
+            raise TransportError("Native relay heartbeat stale")
 
     def check(self):
         with self.channel.condition:
@@ -88,13 +89,13 @@ class DcsSessionClient:
             self.identity = channel.identity
             self._check()
             if not channel.supported:
-                raise BridgeError("UPDATE REQUIRED")
+                raise TransportError("UPDATE REQUIRED")
             if time.monotonic() < channel.probe_after:
-                raise BridgeError("EW NOT AVAILABLE")
+                raise TransportError("EW NOT AVAILABLE")
         challenge = secrets.token_hex(16)
         ok, generation = self._exchange({"ticket": challenge, "id": 0}, "EW NOT AVAILABLE")
         if not ok or not re.fullmatch(r"g[0-9]{1,16}-" + challenge, generation):
-            raise BridgeError("UPDATE REQUIRED")
+            raise TransportError("UPDATE REQUIRED")
         self.generation = generation
 
     def _exchange(self, outbound, timeout_message):
@@ -112,7 +113,7 @@ class DcsSessionClient:
                     if remaining <= 0:
                         if outbound["id"] == 0:
                             channel.probe_after = time.monotonic() + 30
-                        raise BridgeError(timeout_message)
+                        raise TransportError(timeout_message)
                     channel.condition.wait(min(remaining, 0.25))
             finally:
                 channel.pending, channel.reply = None, None
@@ -120,17 +121,17 @@ class DcsSessionClient:
     def request(self, kind, action="", value="", *, command_context=""):
         self.sequence += 1
         if kind == "SET" and not command_context:
-            raise BridgeError("Aircraft context changed")
+            raise TransportError("Aircraft context changed")
         ok, payload = self._exchange({
             "ticket": secrets.token_hex(16), "generation": self.generation, "id": self.sequence,
             "kind": kind, "action": action, "value": value, "context": command_context,
         }, "Command outcome unknown; refreshing status" if kind == "SET" else "DCS EW reply timed out")
         if not ok:
-            raise BridgeError(payload)
+            raise TransportError(payload)
         try:
             return json.loads(payload)
         except ValueError as exc:
-            raise BridgeError("Server returned invalid JSON") from exc
+            raise TransportError("Server returned invalid JSON") from exc
 
     def interrupt(self):
         with self.channel.condition:

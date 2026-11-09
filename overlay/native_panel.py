@@ -17,7 +17,6 @@ import time
 
 from .settings import load_settings
 from .jet_transfer import JetTransfer
-from .pilot_match import PilotMatch
 from .session_transport import SessionChannel
 
 LOG = logging.getLogger(__name__)
@@ -40,11 +39,10 @@ VALUES = {
 class NativePanelRelay:
     PORT = 44324
 
-    def __init__(self, worker, token, port=PORT, *, pilot_match=None, session_channel=None):
+    def __init__(self, worker, token, port=PORT, *, session_channel=None):
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
         self.worker, self.token = worker, token
-        self.pilot_match = pilot_match
         self.session_channel = session_channel
         self.connected = False
         self.status, self.targets = {}, []
@@ -178,12 +176,9 @@ class NativePanelRelay:
         if scope not in ("FLIGHT", "GLOBAL") or req.get("map_visible") is not True:
             scope = "OFF"
         with self._lock:
-            pilot_match = self.pilot_match
             channel = self.session_channel
             if channel and not channel.observe(req, address):
                 return None
-            probe = pilot_match.observe(req, address) if pilot_match else None
-            identity_source = channel or pilot_match
             if "dlink_scope" in req:
                 self.worker.set_dlink_scope(scope)
             if req.get("map_visible") is True:
@@ -205,10 +200,10 @@ class NativePanelRelay:
                         "GUI creation failed: " + report[1] if report[1] else "GUI initializing")
                     LOG.info("DCS native hook: %s", detail)
             fresh = (self.connected and time.monotonic() - self._state_time <= 4.0
-                     and (not identity_source or identity_source.belongs_to(self.worker.match_identity, req, address)))
+                     and (not channel or channel.belongs_to(self.worker.match_identity, req, address)))
             ready = bool(fresh and self.status.get("ready"))
-            context = self.status.get("commandContext", "") if identity_source else ""
-            command_ready = ready and (not identity_source or bool(context and req.get("command_context") == context))
+            context = self.status.get("commandContext", "") if channel else ""
+            command_ready = ready and (not channel or bool(context and req.get("command_context") == context))
             accepted = None
             if req.get("kind") in ("jet_send", "jet_cancel"):
                 key = (address, session)
@@ -274,9 +269,6 @@ class NativePanelRelay:
                             {"available": False, "message": "Waiting for transmitter coordinates"},
                         "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
                             {"available": False, "message": "Waiting for fresh tactical positions"}}
-            if probe:
-                response["match_id"] = probe
-                response["match_endpoint"] = pilot_match.endpoint
             if channel:
                 response["ew_token"] = self.token
                 response["ew_request"] = channel.outbound(req, address)
@@ -323,14 +315,11 @@ def run(settings, config, *, stop_event=None):
         LOG.error("Native panel key missing. Run scripts/install-native-panel.ps1 with DCS closed.")
         return 2
     app = QCoreApplication(sys.argv[:1])
-    worker = NetworkWorker(settings)
+    channel = SessionChannel()
+    worker = NetworkWorker(channel)
     try:
-        if settings.get("transport") == "dcs-session":
-            worker.session_channel = SessionChannel()
-        else:
-            worker.pilot_match = PilotMatch(settings.get("dcs_endpoint"))
         relay = NativePanelRelay(worker, json.loads(key_file.read_text(encoding="utf-8-sig"))["token"],
-                                 pilot_match=worker.pilot_match, session_channel=worker.session_channel)
+                                 session_channel=channel)
     except (ValueError, KeyError, OSError) as exc:
         LOG.error("Native panel setup: %s", exc)
         return 2

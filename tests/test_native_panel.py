@@ -144,13 +144,13 @@ class NativeRelayTests(unittest.TestCase):
         self.call(kind='set', action='xmit', value='ON')
         self.worker.submit.assert_called_once()
 
-    def test_pilot_credentials_are_shared_with_existing_client(self):
+    def test_old_connection_profile_is_rejected_without_creating_credentials(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
-            config = Path(directory)/'connection.json'
-            config.write_text(json.dumps({'host':'127.0.0.1'}))
-            first = load_settings(config)
-            self.assertEqual(first, load_settings(config))
-            self.assertNotIn('token', json.loads(config.read_text()))
+            config = Path(directory) / 'connection.json'
+            config.write_text(json.dumps({'host': '127.0.0.1'}))
+            with self.assertRaisesRegex(ValueError, 'Select the DCS session profile'):
+                load_settings(config)
+            self.assertEqual(list(Path(directory).iterdir()), [config])
 
     def test_map_polling_is_requested_only_while_visible_and_expires(self):
         self.call(map_visible=True)

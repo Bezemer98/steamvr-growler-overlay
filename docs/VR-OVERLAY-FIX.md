@@ -1,5 +1,7 @@
 # SteamVR overlay fix — 30 October 2026
 
+> Historical legacy overlay notes. Current installs use the [native DCS session panel](DCS-SESSION.md).
+
 The large "could not create overlay (error 158913789974)" number was a valid
 overlay handle misinterpreted as an error. pyopenvr returns the handle directly
 and raises for native OpenVR errors. Its texture setter returns None on success,

@@ -4,42 +4,18 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
-import tempfile
 import time
 import unittest
 
-from overlay.protocol import BridgeError
-from overlay.session_transport import DcsSessionClient, SessionChannel
+from overlay.session_transport import DcsSessionClient, SessionChannel, TransportError
 from overlay.settings import load_settings
-from overlay.supervisor import server_bridge_enabled
-from tests import test_dcs_pairing
+from tests.dcs_hook_fixture import DcsHookFixture
 
 
 class SessionHookTests(unittest.TestCase):
     def setUp(self):
-        fixture = test_dcs_pairing.PairingTests()
-
-        def load_hook():
-            fixture.lua.execute("""
-              io.open=function() return {read=function() return 'dcs-session' end,close=function() end} end
-              local oldRequire=require
-              require=function(name)
-                assert(name~='socket','Session hook must not load LuaSocket')
-                return oldRequire(name)
-              end
-              DCS.getRealTime=function() return now end
-              DCS.UNIT_NAME=1
-              DCS.getUnitProperty=function(slot) return 'Growler-'..slot end
-              rpc.sendEvent=function(to, method, ...)
-                assert(method=='GrowlerEWReplyV1')
-                offers[#offers+1]={to=to, ...}
-              end
-              sandbox.GROWLER_AEA_VR_API.slotIdentityVersion=1
-            """)
-            fixture.lua.execute(Path("dcs/Growler_AEA_Hook.lua").read_text(encoding="utf-8"))
-
-        fixture.load_hook = load_hook
-        fixture.setUp()
+        fixture = DcsHookFixture()
+        self.lua = fixture.lua
         self.g = fixture.globals
         self.hello = self.g.rpc.method.GrowlerEWHelloV1
         self.request = self.g.rpc.method.GrowlerEWRequestV1
@@ -106,6 +82,28 @@ class SessionHookTests(unittest.TestCase):
         self.request(2, 1, new_gen, 3, "STATUS", "", "", "")
         self.assertEqual(len(self.g.calls), 1)
 
+    def test_session_routes_tactical_queries_and_waypoint_to_current_aircraft(self):
+        self.g.sandbox.GROWLER_AEA_VR_API.map = self.lua.eval(
+            """function(player, page, filter, range, unit)
+                 assert(page==2 and filter=="SAM" and range==40 and unit=="Growler-123")
+                 return '{"available":true}'
+               end""")
+        self.g.sandbox.GROWLER_AEA_VR_API.dlink = self.lua.eval(
+            """function(player, scope, unit)
+                 assert(scope=="FLIGHT" and unit=="Growler-123")
+                 return '{"available":true}'
+               end""")
+        gen = self.negotiate(2, "a" * 32)
+        self.request(2, 1, gen, 1, "STATUS", "", "", "")
+        self.flush()
+        context = json.loads(self.g.offers[2][5])["commandContext"]
+        operations = [("TARGETS", "", "", ""), ("MAP", "PAGE_SAM_R40", "2", ""),
+                      ("DLINK", "FLIGHT", "", ""), ("SET", "waypoint", "Site α", context)]
+        for sequence, operation in enumerate(operations, 2):
+            self.request(2, 1, gen, sequence, *operation)
+            self.flush()
+            self.assertTrue(self.g.offers[sequence + 1][4])
+
 
 class SessionChannelTests(unittest.TestCase):
     address = ("127.0.0.1", 54321)
@@ -141,16 +139,9 @@ class SessionChannelTests(unittest.TestCase):
             self.assertEqual(self.outbound()["generation"], generation)
             self.observe(1, session="local-b")
             self.assertFalse(self.observe(4), "Delayed prior-generation packets must not revive it")
-            with self.assertRaisesRegex(BridgeError, "No current multiplayer session"):
+            with self.assertRaisesRegex(TransportError, "No current multiplayer session"):
                 operation.result(1)
 
     def test_session_profile_has_no_tls_or_pilot_credentials(self):
         settings = load_settings(Path("config/connection.session.json"))
         self.assertEqual(settings, {"transport": "dcs-session"})
-        with tempfile.TemporaryDirectory() as directory:
-            hook_dir = Path(directory) / "Scripts" / "Hooks"
-            hook_dir.mkdir(parents=True)
-            config = {"dcs_profile": directory}
-            self.assertTrue(server_bridge_enabled(config))
-            (hook_dir / "Growler_EW.transport").write_text("dcs-session")
-            self.assertFalse(server_bridge_enabled(config))

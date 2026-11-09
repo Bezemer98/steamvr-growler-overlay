@@ -8,7 +8,7 @@ native panel and in the server log. See [version history and update rules](../do
 
 `Growler_AEA_Hook.lua` belongs in the dedicated server profile's `Scripts\Hooks` folder. `Growler_AEA_VR_Users.example.lua` is a template; the real `Growler_AEA_VR_Users.lua` contains per-pilot token-to-UCID mappings and is ignored by Git.
 
-The hook listens only on loopback port `44322`. The Python TLS bridge is the only component intended to accept remote pilot connections. Do not create a public firewall rule until the TLS certificate, client configuration, and token mapping are ready.
+The server hook uses directed RPC over the current DCS multiplayer session.
 
 ## DCS security setting
 

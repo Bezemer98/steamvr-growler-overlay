@@ -47,23 +47,19 @@ local function boot()
   local state = {}
   local linkUp, resetArmedUntil = false, 0
   local hook = {}
-  local match = {generation=0, nextProbe=0, linkStatus='RELAY OFFLINE'}
-  local modeFile = io.open(base .. 'transport', 'r')
-  local ew = {enabled=modeFile and modeFile:read('*l')=='dcs-session'}
-  if modeFile then modeFile:close() end
+  local ew = {generation=0, linkStatus='RELAY OFFLINE'}
   local rpcOk, rpc = pcall(require, 'RPC')
   local rpcAvailable = rpcOk and type(rpc)=='table' and type(rpc.method)=='table' and type(rpc.sendEvent)=='function'
     and type(net.send_rpc_request)=='function' and type(net.get_server_id)=='function'
-  match.available = not ew.enabled and rpcAvailable and rpc.method.GrowlerMatchOfferV1==nil
   local function currentEndpoint()
-    if match.disconnected or type(net.get_server_host)~='function' then return '' end
+    if ew.disconnected or type(net.get_server_host)~='function' then return '' end
     local host=net.get_server_host()
     return type(host)=='string' and #host<=80 and host or ''
   end
   local function matchHex(value)
     return type(value)=='string' and #value==32 and value:match('^[a-f0-9]+$')
   end
-  ew.available = ew.enabled and rpcAvailable and rpc.method.GrowlerEWReplyV1==nil
+  ew.available = rpcAvailable and rpc.method.GrowlerEWReplyV1==nil
   if ew.available then
     rpc.method.GrowlerEWReplyV1=function(sender,version,correlation,id,ok,payload)
       local pending=ew.pending
@@ -97,12 +93,6 @@ local function boot()
       pcall(rpc.sendEvent,dest,'GrowlerEWRequestV1',1,correlation,id,request.kind,request.action,request.value,request.context)
     end
   end
-  if match.available then
-    rpc.method.GrowlerMatchOfferV1=function(sender,id,secret)
-      if sender==net.get_server_id() and match.id==id and match.endpoint==currentEndpoint()
-        and matchHex(secret) then match.offer=secret end
-    end
-  end
   local uiReady, uiError, lastUiAttempt = false, '', -math.huge
 
   local function send(kind, action, value)
@@ -112,13 +102,8 @@ local function boot()
                      map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy and hsd.dlinkScope or 'OFF',
                      map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
                      map_range=hsd.emitterRange,waypoint_start=hsd.jetStart,
-                     dcs_endpoint=currentEndpoint(),match_rpc=match.available==true,
-                     match_id=match.id,match_offer=match.offer,command_context=state.commandContext}
-    if ew.enabled then
-      request.ew_active=currentEndpoint()~=''
-      request.ew_supported=ew.available
-      request.ew_reply=ew.reply
-    end
+                     command_context=state.commandContext,ew_active=currentEndpoint()~='',
+                     ew_supported=ew.available,ew_reply=ew.reply}
     udp:send(net.lua2json(request))
     -- A command is never retried automatically: toggles must execute once.
   end
@@ -521,7 +506,7 @@ local function boot()
       hsd.clearButton:setText('Clear jet selection')
       hsd.clearButton:setEnabled(ready and not paused and not hsd.jetBusy and jetCount>0)
     end
-    statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or match.linkStatus)))
+    statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or ew.linkStatus)))
     statusLabel:setTooltipText(not ready and (state.message or hsd.lastMessage or '') or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
@@ -907,11 +892,11 @@ local function boot()
   end
 
   local function resetSession()
-    match.generation=match.generation+1
-    session=tostring(socket.gettime())..':'..match.generation
+    ew.generation=ew.generation+1
+    session=tostring(socket.gettime())..':'..ew.generation
     ew.pending,ew.reply,ew.host,ew.slot=nil,nil,currentEndpoint(),nil
     ready=false; linkUp=false; lastReply=0
-    if ew.enabled then state={}; targets={}; hsd.dlink={}; hsd.pending={} end
+    state={}; targets={}; hsd.dlink={}; hsd.pending={}
   end
   function hook.onSimulationStart() running=true; paused=false; ensureUi(socket.gettime()) end
   function hook.onMissionLoadEnd() running=true; paused=false; ensureUi(socket.gettime()) end
@@ -923,7 +908,7 @@ local function boot()
     mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}
     hsd.dlink={}; hsd.dlinkInspect=nil
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
-    if ew.enabled then resetSession() end
+    resetSession()
     if uiReady then setShown(false); render() end
   end
   function hook.onMissionLoadBegin() hook.onSimulationStop() end
@@ -934,15 +919,14 @@ local function boot()
   end
   function hook.onSimulationResume() paused=false; render() end
   local function netChanged(disconnected)
-    match.disconnected=disconnected
+    ew.disconnected=disconnected
     resetSession()
-    match.id,match.offer,match.endpoint=nil,nil,nil
     send('poll')
   end
   function hook.onNetConnect() netChanged(false) end
   function hook.onNetDisconnect() netChanged(true) end
   function hook.onSimulationFrame()
-    if ew.enabled then
+    do
       local endpoint=currentEndpoint()
       if ew.host~=endpoint then resetSession() end
       if endpoint~='' and type(net.get_my_player_id)=='function' and type(net.get_player_info)=='function' then
@@ -964,26 +948,12 @@ local function boot()
       if #raw <= 60000 then
         local ok, data = pcall(net.json2lua,raw)
         if ok and type(data)=='table' and data.v==1 and data.session==session
-           and (not ew.enabled or data.ew_token==token)
+           and data.ew_token==token
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
            and type(data.status)=='table' and type(data.targets)=='table' then
           lastAccepted=data.id; lastReply=now; hsd.relayStale=false
-          if ew.enabled then sendSessionRequest(data.ew_request,now) end
-          local endpoint=currentEndpoint()
-          if match.available and endpoint~='' and endpoint==data.match_endpoint and matchHex(data.match_id) then
-            if match.id~=data.match_id or match.endpoint~=endpoint then
-              match.id,match.endpoint,match.offer,match.nextProbe=data.match_id,endpoint,nil,0
-            end
-            if not match.offer and now>=match.nextProbe then
-              match.nextProbe=now+1
-              pcall(rpc.sendEvent,net.get_server_id(),'GrowlerMatchProbeV1',match.id)
-            end
-          else
-            match.id,match.offer,match.endpoint=nil,nil,nil
-          end
-          local matching=data.match_id or tostring(data.message):find('DCS pilot matching pending',1,true)
-          match.linkStatus=matching and 'MATCHING PILOT' or 'SERVER OFFLINE'
-          if ew.enabled then match.linkStatus=data.connected==true and 'DCS SESSION' or tostring(data.message or '') end
+          sendSessionRequest(data.ew_request,now)
+          ew.linkStatus=data.connected==true and 'DCS SESSION' or tostring(data.message or '')
           if data.accepted==false then
             for name,pending in pairs(hsd.pending) do
               if pending.id==data.id then hsd.pending[name]=nil end
@@ -1040,7 +1010,7 @@ local function boot()
       if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
       hsd.dlink={}; hsd.dlinkInspect=nil; hsd.mapMotion=nil; hsd.dlinkMotion=nil
       ready=false; linkUp=false; state={}; targets={}; mapData={available=false,message='Relay unavailable; tactical positions hidden'}
-      match.linkStatus='RELAY OFFLINE'
+      ew.linkStatus='RELAY OFFLINE'
       if uiReady then
         statusLabel:setText('Native relay unavailable; controls disabled')
         messageLabel:setText('Check the Growler client supervisor task and logs.')

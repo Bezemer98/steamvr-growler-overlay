@@ -1,10 +1,9 @@
-# Experimental DCS session transport
+# DCS session transport
 
 The native Growler panel can carry EW operations inside its current DCS
 multiplayer session. Its local relay still binds UDP 44324 on `127.0.0.1`.
 Session mode uses the server's existing DCS game listener and disables both
-Growler TCP listeners. Live 4G acceptance is pending. Existing TLS installs
-remain the default unless the operator explicitly selects session mode.
+Growler TCP listeners. See the [4G and LAN evidence](evidence/dcs-session-2026-11-09.md).
 
 ## Read-only feasibility test
 
@@ -48,9 +47,8 @@ For manual deployment and network verification, use the steps below.
    Pass `-DcsProfile` if the server uses a different profile. The updater backs
    up the hook and optional mission archive. The installer stops and disables
    only the server task owned by that checkout and profile. It writes the
-   mode atomically to `Scripts\Hooks\Growler_EW.transport`, shared by the hook
-   and server supervisor. Session mode needs no server Python runtime, TLS
-   certificate or LuaSocket.
+   session marker and removes the owned task registration. DCS runs the
+   hook without a server Python runtime, TLS certificate or LuaSocket.
 3. Remove the old router forwarding and Windows firewall allowance for
    TCP 44321 if you previously created them. Preserve the existing DCS game
    port and independently configured integrations.
@@ -66,7 +64,7 @@ For manual deployment and network verification, use the steps below.
 ## Client installation
 
 Build with `python scripts/package-vr-client.py` and extract
-`dist\Growler-VR-client-Session-Experimental.zip` on the client. Close DCS and
+`dist\Growler-VR-client-Session.zip` on the client. Close DCS and
 run `autoinstall.bat`. It looks for the executable in existing DCS logs,
 registry entries and common installation folders. If it finds multiple
 matches, select the executable or Saved Games profile you normally use.
@@ -103,13 +101,3 @@ the owned client task, native panel and probe files, Growler's export block,
 local relay credentials and logs, and the dedicated one-click Python environments.
 DCS settings, other exporters, backups, TLS pilot credentials and separately
 managed Python environments remain available.
-
-## Explicit TLS rollback
-
-With DCS closed, use the server updater with `-Transport tls`,
-`-DcsExecutable` and the prior certificate, key, runtime and profile paths.
-It re-registers the existing managed server task. Reinstall the native
-client against the previous TLS connection profile. The optional
-`python scripts/package-vr-client.py --tls` command builds the legacy LAN ZIP.
-Restore only the TLS network access you deliberately need. Keep saved TLS
-credentials private during the migration.

@@ -68,7 +68,8 @@ function global:Get-Command {}
             with (scripts / "growler-task.ps1").open("a") as file:
                 file.write("\nfunction Suspend-GrowlerTask($Task, $ConfigPath) { $global:paused++ }\n")
             profile = folder / "DCS.release_server"
-            profile.mkdir()
+            (profile / "Scripts/Hooks").mkdir(parents=True)
+            (profile / "Scripts/Hooks/Growler_AEA_Hook.lua").write_text("GrowlerEWRequestV1")
             client_panel = folder / "DCS/Scripts/GrowlerNativePanel"
             client_panel.mkdir(parents=True)
             config = folder / "config"
@@ -78,7 +79,7 @@ function global:Get-Command {}
             for name in ("DCS.exe", "DCS_server.exe", "python.exe", "pythonw.exe", "server.crt", "server.key"):
                 (folder / name).write_text("test file")
             wrapper = folder / "task-test.ps1"
-            wrapper.write_text("""
+            wrapper.write_text(r"""
 $ErrorActionPreference = 'Stop'
 $global:registered = $null
 $global:paused = 0
@@ -115,22 +116,21 @@ function global:Register-ScheduledTask {
 function global:Start-ScheduledTask { param($TaskPath,$TaskName) $global:started++ }
 function global:Unregister-ScheduledTask { param($InputObject,$Confirm) $global:registered = $null }
 $installer = Join-Path $PSScriptRoot 'scripts/install-network-automation.ps1'
-$paths = @{
-    DcsExecutable=(Join-Path $PSScriptRoot 'DCS_server.exe')
-    DcsProfile=(Join-Path $PSScriptRoot 'DCS.release_server')
-    Python=(Join-Path $PSScriptRoot 'python.exe')
-    Certificate=(Join-Path $PSScriptRoot 'server.crt')
-    PrivateKey=(Join-Path $PSScriptRoot 'server.key')
+$serverConfig = Join-Path $PSScriptRoot 'config/growler-server.local.json'
+$serverConfig = (Resolve-Path -LiteralPath (Split-Path -Parent $serverConfig)).ProviderPath + '\growler-server.local.json'
+$serverProfile = Join-Path $PSScriptRoot 'DCS.release_server'
+@{
+    dcs_profile=$serverProfile
+    owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+} | ConvertTo-Json | Set-Content -LiteralPath $serverConfig
+$global:registered = [pscustomobject]@{
+    TaskName='Growler-DCS-Server'
+    Actions=@([pscustomobject]@{Arguments=('-m overlay.supervisor "' + $serverConfig + '"')})
 }
-& $installer -Role Server @paths
-$first = $global:registered
-& $installer -Role Server @paths
-if ($global:registered.TaskName -ne 'Growler-DCS-Server' -or $first.Actions[0].Arguments -ne $global:registered.Actions[0].Arguments) {
-    throw 'Repair changed the task identity'
+& $installer -Role Server -DcsProfile $serverProfile -Transport dcs-session
+if ($global:registered -or $global:paused -ne 1 -or $global:started -ne 0) {
+    throw 'Server migration did not remove the old owned task'
 }
-if ($global:started -ne 2 -or $global:paused -ne 1) { throw 'Repair did not coordinate the existing task' }
-& $installer -Role Server -Action Uninstall
-if ($global:registered -or $global:paused -ne 2) { throw 'Uninstall did not remove the owned task' }
 $client = @{
     DcsExecutable=(Join-Path $PSScriptRoot 'DCS.exe')
     DcsProfile=(Join-Path $PSScriptRoot 'DCS')
@@ -138,7 +138,7 @@ $client = @{
     Connection=(Join-Path $PSScriptRoot 'config/connection.session.json')
 }
 & $installer -Role Client @client
-if ($global:registered.TaskName -ne 'Growler-DCS-Client' -or $global:started -ne 3) {
+if ($global:registered.TaskName -ne 'Growler-DCS-Client' -or $global:started -ne 1) {
     throw 'Client task was not registered and started'
 }
 """)

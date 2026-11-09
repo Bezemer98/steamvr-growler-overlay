@@ -1,6 +1,6 @@
 """Real Qt threads, local UDP and command/state round trip, without a GUI window.
 
-The remote server is simulated; its actual TLS path has separate regression
+The remote server is simulated; the DCS session path has separate regression
 tests. Native DCS widget rendering/VR hit-testing require the headset PC.
 """
 import json
@@ -12,7 +12,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QTimer
 from overlay.native_panel import NativePanelRelay
 from overlay.worker import NetworkWorker
-from overlay.protocol import BridgeError
+from overlay.session_transport import SessionChannel, TransportError
 
 old_server='--old-server' in sys.argv
 filtered='--filter' in sys.argv
@@ -22,19 +22,27 @@ jet='--jet' in sys.argv or batch
 
 
 class Remote:
+    def check(self): pass
+    def interrupt(self): pass
     xmit = False
     targeting_mode = 'AUTO'
     last_command = 0.0
     commands = []
     map_attempts = 0
 
-    def __init__(self, **kwargs): pass
-    def connect(self): pass
+    def __init__(self, channel):
+        self.channel = channel
+
+    def connect(self):
+        with self.channel.condition:
+            if not self.channel.condition.wait_for(lambda: self.channel.identity is not None, timeout=2):
+                raise TransportError('Test client did not send a heartbeat')
+            self.identity = self.channel.identity
     def close(self): pass
-    def request(self, kind, action='', value=''):
+    def request(self, kind, action='', value='', *, command_context=''):
         if kind == 'SET':
             now=time.monotonic()
-            if now-self.last_command<.15: raise BridgeError('Rate limited')
+            if now-self.last_command<.15: raise TransportError('Rate limited')
             Remote.last_command=now
             self.commands.append((action, value))
             if action=='waypoint':
@@ -45,18 +53,19 @@ class Remote:
             return {'ok': True, 'message': 'Applied'}
         if kind == 'STATUS':
             return {'ready': True, 'xmit': self.xmit,'targetingMode':self.targeting_mode,'player':'Smoke pilot',
-                    'unit':'[EA-18G] Smoke','transmitterLocations':coordinates,'transmitterFilters':filtered,'waypointExport':jet}
+                    'unit':'[EA-18G] Smoke','commandContext':'test-context','transmitterLocations':coordinates,'transmitterFilters':filtered,'waypointExport':jet}
         if kind=='MAP':
             Remote.map_attempts+=1
-            if old_server: raise BridgeError('Unsupported request')
-            if Remote.map_attempts==1: raise BridgeError('Map temporarily unavailable')
+            if old_server: raise TransportError('Unsupported request')
+            if Remote.map_attempts==1: raise TransportError('Map temporarily unavailable')
             return {'available':True,'page':int(value) if action.startswith('PAGE') else 0,'filter':action[5:] if action.startswith('PAGE_') else 'ALL','unit':'[EA-18G] Smoke','ownship':{'northM':0,'eastM':0},'contacts':[]}
         return [{'name':f'Site {i}' if batch else 'Site','selected':False} for i in range(8 if batch else 1)] if jet else []
 
 
 app = QCoreApplication([])
-worker = NetworkWorker({'host':'127.0.0.1', 'token':'b'*32})
-relay = NativePanelRelay(worker, 'a'*64, port=0)
+channel = SessionChannel()
+worker = NetworkWorker(channel)
+relay = NativePanelRelay(worker, 'a'*64, port=0, session_channel=channel)
 worker.link_changed.connect(relay.link_changed)
 worker.status_received.connect(relay.status_received)
 worker.targets_received.connect(relay.targets_received)
@@ -84,6 +93,7 @@ def tick():
     if relay.status.get('ready') and relay.status.get('targetingMode')=='MANUAL' and (not jet or relay.targets) and not sent:
         kind, sent = ('jet_send' if jet else 'set'), True
     client.sendto(json.dumps({'v':1,'token':'a'*64,'session':'smoke','id':sequence,
+                             'ew_active':True,'ew_supported':True,'command_context':'test-context',
                              'kind':kind,'action':'xmit','value':([f'Site {i}' for i in range(8)] if batch else ['Site']) if jet else 'ON','waypoint_start':51,'map_visible':not jet,'map_page':2 if coordinates else 0,'map_filter':'EWR' if filtered else 'ALL'}).encode(), endpoint)
     for _ in range(16):
         try:
@@ -104,7 +114,7 @@ timer = QTimer()
 timer.timeout.connect(tick)
 timer.start(25)
 try:
-    with patch('overlay.worker.BridgeClient', Remote):
+    with patch('overlay.worker.DcsSessionClient', Remote):
         worker.start()
         app.exec()
         worker.stop()

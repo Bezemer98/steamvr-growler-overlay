@@ -1,11 +1,6 @@
-import json
-import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from overlay.native_panel import NativePanelRelay
-from overlay.pilot_match import PilotMatch
-from overlay.protocol import BridgeError
 from overlay.supervisor import Supervisor
 from overlay.windows_process import matches_profile
 
@@ -60,67 +55,3 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(matches_profile(["-w", "DCS"], "", allow_default=True))
         self.assertFalse(matches_profile(["-w", "DCS"], "DCS.openbeta", allow_default=True))
         self.assertFalse(matches_profile(["-w"], "DCS.openbeta", allow_default=True))
-
-
-class LocalMatchingTests(unittest.TestCase):
-    def setUp(self):
-        self.endpoint = "192.0.2.5:10308"
-        self.match = PilotMatch(self.endpoint)
-        self.worker = Mock()
-        self.token = "a"*64
-        self.relay = NativePanelRelay(self.worker, self.token, port=0, pilot_match=self.match)
-        self.addCleanup(self.relay.close)
-        self.address = ("127.0.0.1", 45678)
-        self.seq = 0
-
-    def request(self, **fields):
-        self.seq += 1
-        request = dict(v=1, session="test", id=self.seq, token=self.token, kind="poll",
-                       dcs_endpoint=self.endpoint, match_rpc=True)
-        request.update(fields)
-        raw = self.relay.handle(json.dumps(request).encode(), self.address)
-        return json.loads(raw) if raw else None
-
-    def test_authenticated_relay_delivers_probe_and_validates_offer_for_same_session(self):
-        self.assertIsNone(self.request(token="wrong"))
-        self.request(dcs_endpoint="192.0.2.6:10308")
-        with self.assertRaisesRegex(BridgeError, "differs"):
-            self.match.current()
-        self.request()
-        identity = self.match.current()
-        tag, secret = "b"*32, "c"*32
-        pending = threading.Event()
-        completed = threading.Event()
-        original_wait = self.match._condition.wait
-
-        def waiting(timeout):
-            pending.set()
-            return original_wait(timeout)
-
-        def worker():
-            self.match.wait_for_offer(identity, tag, secret)
-            completed.set()
-
-        with patch.object(self.match._condition, "wait", side_effect=waiting):
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-            self.assertTrue(pending.wait(2))
-            response = self.request()
-            self.assertEqual(response["match_id"], tag)
-            self.assertNotIn(secret, json.dumps(response))
-            self.request(match_id=tag, match_offer="d"*32)
-            self.assertFalse(completed.is_set())
-            self.request(match_id=tag, match_offer=secret)
-            thread.join(2)
-            self.assertTrue(completed.is_set())
-
-        self.worker.match_identity = identity
-        self.relay.link_changed(True, "Authenticated")
-        self.relay.status_received(dict(ready=True, unit="Growler", commandContext="0:1:123",
-                                        targetingMode="MANUAL"))
-        self.assertFalse(self.request(kind="set", action="power", value="LOW", command_context="0:0:123")["accepted"])
-        self.assertTrue(self.request(kind="set", action="power", value="LOW", command_context="0:1:123")["accepted"])
-        self.worker.submit.assert_called_once_with("power", "LOW", "0:1:123")
-        self.assertFalse(self.request(session="rejoined")["ready"])
-        with self.assertRaisesRegex(BridgeError, "session changed"):
-            self.match.check(identity)
