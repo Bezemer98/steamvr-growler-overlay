@@ -48,6 +48,9 @@ class NativePanelRelay:
         self.session_channel = session_channel
         self._controllers = None
         self._hotas_binding = None
+        self._hotas_path = hotas_path
+        self._hotas_revision = None
+        self._next_hotas_check = 0.0
         self._hotas_epoch = secrets.token_hex(8)
         self._hotas_count = 0
         self.connected = False
@@ -75,14 +78,34 @@ class NativePanelRelay:
         except Exception:
             self._socket.close()
             raise
-        if hotas_path is not None:
+    def _refresh_hotas(self, now):
+        if self._hotas_path is None or now < self._next_hotas_check:
+            return
+        self._next_hotas_check = now + 1.0
+        try:
             try:
-                self._hotas_binding = load_binding(hotas_path)
-                if self._hotas_binding:
-                    self._controllers = Controllers()
-                    LOG.info("Panel toggle assigned to %s", self._hotas_binding.label)
-            except (ImportError, AttributeError, ValueError, TypeError, OSError, RuntimeError) as exc:
-                LOG.warning("Controller toggle unavailable: %s", exc)
+                stat = self._hotas_path.stat()
+                revision = stat.st_ino, stat.st_mtime_ns, stat.st_size
+            except FileNotFoundError:
+                revision = None
+            if revision == self._hotas_revision:
+                return
+            self._hotas_revision = revision
+            binding = load_binding(self._hotas_path) if revision is not None else None
+            if binding == self._hotas_binding:
+                return
+            if binding is not None and self._controllers is None:
+                self._controllers = Controllers()
+            elif binding is None and self._controllers is not None:
+                self._controllers.close()
+                self._controllers = None
+            self._hotas_binding = binding
+            if binding:
+                LOG.info("Panel toggle assigned to %s", binding.label)
+            else:
+                LOG.info("Panel toggle cleared")
+        except (ImportError, AttributeError, ValueError, TypeError, OSError, RuntimeError) as exc:
+            LOG.warning("Could not reload controller binding: %s", exc)
 
     def link_changed(self, connected, detail):
         with self._lock:
@@ -299,6 +322,7 @@ class NativePanelRelay:
             return encoded
 
     def poll(self):
+        self._refresh_hotas(time.monotonic())
         if self._controllers:
             for button in self._controllers.presses():
                 if self._controllers.matches(self._hotas_binding, button):

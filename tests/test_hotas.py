@@ -1,11 +1,34 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from overlay.hotas import Button, Controllers, load_binding, save_binding
+from overlay.native_panel import NativePanelRelay
 
 
 class BindingTests(unittest.TestCase):
+    def test_running_relay_reloads_replacement_and_clear(self):
+        with tempfile.TemporaryDirectory() as directory, patch("overlay.native_panel.Controllers") as controller:
+            path = Path(directory) / "hotas.local.json"
+            relay = NativePanelRelay(Mock(), "a" * 64, port=0, hotas_path=path)
+            self.addCleanup(relay.close)
+            first = Button("HOTAS", "guid", "usb", "button", 0)
+            second = Button("HOTAS", "guid", "usb", "button", 12)
+            relay._refresh_hotas(1.0)
+            controller.assert_not_called()
+            save_binding(path, first)
+            relay._refresh_hotas(2.0)
+            self.assertEqual(relay._hotas_binding, first)
+            save_binding(path, second)
+            relay._refresh_hotas(3.0)
+            self.assertEqual(relay._hotas_binding, second)
+            controller.assert_called_once()
+            path.unlink()
+            relay._refresh_hotas(4.0)
+            self.assertIsNone(relay._hotas_binding)
+            controller.return_value.close.assert_called_once()
+
     def test_round_trip_and_duplicate_device_isolation(self):
         first = Button("HOTAS", "guid", "usb-1", "button", 0)
         second = Button("HOTAS", "guid", "usb-2", "button", 0)

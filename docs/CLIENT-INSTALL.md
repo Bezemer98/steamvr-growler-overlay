@@ -8,8 +8,10 @@ In the controller binding window, press a button or POV direction on any
 connected game controller, then select **Save binding**. HOTAS sticks,
 throttles, gamepads and button boxes that Windows exposes as game controllers
 can all be used. **Keep current / Skip** leaves your current setting in place.
-Rerun autoinstall with DCS closed to change or clear it. **Ctrl+Shift+J** is
-still available.
+Run `configure-hotas.bat` from the installed checkout to change or clear
+the binding later. **Save binding** replaces the autoinstall choice and
+the relay picks up the change while DCS is running. **Ctrl+Shift+J**
+is still available.
 
 For explicit paths, run:
 
