@@ -44,14 +44,21 @@ if not exist "%profile%\" (
 )
 set "connection=%~dp0config\connection.session.json"
 if not exist "%connection%" set "connection=%~dp0config\connection.lan.json"
+rem Qt wheels contain deep paths. Keep the runtime outside the checkout.
+if not defined LOCALAPPDATA (
+    echo LOCALAPPDATA is unavailable. Run the installer as your usual DCS user.
+    exit /b 1
+)
+set "runtime=%LOCALAPPDATA%\Growler\native-venv"
+set "python=%runtime%\Scripts\python.exe"
 pushd "%~dp0" || exit /b 1
-if not exist ".venv-client\Scripts\python.exe" (
-    py -3 -m venv .venv-client
+if not exist "%python%" (
+    py -3 -m venv "%runtime%"
     if errorlevel 1 goto failed
 )
-".venv-client\Scripts\python.exe" -m pip install -r requirements.txt
+"%python%" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%"
 if errorlevel 1 goto failed
 popd
 exit /b 0

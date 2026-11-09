@@ -61,6 +61,8 @@ run `install.bat native` for a default Eagle Dynamics installation and default
 Saved Games profile. It prepares the Python environment, installs the hooks
 and local cockpit exporter, and registers the client relay. See the
 [client install guide](CLIENT-INSTALL.md) for a custom executable or profile.
+The batch installer puts its Python environment in
+`%LOCALAPPDATA%\Growler\native-venv` to leave room for Qt's nested files.
 The `config/connection.session.json` profile selects session transport
 without a separate EW address or pilot credential.
 
