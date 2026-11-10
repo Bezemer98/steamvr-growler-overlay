@@ -6,9 +6,10 @@ finds more than one match, select the one you normally use.
 
 The installer uses `uv` to set up the relay. If `uv` is unavailable, it
 downloads Astral's 64-bit Windows archive, verifies its SHA-256, and puts
-`uv.exe` in `%LOCALAPPDATA%\Growler`. It reuses an existing Growler environment
-or lets `uv` download managed Python 3.12 and create one. Internet access
-is required on a fresh PC. The bootstrap leaves PATH unchanged.
+`uv.exe` in `%LOCALAPPDATA%\Growler`. Before reinstalling, autoinstall removes
+the previous Growler installation managed by this checkout and recreates
+the relay environment with `uv` and managed Python 3.12. It keeps the HOTAS
+binding. Internet access is required on a fresh PC.
 
 In the controller binding window, press a button or POV direction on any
 connected game controller, then select **Save binding**. HOTAS sticks,

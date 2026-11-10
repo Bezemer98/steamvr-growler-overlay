@@ -68,6 +68,7 @@ if (Get-Process -Name DCS -ErrorAction SilentlyContinue) { throw 'Close DCS and 
 Write-Host "DCS executable: $exe"
 Write-Host "Saved Games profile: $profilePath"
 
+& (Join-Path $PSScriptRoot 'uninstall-native-panel.ps1') -ForReinstall
 $python = Initialize-GrowlerClientPython (Join-Path $root 'requirements.txt')
 
 Push-Location -LiteralPath $root

@@ -1,4 +1,4 @@
-param([string]$DcsProfile)
+param([string]$DcsProfile, [switch]$ForReinstall)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'growler-task.ps1')
@@ -18,7 +18,7 @@ if ($config) {
     }
     $DcsProfile = $config.dcs_profile
 }
-if (-not $DcsProfile) {
+if (-not $DcsProfile -and -not $ForReinstall) {
     $profiles = @(Get-ChildItem -LiteralPath (Get-GrowlerSavedGames) -Directory -ErrorAction SilentlyContinue |
         Where-Object {
             (Test-Path -LiteralPath (Join-Path $_.FullName 'Scripts\GrowlerNativePanel')) -or
@@ -105,7 +105,9 @@ if ($panel) {
 }
 
 $configFolder = Split-Path -Parent $configPath
-foreach ($name in @('growler-client.local.json','growler-client.local.stop','native-panel.local.json','hotas.local.json')) {
+$localFiles = @('growler-client.local.json','growler-client.local.stop','native-panel.local.json')
+if (-not $ForReinstall) { $localFiles += 'hotas.local.json' }
+foreach ($name in $localFiles) {
     $path = Join-Path $configFolder $name
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
 }
@@ -117,7 +119,7 @@ Get-ChildItem -LiteralPath $configFolder -File -ErrorAction SilentlyContinue |
 if ($env:LOCALAPPDATA) {
     $runtimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Growler'))
     $localUv = Join-Path $runtimeRoot 'uv.exe'
-    if (Test-Path -LiteralPath $localUv -PathType Leaf) {
+    if (-not $ForReinstall -and (Test-Path -LiteralPath $localUv -PathType Leaf)) {
         if ((Get-Item -LiteralPath $runtimeRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Cannot remove Growler's uv through a directory link: $runtimeRoot"
         }
@@ -125,7 +127,8 @@ if ($env:LOCALAPPDATA) {
     }
     foreach ($name in @('native-venv','native-venv312')) {
         $path = Join-Path $runtimeRoot $name
-        if (-not (Test-Path -LiteralPath (Join-Path $path 'pyvenv.cfg') -PathType Leaf)) { continue }
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        if (-not $ForReinstall -and -not (Test-Path -LiteralPath (Join-Path $path 'pyvenv.cfg') -PathType Leaf)) { continue }
         $resolved = (Resolve-Path -LiteralPath $path).ProviderPath
         if ($resolved -ine $path -or (Split-Path -Parent $resolved) -ine $runtimeRoot -or
             ((Get-Item -LiteralPath $runtimeRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -139,4 +142,5 @@ if ($env:LOCALAPPDATA) {
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }
-Write-Output 'Growler client uninstall finished. DCS settings and other exporters were preserved.'
+if ($ForReinstall) { Write-Output 'Growler client cleanup finished. Creating a fresh relay environment.' }
+else { Write-Output 'Growler client uninstall finished. DCS settings and other exporters were preserved.' }

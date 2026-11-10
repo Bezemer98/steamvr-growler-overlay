@@ -72,6 +72,7 @@ if ((Get-GrowlerUv $runtime) -ne $expected -or $script:downloads -ne 2) {
             shutil.copyfile(root / "scripts/autoinstall-client.ps1", scripts / "autoinstall-client.ps1")
             shutil.copyfile(root / "scripts/growler-task.ps1", scripts / "growler-task.ps1")
             shutil.copyfile(root / "scripts/client-python.ps1", scripts / "client-python.ps1")
+            shutil.copyfile(root / "scripts/uninstall-native-panel.ps1", scripts / "uninstall-native-panel.ps1")
             profile = folder / "Saved Games/DCS.openbeta"
             (profile / "Logs").mkdir(parents=True)
             exe = folder / "Custom Game/bin/DCS.exe"
@@ -81,7 +82,12 @@ if ((Get-GrowlerUv $runtime) -ne $expected -or $script:downloads -ne 2) {
             (folder / "config").mkdir()
             (folder / "config/connection.session.json").touch()
             runtime = folder / "app/Growler/native-venv"
-            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(runtime)], check=True)
+            runtime.mkdir(parents=True)
+            (runtime / "stale-dependency").touch()
+            old_profile = folder / "Old Profile"
+            old_hook = old_profile / "Scripts/Hooks/Growler_NativePanel.lua"
+            old_hook.parent.mkdir(parents=True)
+            old_hook.touch()
             fake_overlay = folder / "overlay"
             fake_overlay.mkdir()
             (fake_overlay / "__init__.py").touch()
@@ -101,25 +107,38 @@ Write-Output 'Selected expected DCS installation'
 function global:Get-ItemProperty {}
 function global:Get-PSDrive {}
 function global:Get-Process {}
+function global:Get-ScheduledTask {}
 function global:Get-Command {
     param($Name, $CommandType, $ErrorAction)
     if ($Name -eq 'uv.exe') { [pscustomobject]@{Source='Invoke-TestUv'} }
 }
 function global:Invoke-TestUv {
+    if ($args[0] -eq 'venv') {
+        if (Test-Path -LiteralPath (Join-Path $args[-1] 'stale-dependency')) { throw 'Old environment survived cleanup' }
+        & $env:TEST_BASE_PYTHON -m venv --without-pip $args[-1]
+        return
+    }
     if ($args[0] -ne 'pip' -or $args[1] -ne 'install' -or $args[2] -ne '--python' -or
         $args[3] -ine $env:EXPECTED_PYTHON -or $args[4] -ne '-r') { throw 'Unexpected uv invocation' }
     $global:LASTEXITCODE = 0
 }
+@{
+    role='client'
+    owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    dcs_profile=(Join-Path $PSScriptRoot 'Old Profile')
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'config/growler-client.local.json')
 & (Join-Path $PSScriptRoot 'scripts/autoinstall-client.ps1')
 """)
             env = dict(os.environ, USERPROFILE=str(folder), LOCALAPPDATA=str(folder / "app"),
                        EXPECTED_DCS=str(exe), EXPECTED_PROFILE=str(profile),
-                       EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"))
+                       EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"), TEST_BASE_PYTHON=sys.executable)
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
                                     capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Selected expected DCS installation", result.stdout)
             self.assertIn("Opened controller setup", result.stdout)
+            self.assertFalse(old_hook.exists())
+            self.assertFalse((runtime / "stale-dependency").exists())
 
     def test_automation_repair_and_uninstall_preserve_credentials(self):
         root = Path(__file__).resolve().parents[1]
