@@ -21,7 +21,7 @@ def main():
     for path in sorted((root / "dcs/vendor/dcs-dtc").glob("*")):
         if path.is_file():
             files.append((path, path.relative_to(root).as_posix()))
-    for name in ("autoinstall.bat", "scripts/autoinstall-client.ps1",
+    for name in ("autoinstall.bat", "scripts/autoinstall-client.ps1", "scripts/client-python.ps1",
                  "configure-hotas.bat", "scripts/configure-hotas.ps1"):
         files.append((root / name, name))
     # Keep the package's existing entry-point guides, plus docs at their repo

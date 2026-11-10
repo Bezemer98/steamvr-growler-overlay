@@ -43,44 +43,5 @@ if not exist "%profile%\" (
     echo Example: install.bat native "C:\Path\bin\DCS.exe" "%USERPROFILE%\Saved Games\DCS.openbeta"
     exit /b 1
 )
-for %%P in ("%profile%\.") do set "profile=%%~fP"
-for %%P in ("%profile%") do set "profileName=%%~nxP"
-set "profileSelector="
-if /i not "%profileName%"=="DCS" set "profileSelector=%profileName%"
-set "connection=%~dp0config\connection.session.json"
-rem Qt wheels contain deep paths. Keep the runtime outside the checkout.
-if not defined LOCALAPPDATA (
-    echo LOCALAPPDATA is unavailable. Run the installer as your usual DCS user.
-    exit /b 1
-)
-set "runtime=%LOCALAPPDATA%\Growler\native-venv"
-set "python=%runtime%\Scripts\python.exe"
-pushd "%~dp0" || exit /b 1
-if not exist "%python%" (
-    where py.exe >nul 2>&1
-    if not errorlevel 1 (
-        py -3 -m venv "%runtime%"
-    ) else (
-        python -c "import sys; sys.exit(not (sys.version_info >= (3, 11) and sys.maxsize > 2**32))" >nul 2>&1
-        if errorlevel 1 (
-            echo Install 64-bit Python 3.11 or newer, add it to PATH, and reopen PowerShell.
-            goto failed
-        )
-        python -m venv "%runtime%"
-    )
-    if errorlevel 1 goto failed
-)
-"%python%" -m pip install -r requirements.txt
-if errorlevel 1 goto failed
-if defined profileSelector (
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%" -ProfileSelector "%profileSelector%"
-) else (
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\install-native-panel.ps1" -DcsProfile "%profile%" -DcsExecutable "%game%" -Connection "%connection%" -Python "%python%"
-)
-if errorlevel 1 goto failed
-popd
-exit /b 0
-
-:failed
-popd
-exit /b 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\autoinstall-client.ps1" -DcsExecutable "%game%" -DcsProfile "%profile%"
+exit /b %errorlevel%

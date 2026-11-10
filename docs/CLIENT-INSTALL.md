@@ -4,6 +4,13 @@ Close DCS, then run `autoinstall.bat` from the checkout or the native
 session ZIP. The installer detects DCS and its Saved Games profile. If it
 finds more than one match, select the one you normally use.
 
+The installer reuses an existing Growler Python environment or uses an
+installed `uv` or compatible Python. On a PC without either, it downloads
+the official 64-bit CPython installer, checks its SHA-256, and installs it
+for the current Windows user under `%LOCALAPPDATA%\Growler`. Internet access
+is required for the download and dependencies. The bootstrap leaves PATH
+and file associations as they were.
+
 In the controller binding window, press a button or POV direction on any
 connected game controller, then select **Save binding**. HOTAS sticks,
 throttles, gamepads and button boxes that Windows exposes as game controllers

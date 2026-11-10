@@ -11,6 +11,60 @@ import unittest
 
 @unittest.skipUnless(os.name=='nt','Windows installer')
 class NativeInstallerTests(unittest.TestCase):
+    def test_python_bootstrap_rejects_bad_download_and_installs_verified_copy(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            wrapper = folder / "bootstrap-test.ps1"
+            wrapper.write_text(r"""
+param($Helper)
+$ErrorActionPreference = 'Stop'
+. $Helper
+$script:hash = 'bad'
+$script:started = 0
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec)
+    if ($Uri -notlike 'https://www.python.org/ftp/python/*-amd64.exe') { throw 'Wrong installer source' }
+    $script:download = $OutFile
+    [IO.File]::WriteAllText($OutFile, 'test fixture')
+}
+function Get-FileHash { param($LiteralPath, $Algorithm) [pscustomobject]@{Hash=$script:hash} }
+function Test-GrowlerPython { param($Executable) Test-Path -LiteralPath $Executable -PathType Leaf }
+function Start-Process {
+    param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $WindowStyle)
+    foreach ($option in @('InstallAllUsers=0','PrependPath=0','AppendPath=0','Include_launcher=0','/quiet')) {
+        if ($option -notin $ArgumentList) { throw "Missing installer option: $option" }
+    }
+    $script:started++
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    New-Item -ItemType File -Path (Join-Path $target 'python.exe') | Out-Null
+    [pscustomobject]@{ExitCode=0}
+}
+$runtime = Join-Path $PSScriptRoot 'Growler'
+$target = Join-Path $runtime 'python314'
+try {
+    Install-GrowlerPython $runtime
+    throw 'Expected hash rejection'
+} catch {
+    if ($_.Exception.Message -notlike '*SHA-256 check*') { throw }
+}
+if ($script:started -ne 0 -or (Test-Path -LiteralPath $script:download)) {
+    throw 'Invalid download was not safely rejected'
+}
+$script:hash = '92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965'
+$expected = Join-Path $target 'python.exe'
+if ((Install-GrowlerPython $runtime) -ne $expected -or $script:started -ne 1 -or
+    (Test-Path -LiteralPath $script:download)) { throw 'Verified installer did not complete' }
+if ((Install-GrowlerPython $runtime) -ne $expected -or $script:started -ne 1) {
+    throw 'Existing runtime was not reused'
+}
+""")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper),
+                 "-Helper", str(root / "scripts/client-python.ps1")],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_autoinstall_finds_custom_executable_from_openbeta_profile_log(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temporary:
@@ -19,6 +73,7 @@ class NativeInstallerTests(unittest.TestCase):
             scripts.mkdir()
             shutil.copyfile(root / "scripts/autoinstall-client.ps1", scripts / "autoinstall-client.ps1")
             shutil.copyfile(root / "scripts/growler-task.ps1", scripts / "growler-task.ps1")
+            shutil.copyfile(root / "scripts/client-python.ps1", scripts / "client-python.ps1")
             profile = folder / "Saved Games/DCS.openbeta"
             (profile / "Logs").mkdir(parents=True)
             exe = folder / "Custom Game/bin/DCS.exe"
