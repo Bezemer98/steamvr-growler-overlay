@@ -6,13 +6,22 @@ if (Get-Process -Name DCS -ErrorAction SilentlyContinue) { throw 'Close DCS and 
 
 $configPath = Get-GrowlerTaskConfig $root Client
 $task = Get-OwnedGrowlerTask Client $configPath
-$config = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-    Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+$config = $null
+if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    $contents = Get-Content -LiteralPath $configPath -Raw
+    try {
+        $config = ConvertFrom-Json -InputObject $contents
+    } catch {
+        if (-not $ForReinstall) { throw }
+    }
+    if ($config.role -ne 'client' -or $config.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -or
+        $config.dcs_profile -isnot [string] -or $config.dcs_profile -notmatch '^[a-zA-Z]:[\\/]') {
+        if (-not $ForReinstall) { throw 'The relay configuration does not identify a client profile owned by this Windows user.' }
+        Write-Output 'Discarding a stale local relay record. Its profile paths will not be used.'
+        $config = $null
+    }
 }
 if ($config) {
-    if ($config.role -ne 'client' -or $config.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
-        throw 'The relay configuration belongs to another role or Windows user.'
-    }
     if ($DcsProfile -and [IO.Path]::GetFullPath($DcsProfile).TrimEnd('\') -ine $config.dcs_profile.TrimEnd('\')) {
         throw 'The selected profile differs from the managed relay profile. Uninstall the managed profile first.'
     }

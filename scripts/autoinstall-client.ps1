@@ -6,6 +6,9 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'client-python.ps1')
 $connection = Join-Path $root 'config\connection.session.json'
 if (-not (Test-Path -LiteralPath $connection -PathType Leaf)) { throw 'The DCS session connection profile is missing.' }
+if ((Get-Content -LiteralPath $connection -Raw | ConvertFrom-Json).transport -cne 'dcs-session') {
+    throw 'The client connection profile must use dcs-session.'
+}
 
 if ($DcsExecutable -or $DcsProfile) {
     if (-not $DcsExecutable -or -not $DcsProfile -or
@@ -65,16 +68,42 @@ if ($DcsExecutable -or $DcsProfile) {
     $profilePath = Select-GrowlerCandidate @($matching | Sort-Object) 'Saved Games profile'
 }
 if (Get-Process -Name DCS -ErrorAction SilentlyContinue) { throw 'Close DCS and rerun autoinstall.bat.' }
+if ($exe -notmatch '^[a-zA-Z]:\\' -or $profilePath -notmatch '^[a-zA-Z]:\\') {
+    throw 'DCS.exe and the Saved Games profile must be on local Windows drives.'
+}
 Write-Host "DCS executable: $exe"
 Write-Host "Saved Games profile: $profilePath"
 
-& (Join-Path $PSScriptRoot 'uninstall-native-panel.ps1') -ForReinstall
-$python = Initialize-GrowlerClientPython (Join-Path $root 'requirements.txt')
+foreach ($directory in @((Split-Path -Parent $connection), $profilePath)) {
+    $probe = Join-Path $directory ('growler-write-check-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $handle = [IO.File]::Open($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+            [IO.FileShare]::None)
+        $handle.Dispose()
+        Remove-Item -LiteralPath $probe
+    } catch {
+        throw "Growler setup needs write access to $directory. $($_.Exception.Message)"
+    }
+}
 
-Push-Location -LiteralPath $root
+if (-not $env:LOCALAPPDATA) { throw 'Run this installer as your usual DCS Windows user.' }
+$runtimeRoot = Join-Path $env:LOCALAPPDATA 'Growler'
+New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
 try {
-    & $python -m overlay.hotas_setup $connection
-    if ($LASTEXITCODE -ne 0) { throw 'Could not open the controller binding dialog.' }
-} finally { Pop-Location }
+    $installLock = [IO.File]::Open((Join-Path $runtimeRoot 'client-install.lock'),
+        [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
+} catch {
+    throw "Could not lock Growler setup. Close any other installer and check that $runtimeRoot is writable. $($_.Exception.Message)"
+}
+try {
+    & (Join-Path $PSScriptRoot 'uninstall-native-panel.ps1') -ForReinstall
+    $python = Initialize-GrowlerClientPython (Join-Path $root 'requirements.txt')
 
-& (Join-Path $PSScriptRoot 'install-native-panel.ps1') -DcsExecutable $exe -DcsProfile $profilePath -Python $python -Connection $connection
+    Push-Location -LiteralPath $root
+    try {
+        & $python -m overlay.hotas_setup $connection
+        if ($LASTEXITCODE -ne 0) { throw 'Could not open the controller binding dialog.' }
+    } finally { Pop-Location }
+
+    & (Join-Path $PSScriptRoot 'install-native-panel.ps1') -DcsExecutable $exe -DcsProfile $profilePath -Python $python -Connection $connection
+} finally { $installLock.Dispose() }

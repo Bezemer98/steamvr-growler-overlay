@@ -3,6 +3,8 @@
 Close DCS, then run `autoinstall.bat` from the checkout or the native
 session ZIP. The installer detects DCS and its Saved Games profile. If it
 finds more than one match, select the one you normally use.
+Run it from a writable folder while signed in to the Windows account
+you use for DCS. The relay task runs under that account with limited privileges.
 
 The installer uses `uv` to set up the relay. If `uv` is unavailable, it
 downloads Astral's 64-bit Windows archive, verifies its SHA-256, and puts

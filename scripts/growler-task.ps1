@@ -23,10 +23,30 @@ function Select-GrowlerCandidate([string[]]$Items, [string]$Label) {
 }
 
 function Get-OwnedGrowlerTask([string]$Role, [string]$ConfigPath) {
-    $task = Get-ScheduledTask -TaskPath '\' -TaskName "Growler-DCS-$Role" -ErrorAction SilentlyContinue
+    $lookupErrors = @()
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName "Growler-DCS-$Role" -ErrorAction SilentlyContinue -ErrorVariable lookupErrors
+    foreach ($failure in $lookupErrors) {
+        if ($failure.CategoryInfo.Category -ne 'ObjectNotFound') {
+            throw "Could not inspect the Growler $Role task in Task Scheduler. $($failure.Exception.Message)"
+        }
+    }
     if ($task -and (@($task.Actions).Count -ne 1 -or
         $task.Actions[0].Arguments -ine ('-m overlay.supervisor "' + $ConfigPath + '"'))) {
         throw "Growler-DCS-$Role is registered from a different location. Use that installation to uninstall it first."
+    }
+    if ($task -and $Role -eq 'Client') {
+        $account = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $taskUser = $task.Principal.UserId
+        if ($taskUser -and $taskUser -notmatch '^S-\d-') {
+            try {
+                $taskUser = [Security.Principal.NTAccount]::new($taskUser).Translate([Security.Principal.SecurityIdentifier]).Value
+            } catch [Security.Principal.IdentityNotMappedException] {
+                throw 'Windows could not resolve the Growler client task account.'
+            }
+        }
+        if ($taskUser -ne $account.User.Value) {
+            throw 'The Growler client task runs under another Windows account. Use that account to uninstall it first.'
+        }
     }
     $task
 }

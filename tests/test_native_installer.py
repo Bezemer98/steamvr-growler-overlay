@@ -71,6 +71,8 @@ if ((Get-GrowlerUv $runtime) -ne $expected -or $script:downloads -ne 2) {
             scripts.mkdir()
             shutil.copyfile(root / "scripts/autoinstall-client.ps1", scripts / "autoinstall-client.ps1")
             shutil.copyfile(root / "scripts/growler-task.ps1", scripts / "growler-task.ps1")
+            with (scripts / "growler-task.ps1").open("a") as helper:
+                helper.write("\nfunction Suspend-GrowlerTask {}\n")
             shutil.copyfile(root / "scripts/client-python.ps1", scripts / "client-python.ps1")
             shutil.copyfile(root / "scripts/uninstall-native-panel.ps1", scripts / "uninstall-native-panel.ps1")
             profile = folder / "Saved Games/DCS.openbeta"
@@ -80,7 +82,7 @@ if ((Get-GrowlerUv $runtime) -ne $expected -or $script:downloads -ne 2) {
             exe.touch()
             (profile / "Logs/dcs.log").write_text(f'INFO APP (Main): Command line: "{exe}"\n')
             (folder / "config").mkdir()
-            (folder / "config/connection.session.json").touch()
+            (folder / "config/connection.session.json").write_text('{"transport":"dcs-session"}')
             runtime = folder / "app/Growler/native-venv"
             runtime.mkdir(parents=True)
             (runtime / "stale-dependency").touch()
@@ -103,11 +105,24 @@ if ($DcsExecutable -ine $env:EXPECTED_DCS -or $DcsProfile -ine $env:EXPECTED_PRO
 Write-Output 'Selected expected DCS installation'
 """)
             wrapper = folder / "invoke.ps1"
-            wrapper.write_text("""
+            wrapper.write_text(r"""
 function global:Get-ItemProperty {}
 function global:Get-PSDrive {}
 function global:Get-Process {}
-function global:Get-ScheduledTask {}
+function global:Get-ScheduledTask {
+    if ($env:TEST_TASK_OWNER) {
+        $taskConfig = Join-Path $env:TEST_CHECKOUT 'config\growler-client.local.json'
+        [pscustomobject]@{
+            Actions=@([pscustomobject]@{ Arguments=('-m overlay.supervisor "' + $taskConfig + '"') })
+            Principal=[pscustomobject]@{
+                UserId=$(if ($env:TEST_TASK_OWNER -eq 'current') {
+                    [Security.Principal.WindowsIdentity]::GetCurrent().Name
+                } else { $env:TEST_TASK_OWNER })
+            }
+        }
+    }
+}
+function global:Unregister-ScheduledTask { Write-Output 'Removed the old scheduled task' }
 function global:Get-Command {
     param($Name, $CommandType, $ErrorAction)
     if ($Name -eq 'uv.exe') { [pscustomobject]@{Source='Invoke-TestUv'} }
@@ -124,14 +139,15 @@ function global:Invoke-TestUv {
 }
 @{
     role='client'
-    owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    owner=$(if ($env:TEST_CONFIG_OWNER) { $env:TEST_CONFIG_OWNER } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value })
     dcs_profile=(Join-Path $PSScriptRoot 'Old Profile')
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'config/growler-client.local.json')
 & (Join-Path $PSScriptRoot 'scripts/autoinstall-client.ps1')
 """)
             env = dict(os.environ, USERPROFILE=str(folder), LOCALAPPDATA=str(folder / "app"),
                        EXPECTED_DCS=str(exe), EXPECTED_PROFILE=str(profile),
-                       EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"), TEST_BASE_PYTHON=sys.executable)
+                       EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"), TEST_BASE_PYTHON=sys.executable,
+                       TEST_CHECKOUT=str(folder))
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
                                     capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -139,6 +155,24 @@ function global:Invoke-TestUv {
             self.assertIn("Opened controller setup", result.stdout)
             self.assertFalse(old_hook.exists())
             self.assertFalse((runtime / "stale-dependency").exists())
+
+            old_hook.touch()
+            env["TEST_CONFIG_OWNER"] = "S-1-5-21-1-2-3-9999"
+            env["TEST_TASK_OWNER"] = env["TEST_CONFIG_OWNER"]
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("runs under another Windows account", result.stderr)
+            self.assertTrue((folder / "config/growler-client.local.json").exists())
+            self.assertTrue(old_hook.exists())
+            env["TEST_TASK_OWNER"] = "current"
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Discarding a stale local relay record", result.stdout)
+            self.assertIn("Removed the old scheduled task", result.stdout)
+            self.assertFalse((folder / "config/growler-client.local.json").exists())
+            self.assertTrue(old_hook.exists())
 
     def test_automation_repair_and_uninstall_preserve_credentials(self):
         root = Path(__file__).resolve().parents[1]
