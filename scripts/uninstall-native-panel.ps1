@@ -116,6 +116,13 @@ Get-ChildItem -LiteralPath $configFolder -File -ErrorAction SilentlyContinue |
 # Only remove the two dedicated environments used by the one-click installers.
 if ($env:LOCALAPPDATA) {
     $runtimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Growler'))
+    $localUv = Join-Path $runtimeRoot 'uv.exe'
+    if (Test-Path -LiteralPath $localUv -PathType Leaf) {
+        if ((Get-Item -LiteralPath $runtimeRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Cannot remove Growler's uv through a directory link: $runtimeRoot"
+        }
+        Remove-Item -LiteralPath $localUv
+    }
     foreach ($name in @('native-venv','native-venv312')) {
         $path = Join-Path $runtimeRoot $name
         if (-not (Test-Path -LiteralPath (Join-Path $path 'pyvenv.cfg') -PathType Leaf)) { continue }

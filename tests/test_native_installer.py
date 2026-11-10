@@ -7,56 +7,54 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 
 @unittest.skipUnless(os.name=='nt','Windows installer')
 class NativeInstallerTests(unittest.TestCase):
-    def test_python_bootstrap_rejects_bad_download_and_installs_verified_copy(self):
+    def test_uv_bootstrap_verifies_archive_and_reuses_installed_binary(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
+            with ZipFile(folder / "fixture.zip", "w") as archive:
+                archive.writestr("uv-x86_64-pc-windows-msvc/uv.exe", b"test executable")
+                archive.writestr("uv-x86_64-pc-windows-msvc/uvx.exe", b"unused")
             wrapper = folder / "bootstrap-test.ps1"
             wrapper.write_text(r"""
 param($Helper)
 $ErrorActionPreference = 'Stop'
 . $Helper
 $script:hash = 'bad'
-$script:started = 0
+$script:downloads = 0
+function Get-Command { param($Name, $CommandType, $ErrorAction) }
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec)
-    if ($Uri -notlike 'https://www.python.org/ftp/python/*-amd64.exe') { throw 'Wrong installer source' }
-    $script:download = $OutFile
-    [IO.File]::WriteAllText($OutFile, 'test fixture')
-}
-function Get-FileHash { param($LiteralPath, $Algorithm) [pscustomobject]@{Hash=$script:hash} }
-function Test-GrowlerPython { param($Executable) Test-Path -LiteralPath $Executable -PathType Leaf }
-function Start-Process {
-    param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $WindowStyle)
-    foreach ($option in @('InstallAllUsers=0','PrependPath=0','AppendPath=0','Include_launcher=0','/quiet')) {
-        if ($option -notin $ArgumentList) { throw "Missing installer option: $option" }
+    if ($Uri -notlike 'https://github.com/astral-sh/uv/releases/download/*/uv-x86_64-pc-windows-msvc.zip') {
+        throw 'Wrong archive source'
     }
-    $script:started++
-    New-Item -ItemType Directory -Path $target -Force | Out-Null
-    New-Item -ItemType File -Path (Join-Path $target 'python.exe') | Out-Null
-    [pscustomobject]@{ExitCode=0}
+    $script:download = $OutFile
+    $script:downloads++
+    [IO.File]::Copy((Join-Path $PSScriptRoot 'fixture.zip'), $OutFile)
 }
+function Get-GrowlerArchiveHash { param($Path) $script:hash }
 $runtime = Join-Path $PSScriptRoot 'Growler'
-$target = Join-Path $runtime 'python314'
+$expected = Join-Path $runtime 'uv.exe'
 try {
-    Install-GrowlerPython $runtime
+    Get-GrowlerUv $runtime
     throw 'Expected hash rejection'
 } catch {
     if ($_.Exception.Message -notlike '*SHA-256 check*') { throw }
 }
-if ($script:started -ne 0 -or (Test-Path -LiteralPath $script:download)) {
-    throw 'Invalid download was not safely rejected'
+if ((Test-Path -LiteralPath $expected) -or (Test-Path -LiteralPath $script:download)) {
+    throw 'Invalid archive was not safely rejected'
 }
-$script:hash = '92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965'
-$expected = Join-Path $target 'python.exe'
-if ((Install-GrowlerPython $runtime) -ne $expected -or $script:started -ne 1 -or
-    (Test-Path -LiteralPath $script:download)) { throw 'Verified installer did not complete' }
-if ((Install-GrowlerPython $runtime) -ne $expected -or $script:started -ne 1) {
-    throw 'Existing runtime was not reused'
+$script:hash = 'a2a8820d5eea32f08ef467ef3b7f66883a9b076d5737a2fc2fbb5f458d1bb50f'
+if ((Get-GrowlerUv $runtime) -ne $expected -or (Test-Path -LiteralPath $script:download) -or
+    [IO.File]::ReadAllText($expected) -ne 'test executable' -or @(Get-ChildItem -LiteralPath $runtime).Count -ne 1) {
+    throw 'Verified uv archive did not install the expected binary'
+}
+if ((Get-GrowlerUv $runtime) -ne $expected -or $script:downloads -ne 2) {
+    throw 'Existing uv was not reused'
 }
 """)
             result = subprocess.run(
@@ -84,10 +82,6 @@ if ((Install-GrowlerPython $runtime) -ne $expected -or $script:started -ne 1) {
             (folder / "config/connection.session.json").touch()
             runtime = folder / "app/Growler/native-venv"
             subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(runtime)], check=True)
-            fake_pip = folder / "modules/pip"
-            fake_pip.mkdir(parents=True)
-            (fake_pip / "__init__.py").touch()
-            (fake_pip / "__main__.py").write_text('import sys; assert sys.argv[1:3] == ["install", "-r"]')
             fake_overlay = folder / "overlay"
             fake_overlay.mkdir()
             (fake_overlay / "__init__.py").touch()
@@ -107,11 +101,19 @@ Write-Output 'Selected expected DCS installation'
 function global:Get-ItemProperty {}
 function global:Get-PSDrive {}
 function global:Get-Process {}
-function global:Get-Command {}
+function global:Get-Command {
+    param($Name, $CommandType, $ErrorAction)
+    if ($Name -eq 'uv.exe') { [pscustomobject]@{Source='Invoke-TestUv'} }
+}
+function global:Invoke-TestUv {
+    if ($args[0] -ne 'pip' -or $args[1] -ne 'install' -or $args[2] -ne '--python' -or
+        $args[3] -ine $env:EXPECTED_PYTHON -or $args[4] -ne '-r') { throw 'Unexpected uv invocation' }
+    $global:LASTEXITCODE = 0
+}
 & (Join-Path $PSScriptRoot 'scripts/autoinstall-client.ps1')
 """)
             env = dict(os.environ, USERPROFILE=str(folder), LOCALAPPDATA=str(folder / "app"),
-                       PYTHONPATH=str(fake_pip.parent), EXPECTED_DCS=str(exe), EXPECTED_PROFILE=str(profile),
+                       EXPECTED_DCS=str(exe), EXPECTED_PROFILE=str(profile),
                        EXPECTED_PYTHON=str(runtime / "Scripts/python.exe"))
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
                                     capture_output=True, text=True, timeout=30, env=env)

@@ -101,6 +101,6 @@ the owned client task, native panel and probe files, Growler's export block,
 local relay credentials and logs, and the dedicated one-click Python environments.
 DCS settings, other exporters, backups, TLS pilot credentials and separately
 managed Python environments remain available.
-If Growler bootstrapped CPython, Windows still lists that base Python
-installation in Installed Apps. The Growler uninstaller removes the relay's
-virtual environment.
+The uninstaller removes Growler's private copy of `uv.exe`, if present.
+Shared uv-managed Python installations and CPython installed by older
+Growler builds can remain available to other environments.

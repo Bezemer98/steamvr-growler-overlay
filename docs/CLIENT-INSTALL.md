@@ -4,12 +4,11 @@ Close DCS, then run `autoinstall.bat` from the checkout or the native
 session ZIP. The installer detects DCS and its Saved Games profile. If it
 finds more than one match, select the one you normally use.
 
-The installer reuses an existing Growler Python environment or uses an
-installed `uv` or compatible Python. On a PC without either, it downloads
-the official 64-bit CPython installer, checks its SHA-256, and installs it
-for the current Windows user under `%LOCALAPPDATA%\Growler`. Internet access
-is required for the download and dependencies. The bootstrap leaves PATH
-and file associations as they were.
+The installer uses `uv` to set up the relay. If `uv` is unavailable, it
+downloads Astral's 64-bit Windows archive, verifies its SHA-256, and puts
+`uv.exe` in `%LOCALAPPDATA%\Growler`. It reuses an existing Growler environment
+or lets `uv` download managed Python 3.12 and create one. Internet access
+is required on a fresh PC. The bootstrap leaves PATH unchanged.
 
 In the controller binding window, press a button or POV direction on any
 connected game controller, then select **Save binding**. HOTAS sticks,
