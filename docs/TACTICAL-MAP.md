@@ -71,8 +71,10 @@ picked tracks have display priority. Hover DECLUTTER for omitted ellipse counts.
 [Generated Qt previews](../screenshots/tracks/README.md) cover normal, expanded,
 heading-up, stale, dense, resized, bearing-only, empty and disconnected views.
 Update the server embedded mission and the client relay/panel together using
-the existing installers during a coordinated test window. This branch has no
-live DCS, multiplayer or headset validation yet.
+the existing installers during a coordinated test window.
+[Server startup](evidence/tracks-server-2026-12-04.md) confirms the generated
+test mission loads adapter 1.9 and passes its API check. Live client track,
+multiplayer and headset validation remains pending.
 
 ### Track-test mission
 
