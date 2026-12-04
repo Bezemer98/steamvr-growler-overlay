@@ -316,6 +316,43 @@ class RadarJammingTests(unittest.TestCase):
         self.assertEqual(page['omitted'],2)
         self.assertEqual([item['name'] for item in page['items']],['Control radar'])
 
+    def test_big_bird_label_replaces_editor_name_without_changing_target_identity(self):
+        self.execute("bird=unit('SA10-4',31,battery,'S-300PS 64H6E sr','S'); pick(state,'SA10-4'); run()")
+        targets={t['name']:t for t in json.loads(self.lua.globals().targets())}
+        self.assertEqual(targets['SA10-4']['displayName'],'Big Bird')
+        self.assertEqual(targets['SA10-4']['harmCodes'],'104')
+        self.assertTrue(targets['SA10-4']['selected'])
+        self.assertFalse(self.value('bird.radar'))
+        self.assertTrue(self.value('a.radar and b.radar'))
+        self.assertEqual(json.loads(self.lua.globals().status())['targetLabels']['SA10-4'],'Big Bird')
+        contacts={c['name']:c for c in json.loads(self.lua.globals().snapshot())['contacts']}
+        self.assertEqual(contacts['SA10-4']['displayName'],'Big Bird')
+        waypoint=json.loads(self.lua.globals().command('waypoint','SA10-4'))
+        self.assertEqual((waypoint['name'],waypoint['displayName']),('SA10-4','Big Bird'))
+        self.assertEqual(json.loads(self.lua.globals().dlink())['targets'][0]['displayName'],'Big Bird')
+        self.lua.globals().command('f10_markers','ON')
+        self.assertTrue(any(mark['text']=='[AEA] Big Bird' for mark in self.lua.globals().marks.values()))
+        self.execute('''rebuildMenu()
+          for label,fn in pairs(menus) do if label:find('Big Bird',1,true) then
+            assert(not label:find('SA10-4',1,true)); fn()
+          end end''')
+        self.assertFalse(self.value("state.manualTargets['SA10-4'] or false"))
+
+    def test_same_emitter_labels_keep_separate_unit_picks(self):
+        self.execute("bird1=unit('Site-A-4',31,battery,'S-300PS 64H6E sr','S'); bird2=unit('Site-B-4',32,battery,'S-300PS 64H6E sr','S'); pick(state,'Site-A-4'); run()")
+        targets={t['name']:t for t in json.loads(self.lua.globals().targets())}
+        self.assertEqual(targets['Site-A-4']['displayName'],'Big Bird')
+        self.assertEqual(targets['Site-B-4']['displayName'],'Big Bird')
+        self.assertTrue(targets['Site-A-4']['selected'])
+        self.assertFalse(targets['Site-B-4']['selected'])
+        self.assertFalse(self.value('bird1.radar'))
+        self.assertTrue(self.value('bird2.radar'))
+        self.execute('''rebuildMenu()
+          local count=0
+          for label,fn in pairs(menus) do if label:find('Big Bird',1,true) then count=count+1; fn() end end
+          assert(count==2)
+          assert(not state.manualTargets['Site-A-4'] and state.manualTargets['Site-B-4'])''')
+
 
 if __name__ == '__main__':
     unittest.main()

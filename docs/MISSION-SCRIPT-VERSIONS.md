@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.7"
+local VR_MISSION_VERSION = "1.8"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.7 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.8 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.8** | 4 December 2026 | Display radar emitter names such as Big Bird, Clam Shell and Flap Lid in place of editor unit names. Share emitter labels across HSD, EMITTERS, F10, datalink and waypoint snapshots, preserving exact unit identities and all gameplay calculations. |
 | **1.7** | 4 December 2026 | Select individual radar units, including multiple radars in one battery. Apply offensive emission control and independent jam/reacquisition cycles per radar; preserve ground/naval group AI and let DCS handle guidance. Add radar identity/parent labels and bounded target pages across the session, panel, F10, datalink and waypoint snapshots. |
 | **1.6** | 7 November 2026 | Advertise the occupied-slot API required by automatic pilot matching. |
 | **1.3** | 3 November 2026 | Add authenticated, read-only EW datalink snapshots and slot/mission identity in STATUS. |

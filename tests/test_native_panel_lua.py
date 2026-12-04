@@ -910,6 +910,28 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertNotIn('SELECTED',self.lua.eval("findButton('Flap Lid').text"))
         self.assertIn('SELECTED',self.lua.eval("findButton('Clam Shell').text"))
 
+    def test_big_bird_labels_hide_editor_names_but_send_distinct_unit_ids(self):
+        targets=[{'name':'SA10-4','displayName':'Big Bird','parentGroup':'SA10','harmCodes':'104'},
+                 {'name':'SA10-5','displayName':'Big Bird','parentGroup':'SA10','harmCodes':'104'}]
+        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[
+            {'name':'SA10-4','displayName':'Big Bird','northM':18520,'eastM':0},
+            {'name':'SA10-5','displayName':'Big Bird','northM':18620,'eastM':100}]}
+        self.update(status={'targetScope':'RADAR','targetingMode':'MANUAL','xmit':True,
+                            'targetLabels':self.lua.table_from({'SA10-4':'Big Bird'}),
+                            'jammedSams':self.lua.table_from(['SA10-4 000'+chr(176)+' 10nm JAMMED 8s'])},
+                    targets=targets,tactical=snapshot)
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        self.assertIn('Big Bird',self.lua.eval("findButton('SA10-4').text"))
+        self.assertNotIn('SA10-4',self.lua.eval("findButton('SA10-4').text"))
+        self.assertTrue(any(w['visible'] and w['text']=='1 | Big Bird' for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('SA10-4').click()")
+        self.assertEqual(self.requests[-1]['value'],'SA10-4')
+        self.lua.execute("findButton('SA10-5').click()")
+        self.assertEqual(self.requests[-1]['value'],'SA10-5')
+        self.lua.execute("findButton('HSD').click()")
+        marker_names={w['_growlerMapTarget'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_growlerMapTarget']}
+        self.assertEqual(marker_names,{'SA10-4','SA10-5'})
+
     def test_standby_cards_keep_fresh_bearings_outside_hsd(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':18520,'selected':True}]}

@@ -97,18 +97,18 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.7',targetScope='RADAR')
-    status['jammedSams']=fixture.lua.table_from(['Flap Lid 031\u00b0 23nm JAMMED 8s','Clam Shell 032\u00b0 24nm REACQ 3s'])
+                waypointExport=True,missionVersion='1.8',targetScope='RADAR')
+    status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
               'ownship':{'northM':0,'eastM':0,'headingDeg':35},'total':3,'omitted':0,
-              'contacts':[{'name':'Flap Lid','displayName':'SA-10 / Flap Lid','parentGroup':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True,'category':'SAM','heightFt':120},
-                          {'name':'Clam Shell','displayName':'SA-10 / Clam Shell','parentGroup':'SA-10 Battery','northM':20*1852+400,'eastM':12*1852+450,'selected':True,'category':'SAM','heightFt':160},
-                          {'name':'Early warning radar','displayName':'1L13 EWR','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
+              'contacts':[{'name':'SA10-1','displayName':'Flap Lid','parentGroup':'SA-10 Battery','northM':20*1852,'eastM':12*1852,'selected':True,'category':'SAM','heightFt':120},
+                          {'name':'SA10-4','displayName':'Big Bird','parentGroup':'SA-10 Battery','northM':20*1852+400,'eastM':12*1852+450,'selected':True,'category':'SAM','heightFt':160},
+                          {'name':'Early warning radar','displayName':'Box Spring','northM':55*1852,'eastM':-20*1852,'selected':False,'category':'EWR','heightFt':85}]}
     targets=[
-        {'name':'Flap Lid','displayName':'SA-10 / Flap Lid','parentGroup':'SA-10 Battery','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'110'},
-        {'name':'Clam Shell','displayName':'SA-10 / Clam Shell','parentGroup':'SA-10 Battery','selected':True,'rangeNm':23.9,'category':'SAM','harmCodes':'103'},
-        {'name':'Early warning radar','displayName':'1L13 EWR','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
+        {'name':'SA10-1','displayName':'Flap Lid','parentGroup':'SA-10 Battery','selected':True,'rangeNm':23.4,'category':'SAM','harmCodes':'110'},
+        {'name':'SA10-4','displayName':'Big Bird','parentGroup':'SA-10 Battery','selected':True,'rangeNm':23.9,'category':'SAM','harmCodes':'104'},
+        {'name':'Early warning radar','displayName':'Box Spring','selected':False,'rangeNm':58.5,'category':'EWR','harmCodes':'101'},
     ]
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
@@ -126,28 +126,28 @@ def main():
     fixture.lua.execute("findButton('CANCEL EXPAND').click()")
     cluster={'available':True,'unit':'[EA-18G] Growler','total':3,
              'ownship':{'northM':0,'eastM':0,'headingDeg':35},
-             'contacts':[{'name':'SA-10 STR','northM':25*1852,'eastM':-15*1852,'selected':True},
-                         {'name':'SA-10 SR','northM':25*1852+400,'eastM':-15*1852+450,'selected':False},
-                         {'name':'SA-15 TELAR','northM':25*1852-600,'eastM':-15*1852-200,'selected':True}]}
+             'contacts':[{'name':'SA10-1','northM':25*1852,'eastM':-15*1852,'selected':True},
+                         {'name':'SA10-2','northM':25*1852+400,'eastM':-15*1852+450,'selected':False},
+                         {'name':'SA10-4','northM':25*1852-600,'eastM':-15*1852-200,'selected':True}]}
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
-    for contact,designation in zip(cluster['contacts'],('SA-10','SA-10','SA-15')):
-        contact['displayName']=designation+' / '+contact['name']
-    status['jammedSams']=fixture.lua.table_from(['SA-10 STR 329\u00b0 29nm JAMMED 8s','SA-15 TELAR 329\u00b0 29nm BURNTHROUGH','SA-10 SR 329\u00b0 29nm REACQ 3s'])
+    for contact,designation in zip(cluster['contacts'],('Flap Lid','Clam Shell','Big Bird')):
+        contact['displayName']=designation
+    status['jammedSams']=fixture.lua.table_from(['SA10-1 329\u00b0 29nm JAMMED 8s','SA10-4 329\u00b0 29nm BURNTHROUGH','SA10-2 329\u00b0 29nm REACQ 3s'])
     fixture.update(status=status,tactical=cluster,message='',targets=[{'name':c['name'],'displayName':c['displayName'],'selected':c['selected']} for c in cluster['contacts']])
-    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click(); findMapTarget('SA-10 STR').click()")
+    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click(); findMapTarget('SA10-1').click()")
     render(fixture,'MAP',output/'04-hsd-expanded.png')
     fixture.lua.execute("findButton('RETURN').click(); window:setSize(396,window.height)")
     render(fixture,'MAP',qa/'ui-preview-hsd-small.png')
-    fixture.lua.execute("findButton('EXPAND x4').click(); findMapTarget('SA-10 STR').click()")
+    fixture.lua.execute("findButton('EXPAND x4').click(); findMapTarget('SA10-1').click()")
     render(fixture,'MAP',qa/'ui-preview-hsd-expanded-small.png')
     fixture.lua.execute("findButton('RETURN').click()")
     fixture.lua.execute('window:setSize(660,window.height); now=now+.3; hook.onSimulationFrame()')
     status['jammedSams']=base_reports
     fixture.update(status=status,tactical=tactical,targets=targets,message='',locations={**tactical,'page':1,'filter':'ALL'},jet=connected)
-    fixture.lua.execute("findButton('EMITTERS').click(); findButton('SEND TO JET').click(); findButton('Flap Lid').click(); findButton('Early warning radar').click()")
+    fixture.lua.execute("findButton('EMITTERS').click(); findButton('SEND TO JET').click(); findButton('SA10-1').click(); findButton('SA10-4').click()")
     render(fixture,'EMITTERS',output/'08-send-to-jet.png')
     fixture.lua.execute("findButton('SEND 1 TO JET').click(); now=now+.3; hook.onSimulationFrame()")
-    fixture.update(status=status,targets=targets,tactical=tactical,message='',jet=dict(available=True,busy=True,message='Entering WPT 51 - SA10'))
+    fixture.update(status=status,targets=targets,tactical=tactical,message='',jet=dict(available=True,busy=True,message='Entering WPT 51 - Big Bird'))
     render(fixture,'EMITTERS',output/'09-transfer-overlay.png')
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
     fixture.update(status=status,targets=targets,tactical=tactical,message='',jet=connected)
@@ -158,8 +158,8 @@ def main():
     render(fixture,'OPERATE',qa/'ui-preview-offline.png')
     # Additional radar-control states, kept beside the normal affected views.
     fixture.lua.execute('window:setSize(660,720); now=now+.3; hook.onSimulationFrame()')
-    status['jammedSams']=fixture.lua.table_from(['Flap Lid 031\u00b0 23nm SUPPRESSING',
-        'Clam Shell 032\u00b0 24nm UNAVAILABLE'])
+    status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm SUPPRESSING',
+        'SA10-4 032\u00b0 24nm UNAVAILABLE'])
     fixture.update(status=status,tactical=tactical,targets=targets,message='',jet=connected)
     render(fixture,'OPERATE',output/'10-emission-pending.png')
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
@@ -168,12 +168,14 @@ def main():
     dense_targets=[]
     for i in range(12):
         name=f'Battery Alpha radar {i+1:02}'
-        designation='SA-10 / '+name
+        designation=('Big Bird','Big Bird','Clam Shell','Flap Lid','Straight Flush',
+                     'Experimental search radar for long label preview')[i%6]
         dense['contacts'].append(dict(name=name,displayName=designation,
             northM=20*1852+(i%4)*200,eastM=12*1852+(i//4)*200,
             category='SAM',selected=i<2))
         dense_targets.append(dict(name=name,displayName=designation,parentGroup='SA-10 Battery Alpha',
-            category='SAM',harmCodes='110',selected=i<2,rangeNm=23.5))
+            category='SAM',harmCodes={'Big Bird':'104','Clam Shell':'103','Flap Lid':'110',
+                                     'Straight Flush':'108'}.get(designation,''),selected=i<2,rangeNm=23.5))
     status['jammedSams']=fixture.lua.table_from([])
     fixture.update(status=status,tactical=dense,targets=dense_targets,message='')
     render(fixture,'MAP',output/'11-dense-radars.png')

@@ -12,7 +12,8 @@ A picked target is a request, not proof that it is being jammed.
 
 On the radar jamming branch, each plotted target/pick is an individual radar
 unit, including separate radars in one battery. Each offensive channel serves
-one radar. System/unit labels retain the distinguishing suffix when shortened.
+one radar. Adapter 1.8 uses emitter labels such as Big Bird or Clam Shell;
+multiple radars with the same label still have separate unit identities and picks.
 JAMMED requires an off emission readback; JAM PENDING and CTRL FAILED remain
 neutral. See [radar jamming](RADAR-JAMMING.md) for updated semantics and previews.
 

@@ -51,8 +51,12 @@ consumers require both paging capabilities before requesting pages. A client
 with the paging capability but an older hook reports an update requirement.
 
 Target `name` is the exact mission **unit** name throughout TARGETS, MAP,
-DLINK, SET target and waypoint snapshots. `displayName` combines the system
-designation and unit name; optional `parentGroup` is display metadata.
+DLINK, SET target and waypoint snapshots. Starting with adapter 1.8,
+`displayName` is the emitter designation (for example Big Bird), without the
+editor unit name. Repeated display names are valid; never use them as target
+identities. Unknown types use their DCS type display name or raw type as a
+fallback. Optional `parentGroup` remains display metadata. This is a label-only
+change; protocol v1 and radar emission model v1 remain unchanged.
 Legacy group selections are not translated to an arbitrary member. The panel
 retains compatibility with legacy servers, whose tooltip explicitly identifies
 group targets. Radar deployment requires the updated server and clients.

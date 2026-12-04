@@ -400,6 +400,27 @@ class MissionMapAdapterTests(unittest.TestCase):
         ''')
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['harmCodes'],'202')
 
+    def test_emitter_labels_use_exact_radar_types_instead_of_editor_names(self):
+        expected={
+            'S-300PS 64H6E sr':'Big Bird','S-300PS 40B6MD sr':'Clam Shell',
+            'S-300PS 40B6M tr':'Flap Lid','S-300PS 5H63C 30H6_tr':'Flap Lid',
+            'S-300PS 40B6MD sr_19J6':'Tin Shield','RLS_19J6':'Tin Shield',
+            'SA-11 Buk SR 9S18M1':'Snow Drift','SA-11 Buk LN 9A310M1':'Fire Dome',
+            'Kub 1S91 str':'Straight Flush','p-19 s-125 sr':'Flat Face B',
+            'snr s-125 tr':'Low Blow','SNR_75V':'Fan Song','RPC_5N62V':'Square Pair',
+            '1L13 EWR':'Box Spring','55G6 EWR':'Tall Rack',
+            'Hawk sr':'Hawk MPQ-50','Hawk tr':'Hawk MPQ-46','Hawk cwar':'Hawk MPQ-55',
+            'Patriot str':'Patriot MPQ-53','rapier_fsa_blindfire_radar':'Blindfire',
+            'NASAMS_Radar_MPQ64F1':'Sentinel',
+        }
+        for kind,label in expected.items():
+            with self.subTest(kind=kind):
+                self.lua.globals().radarKind=kind
+                self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getTypeName=function() return radarKind end")
+                target=json.loads(self.lua.globals().getTargets('Alpha'))[0]
+                self.assertEqual(target['name'],'Site')
+                self.assertEqual(target['displayName'],label)
+
     def test_system_designation_uses_radar_type_and_preserves_distinct_group_ids(self):
         self.lua.execute('''
           eligible['[EA-18G] Alpha']={}
@@ -413,11 +434,11 @@ class MissionMapAdapterTests(unittest.TestCase):
         ''')
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual([(t['name'],t['displayName'],t['selected']) for t in targets],
-                         [('sam123','SA-10 / sam123',True),('sam456','SA-10 / sam456',False)])
+                         [('sam123','Flap Lid',True),('sam456','Flap Lid',False)])
         contacts=json.loads(self.lua.globals().getMap('Alpha'))['contacts']
-        self.assertEqual({c['name']:c['displayName'] for c in contacts},{'sam123':'SA-10 / sam123','sam456':'SA-10 / sam456'})
+        self.assertEqual({c['name']:c['displayName'] for c in contacts},{'sam123':'Flap Lid','sam456':'Flap Lid'})
         self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],
-                         {'sam123':'SA-10 / sam123'})
+                         {'sam123':'Flap Lid'})
 
     def test_active_target_beyond_emitters_view_keeps_its_designation(self):
         self.lua.execute('''
@@ -428,7 +449,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           AEA.jammers['[EA-18G] Alpha'].assigned={Site=true}
         ''')
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),[])
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],{'Site':'SA-15 / Site'})
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],{'Site':'Tor 9A331'})
 
     def test_unknown_mod_uses_actual_type_designation_instead_of_editor_name(self):
         self.lua.execute('''
@@ -437,10 +458,10 @@ class MissionMapAdapterTests(unittest.TestCase):
           unit.getDesc=function() return {displayName='Experimental search radar'} end
         ''')
         target=json.loads(self.lua.globals().getTargets('Alpha'))[0]
-        self.assertEqual(target['displayName'],'Experimental search radar / Site')
+        self.assertEqual(target['displayName'],'Experimental search radar')
         self.assertEqual(target['name'],'Site')
         self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getDesc=nil")
-        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['displayName'],'MOD_RADAR_TYPE / Site')
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['displayName'],'MOD_RADAR_TYPE')
 
     def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
         alpha=json.loads(self.lua.globals().getMap('Alpha'))
@@ -566,31 +587,31 @@ class MissionMapAdapterTests(unittest.TestCase):
         '''+command+''' getWaypoint=function(player,name) return vrCommand(player,'waypoint',name) end''')
         point=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
         self.assertTrue(point['ok'])
-        self.assertEqual(point['missionVersion'],'1.7')
+        self.assertEqual(point['missionVersion'],'1.8')
         self.assertEqual((point['latitude'],point['longitude'],point['elevationFt'],point['unitId']),(-12.5,145.25,100,123))
         self.lua.execute("units['[EA-18G] Alpha'].getID=function() return '123' end")
         self.assertEqual(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['unitId'],123)
         self.lua.execute("units['[EA-18G] Alpha'].getID=function() return 'invalid' end")
         invalid=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
         self.assertFalse(invalid['ok'])
-        self.assertIn('v1.7',invalid['message'])
+        self.assertIn('v1.8',invalid['message'])
         self.assertTrue(self.lua.eval("AEA.jammers['[EA-18G] Alpha'].manualTargets.Site"))
         self.lua.execute("eligible['[EA-18G] Alpha']={}")
         self.assertFalse(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['ok'])
         self.assertFalse(json.loads(self.lua.globals().getWaypoint('Bravo','Site'))['ok'])
 
     def test_running_mission_version_is_reported_even_without_a_slot(self):
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.7')
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.7')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.8')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.8')
 
     def test_startup_log_and_api_metadata_identify_adapter_separately_from_protocol(self):
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         exports=source[source.index('GROWLER_AEA_VR_API={'):]
         self.lua.execute('versionLogs={}; env={info=function(message) versionLogs[#versionLogs+1]=message end}\n'+helpers+'\n'+exports)
-        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.7')
+        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.8')
         self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['version'],1)
-        self.assertIn('Mission adapter v1.7 loaded',self.lua.globals().versionLogs[1])
+        self.assertIn('Mission adapter v1.8 loaded',self.lua.globals().versionLogs[1])
 
     def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
         self.lua.execute("""

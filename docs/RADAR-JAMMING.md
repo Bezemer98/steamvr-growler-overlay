@@ -9,10 +9,13 @@ Big Bird, launchers or the battery controller.
 ## Behaviour
 
 - HSD, EMITTERS and the manual F10 menu identify the exact radar unit.
-  The panel shows `system / unit name`; the EMITTERS tooltip identifies its
-  parent group and that radar's HARM/ALIC ID. Nearby radars retain independent
-  hit boxes. Short labels preserve their unique name suffixes, with full names
+  Adapter 1.8 shows the radar's emitter name, such as **Big Bird**, **Clam Shell**
+  or **Flap Lid**, instead of the mission editor name. The EMITTERS tooltip identifies its
+  parent group, internal unit identity and that radar's HARM/ALIC ID. Nearby radars retain independent
+  hit boxes even when they share an emitter name. Short labels preserve their name suffixes, with full names
   in tooltips.
+  F10 menu rows also have a local row number so two equal-name, equal-range
+  radars retain separate menu commands.
 - Every selected radar uses its own range, geometry, band classification,
   ECCM tier, success roll, hold and reacquisition timer. Existing scoring
   formulae, numeric tuning, heat, pod allocation and defensive missile spoofing
@@ -51,7 +54,7 @@ is not validated by this change.
 
 ## Transport and other controls
 
-STATUS identifies adapter **1.7**, radar emission model **v1** and target scope
+STATUS identifies adapter **1.8**, radar emission model **v1** and target scope
 `RADAR`. Session protocol **v1**, authentication, current-slot command context,
 replay protection and one outstanding request per player remain in place.
 The new bounded target pages avoid putting every radar into one 4 KB reply.
@@ -85,7 +88,7 @@ test window before further deployment, and use a test mission copy first.
    to update the relay and native panel. An old hook with the new mission
    produces an explicit paging update requirement on the new client.
 4. Reload the test mission and verify the server log reports
-   `Mission adapter v1.7 loaded`. Check live STATUS for `targetScope=RADAR` and
+   `Mission adapter v1.8 loaded`. Check live STATUS for `targetScope=RADAR` and
    `jammingModel=RADAR_EMISSION`. Source hashes and installer success alone
    do not establish which embedded script the running mission loaded.
 
@@ -99,6 +102,10 @@ Keep the supplied `Growler_AEA_Script_v2_0_jam_rework.lua` unchanged.
 The user confirmed successful individual-radar control in a complete SA-10
 battery in the ChatGPT history chat **Write DCS Radar Test**. That is the
 feasibility input; it does not constitute a live test of this integrated build.
+The user subsequently reported that the integrated radar jamming works and
+supplied desktop DCS captures showing the 1.7 labels. Adapter 1.8 changes those
+labels; it does not change jamming behaviour. The [emitter-name previews](../screenshots/emitter-names/README.md)
+show the new labels, including multiple Big Bird contacts with distinct identities.
 The [source validation record](evidence/radar-based-jamming-2026-12-04.md)
 records 307 committed-suite tests passing and the generated-preview inspection.
 

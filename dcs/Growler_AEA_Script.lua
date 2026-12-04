@@ -1005,6 +1005,8 @@ local function emitterTargetMapForJammer(jammerUnit,st)
   return targets
 end
 
+-- Assigned by the shared emitter-label catalog before any scheduled menu tick.
+local vrRadarLabel
 local function sortedTargetsForMenu(groupMap,st)
   ensureManualTargetState(st)
   local out={}
@@ -1031,7 +1033,8 @@ local function rebuildManualTargetMenu(unit,st)
     if shown>=MANUAL_MENU_MAX_ITEMS then break end
     local targetNameForCmd=item.targetName
     local mark=item.selected and "[X]" or "[ ]"
-    local label=string.format("%s %03.0fnm %s",mark,item.rangeNm or 0,targetNameForCmd)
+    local emitter=groupMap[targetNameForCmd].bestUnit
+    local label=string.format("%02d %s %03.0fnm %s",shown+1,mark,item.rangeNm or 0,vrRadarLabel(emitter))
     missionCommands.addCommandForGroup(gid,label,st.manualTargetsMenu,function()
       if st.manualTargets[targetNameForCmd] or emitterTargetMapForJammer(unit,st)[targetNameForCmd] then
         manualToggleTarget(unit,st,targetNameForCmd) pushStatus(st,unit,true)
@@ -1891,7 +1894,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.7"
+local VR_MISSION_VERSION = "1.8"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2046,16 +2049,17 @@ local vrHarmIds={
   ["rapier_fsa_launcher"]=125,
   ["snr s-125 tr"]=123,
 }
--- Display labels are separate from mission group IDs used by all commands.
+-- Emitter names from ED's RWR/ALIC appendices, separate from command identities.
+-- A battery's search and tracking radars must not collapse to one SAM family.
 local vrHarmDesignations={
-  [101]="1L13 EWR",[102]="55G6 EWR",[103]="SA-10",[104]="SA-10",
-  [107]="SA-11",[108]="SA-6",[109]="Dog Ear",[110]="SA-10",[115]="SA-11",
-  [117]="SA-8",[118]="SA-13",[119]="SA-15",[120]="SA-19",[121]="ZSU-23-4",
-  [122]="P-19",[123]="SA-3",[124]="Rapier",[125]="Rapier",[126]="SA-2",
-  [127]="HQ-7",[128]="HQ-7",[129]="SA-5",[130]="ST-68U",[131]="SON-9",
+  [101]="Box Spring",[102]="Tall Rack",[103]="Clam Shell",[104]="Big Bird",
+  [107]="Snow Drift",[108]="Straight Flush",[109]="Dog Ear",[110]="Flap Lid",[115]="Fire Dome",
+  [117]="Land Roll",[118]="Strela-10",[119]="Tor 9A331",[120]="Hot Shot",[121]="Gun Dish",
+  [122]="Flat Face B",[123]="Low Blow",[124]="Blindfire",[125]="Rapier FSA",[126]="Fan Song",
+  [127]="HQ-7 Fire Control",[128]="HQ-7 Search",[129]="Square Pair",[130]="Tin Shield",[131]="SON-9",
   [132]="Tor-M2",[134]="Pantsir-S1",[135]="IRIS-T SLM",
-  [201]="Roland",[202]="Patriot",[203]="Hawk",[204]="Hawk",[205]="Roland",
-  [206]="Hawk",[207]="Gepard",[208]="Vulcan",[209]="NASAMS",
+  [201]="Roland Domino",[202]="Patriot MPQ-53",[203]="Hawk MPQ-50",[204]="Hawk MPQ-46",[205]="Roland MPDR-16",
+  [206]="Hawk MPQ-55",[207]="Gepard Radar",[208]="Vulcan VPS-2",[209]="Sentinel",
 }
 local function vrSystemDesignation(unit)
   local ok,name=pcall(function() return unit:getTypeName() end)
@@ -2063,8 +2067,6 @@ local function vrSystemDesignation(unit)
     ok,name=pcall(function() return unit:getDesc().typeName end)
   end
   if ok and type(name)=="string" then
-    -- The Tin Shield exists in both SA-5 and SA-10 configurations.
-    if name:find("S-300PS",1,true) then return "SA-10" end
     local designation=vrHarmDesignations[vrHarmIds[name]]
     if designation then return designation end
   end
@@ -2089,9 +2091,9 @@ local function vrHarmCodes(gm)
   for i,code in ipairs(codes) do codes[i]=tostring(code) end
   return table.concat(codes,"/")
 end
-local function vrRadarLabel(emitter)
-  -- The type and editor unit name distinguish co-located radars of one battery.
-  return vrSystemDesignation(emitter).." / "..emitter:getName()
+vrRadarLabel=function(emitter)
+  -- Labels describe the emitter; mission editor names remain opaque identities.
+  return vrSystemDesignation(emitter)
 end
 
 local function vrUiTargets(unit,st)
@@ -2145,11 +2147,12 @@ local function vrRefreshF10(unit,st)
         vrF10NextId=vrF10NextId+1
         marker={id=vrF10NextId}; st.vrF10Markers[name]=marker
       end
-      if marker.groupId~=groupId or not marker.point or
+      local label="[AEA] "..tostring(group.uiDisplayName)
+      if marker.groupId~=groupId or marker.label~=label or not marker.point or
           math.abs(marker.point.x-point.x)+math.abs(marker.point.z-point.z)>1 then
         pcall(trigger.action.removeMark,marker.id)
-        local marked=pcall(trigger.action.markToGroup,marker.id,"[AEA] "..name,point,groupId,true,"")
-        if marked then marker.point=point; marker.groupId=groupId end
+        local marked=pcall(trigger.action.markToGroup,marker.id,label,point,groupId,true,"")
+        if marked then marker.point=point; marker.groupId=groupId; marker.label=label end
       end
     end
   end

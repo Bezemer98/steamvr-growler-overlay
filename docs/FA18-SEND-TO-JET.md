@@ -46,9 +46,10 @@ The full result/mapping is also available in the status-line tooltip.
 
 ## Emitter names
 
-Names such as **SA10** and **SA6** travel in the transfer record and appear in
-the progress/result mapping, for example **WPT 51 SA10**. Separate batteries of
-the same type retain separate group identities and waypoint slots.
+Emitter names such as **Big Bird**, **Clam Shell** and **Flap Lid** travel in the
+transfer record and appear in the progress/result mapping, for example
+**WPT 51 Big Bird**. Repeated emitter names retain separate internal unit
+identities. The chosen radar's coordinates are used for the single transfer.
 
 The stock Hornet cockpit-entry method does **not** provide waypoint-name entry.
 DCS-DTC's [Hornet waypoint model](https://github.com/the-paid-actor/dcs-dtc/blob/main/dcs-dtc/New/Presets/V2/Aircrafts/FA18/Systems/WaypointSystem.cs)
