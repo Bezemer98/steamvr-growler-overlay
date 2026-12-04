@@ -22,6 +22,7 @@
 --   smooth ramp from burn-through to 25 NM, smooth taper after 40 NM
 -- UPDATED v2.0: Jamming rework - group-level ROE hold, per-group JAMMED/REACQ cycle, enemy-only targeting,
 --   LOS check, missile break-lock, single-roll defensive spoof with per-pod channel slots, protected timers
+-- UPDATED: Individual radar selection and emission control; group AI and missile guidance stay with DCS.
 --todo:
 --tune the offesinve bit
 --menu opruimen--
@@ -61,14 +62,11 @@ local FULL_SAM_LINES_MAX=20
 -- =========================================================
 -- v2.0 JAMMING REWORK - GAMEPLAY CONFIG
 -- =========================================================
--- Offensive jam = enemy SAM/ship GROUP is set to WEAPON_HOLD via the GROUP controller.
--- Cycle per group: JAMMED (hold fire) -> REACQ window (site may fire, ECCM) -> re-roll.
-local JAM_BREAK_LOCK=true          -- missiles already in flight from a freshly jammed site can lose guidance
-local JAM_BREAK_LOCK_FACTOR=0.60   -- per-missile chance = pJam * this
-local JAM_DARKEN_RADAR=false       -- also force ALARM_STATE GREEN (radar dark) on jammed ground SAM groups
+-- Offensive jam controls one enemy radar UNIT's emission. DCS owns battery behaviour.
+-- Cycle per radar: JAMMED (emission disabled) -> REACQ window -> re-roll.
 local REQUIRE_LOS=true             -- jammer needs terrain line-of-sight to the emitter
 local LOS_EMITTER_OFFSET_M=12      -- antenna height assumed above emitter point
-local STICKY_BONUS=0.25            -- AUTO targeting: keep already-jammed groups unless something is clearly better
+local STICKY_BONUS=0.25            -- AUTO targeting: keep assigned radars unless something is clearly better
 local EMITTER_CACHE_SEC=1.5        -- emitter scan cache (performance)
 
 -- Defensive (missile spoof)
@@ -389,7 +387,7 @@ end
 
 -- Status / UI
 -- Offensive capacity is channel-driven only.
--- 1 OFF pod/channel = 1 jammed emitter group.
+-- 1 OFF pod/channel = 1 radar unit, including a ship as one unit.
 local function effMaxTargets(st)
   computeAllocation(st)
   return math.max(0,st._offPods or 0)
@@ -507,13 +505,15 @@ local function safeHasAttribute(u,attr)
 end
 
 local function unitIsEmitter(u)
-  if not u or (not pcall(function() return u:isExist() end)) then return false end
+  if not u then return false end
+  local exists,live=pcall(function() return u:isExist() end)
+  if not exists or not live then return false end
   local okG,grp=pcall(function() return u:getGroup() end)
   if okG and grp then
     local okC,cat=pcall(function() return grp:getCategory() end)
     if okC and cat==Group.Category.SHIP then return true end
   end
-  if safeHasAttribute(u,"SAM SR") or safeHasAttribute(u,"SAM TR") or safeHasAttribute(u,"SAM STR") then return true end
+  if safeHasAttribute(u,"EWR") or safeHasAttribute(u,"SAM SR") or safeHasAttribute(u,"SAM TR") or safeHasAttribute(u,"SAM STR") then return true end
   return false
 end
 
@@ -712,11 +712,9 @@ local function runRWR(now,unit,st)
 end
 
 -- =========================================================
--- JAM EFFECT LAYER (v2.0)
--- All AI options are applied through the GROUP controller (that is where DCS
--- honours ROE / alarm state for ground and ship groups). State is kept per
--- target GROUP in AEA.targets, and ONE service loop releases holds - no
--- per-unit timers that can reopen fire early when pulses overlap.
+-- RADAR EFFECT LAYER
+-- One state per radar unit incarnation. Never change ground/naval group options.
+-- Holds share one owner so another pilot cannot restore a radar prematurely.
 -- =========================================================
 local function safeExists(o)
   if not o then return false end
@@ -736,32 +734,6 @@ local function groupIsShip(g)
   return ok and r==true
 end
 
--- Ground/ship ROE. (Ground+Naval ROE values: OPEN_FIRE=free, RETURN_FIRE, WEAPON_HOLD.)
-local function setGroupFireHold(gname,hold)
-  local g=groupByName(gname)
-  if not g then return false end
-  local ok=pcall(function()
-    local ctrl=g:getController()
-    if not ctrl then error("no controller") end
-    local opt=AI.Option.Ground
-    if groupIsShip(g) and AI.Option.Naval then opt=AI.Option.Naval end
-    ctrl:setOption(opt.id.ROE,hold and opt.val.ROE.WEAPON_HOLD or opt.val.ROE.OPEN_FIRE)
-  end)
-  return ok
-end
-
--- Optional: radar dark while jammed (ground SAM only). Restores to AUTO.
-local function setGroupRadarDark(gname,dark)
-  if not JAM_DARKEN_RADAR then return end
-  local g=groupByName(gname)
-  if not g or groupIsShip(g) then return end
-  pcall(function()
-    local ctrl=g:getController()
-    local O=AI.Option.Ground
-    ctrl:setOption(O.id.ALARM_STATE,dark and O.val.ALARM_STATE.GREEN or O.val.ALARM_STATE.AUTO)
-  end)
-end
-
 -- AI aircraft ROE (group level). Restore to WEAPON_FREE (air default), NOT OPEN_FIRE.
 local function setAirGroupHold(gname,hold)
   local g=groupByName(gname)
@@ -773,73 +745,136 @@ local function setAirGroupHold(gname,hold)
   return ok
 end
 
--- Per-tier jam cycle: how long a site is held, and how long it gets to shoot (ECCM window) afterwards.
+-- Per-tier radar emission hold and reacquisition window.
 local JAM_CYCLE={
   [0]={holdMin=14,holdMax=22,windowMin=2, windowMax=3},
   [1]={holdMin=12,holdMax=18,windowMin=3, windowMax=5},
   [2]={holdMin=9, holdMax=14,windowMin=5, windowMax=8},
   [3]={holdMin=7, holdMax=11,windowMin=8, windowMax=12},
 }
--- Window after a FAILED jam roll (site free to fire until it expires).
+-- Window after a failed radar jam roll.
 local JAM_RETRY={[0]={4,6},[1]={4,6},[2]={6,9},[3]={7,10}}
 
-local function targetState(gname)
-  local ts=AEA.targets[gname]
-  if not ts then
-    ts={gname=gname,state="OPEN",jamUntil=0,windowUntil=0,tier=1}
-    AEA.targets[gname]=ts
+local function radarIdentity(unit)
+  if not safeExists(unit) then return nil end
+  local ok,name,id=pcall(function() return unit:getName(),unit:getID() end)
+  if ok and type(name)=="string" and name~="" and id~=nil then return name,tostring(id) end
+end
+
+local function currentRadar(ts)
+  local ok,unit=pcall(function() return Unit.getByName(ts.name) end)
+  if not ok or not safeExists(ts.unit) then return nil end
+  local name,id=radarIdentity(unit)
+  if name==ts.name and id==ts.id then return unit end
+end
+
+local function targetState(unit)
+  local name,id=radarIdentity(unit)
+  if not name then return nil end
+  local ts=AEA.targets[name]
+  if not ts or ts.id~=id or not safeExists(ts.unit) then
+    ts={name=name,id=id,unit=unit,state="OPEN",jamUntil=0,windowUntil=0,tier=1}
+    AEA.targets[name]=ts
   end
   return ts
 end
 
+local function radarAvailable(unit)
+  if not safeExists(unit) then return false end
+  local ok,active,emitting=pcall(function() return unit:isActive(),unit:getRadar() end)
+  if not ok or not active then return false end
+  local name,id=radarIdentity(unit)
+  local ts=name and AEA.targets[name]
+  -- Keep our own dark radar selectable and in the scoring scan until release.
+  return emitting==true or (ts and ts.id==id and ts.ownsEmission and currentRadar(ts)~=nil) or false
+end
+
+local function radarEmission(ts,enabled)
+  local unit=currentRadar(ts)
+  if not unit then return "gone" end
+  local ok,result=pcall(function() return unit:enableEmission(enabled) end)
+  if ok and result~=false then return "accepted" end
+  -- One warning per transition; retries are bounded by the service cadence.
+  if not ts.commandFailed and env and env.warning then
+    env.warning("[GrowlerAEA] Radar emission command failed: "..ts.name)
+  end
+  ts.commandFailed=true
+  return "failed"
+end
+
 local function applyJam(ts,now,holdSec,jammerName)
+  if radarEmission(ts,false)~="accepted" then return false end
+  ts.commandFailed=nil
+  ts.ownsEmission=true
   ts.state="JAMMED"
   ts.jamUntil=now+holdSec
   ts.jammer=jammerName
-  setGroupFireHold(ts.gname,true)
-  setGroupRadarDark(ts.gname,true)
+  local jammer=Unit.getByName(jammerName)
+  ts.jammerUnit=jammer
+  ts.jammerId=jammer and tostring(jammer:getID())
+  ts.pilot=jammer and jammer:getPlayerName()
+  return true
 end
 
 local function releaseJam(ts,now,windowSec)
-  setGroupFireHold(ts.gname,false)
-  setGroupRadarDark(ts.gname,false)
+  if ts.ownsEmission then
+    if radarEmission(ts,true)=="failed" then
+      ts.state="RELEASING"
+      ts.releaseWindow=windowSec
+      return false
+    end
+    ts.ownsEmission=nil
+  end
+  ts.commandFailed=nil
   ts.jammer=nil
+  ts.jammerUnit=nil
+  ts.releaseWindow=nil
   if windowSec and windowSec>0 then
     ts.state="WINDOW"
     ts.windowUntil=now+windowSec
   else
     ts.state="OPEN"
   end
+  return true
 end
 
--- Release every hold this jammer owns except the groups in 'keep'.
+-- Release this jammer's radars that lost their channel or eligibility.
 local function releaseOwnedExcept(uname,keep,now)
   for _,ts in pairs(AEA.targets) do
-    if ts.state=="JAMMED" and ts.jammer==uname and not (keep and keep[ts.gname]) then
+    if ts.ownsEmission and ts.jammer==uname and not (keep and keep[ts.name]) then
       releaseJam(ts,now,0)
     end
   end
 end
 
--- Runs every second from updateAll(). The ONLY place holds are released.
 local function serviceTargets(now)
-  for gname,ts in pairs(AEA.targets) do
-    if not groupByName(gname) then
-      AEA.targets[gname]=nil
+  for name,ts in pairs(AEA.targets) do
+    local radar=currentRadar(ts)
+    if not radar then
+      -- Never enable a replacement that reused the old mission unit name.
+      AEA.targets[name]=nil
+    elseif ts.state=="RELEASING" then
+      releaseJam(ts,now,ts.releaseWindow)
     elseif ts.state=="JAMMED" then
       local jst=ts.jammer and AEA.jammers[ts.jammer] or nil
-      local ju=nil
-      if ts.jammer then pcall(function() ju=Unit.getByName(ts.jammer) end) end
-      if not (jst and jst.xmit and safeExists(ju)) then
-        releaseJam(ts,now,0)                       -- XMIT off / overheat / jammer gone
+      local ok,valid=pcall(function()
+        local ju=Unit.getByName(ts.jammer)
+        return jst and jst.xmit and safeExists(ts.jammerUnit) and safeExists(ju)
+          and tostring(ju:getID())==ts.jammerId and ju:getPlayerName()==ts.pilot
+          and ts.pilot~=nil and ju:getCoalition()~=radar:getCoalition() and radar:isActive()
+      end)
+      if not ok or not valid then
+        releaseJam(ts,now,0)
       elseif now>=ts.jamUntil then
         local c=JAM_CYCLE[ts.tier or 1] or JAM_CYCLE[1]
         local pm=powerMods(jst.power)
         releaseJam(ts,now,randf(c.windowMin,c.windowMax)/math.max(0.5,pm.holdMul))
       end
-    elseif ts.state=="WINDOW" and now>=ts.windowUntil then
+    elseif (ts.state=="WINDOW" or ts.state=="UNAVAILABLE") and now>=ts.windowUntil then
       ts.state="OPEN"
     end
+    -- Unowned OPEN states are cheap to recreate; do not retain dead scan history.
+    if ts.state=="OPEN" then AEA.targets[name]=nil end
   end
   for gname,rec in pairs(AEA.airHold) do
     if now>=rec.untilT then
@@ -847,13 +882,6 @@ local function serviceTargets(now)
       AEA.airHold[gname]=nil
     end
   end
-end
-
-local function jammedSamName(u,fallback)
-  local name=fallback or "SAM"
-  pcall(function() local g=u:getGroup() if g and g:getName() then name=g:getName() end end)
-  if name=="?" or name=="" then pcall(function() local un=u:getName() if un and un~="" then name=un end end) end
-  return name
 end
 
 local function jammedSamLine(now,jammerUnit,t,ts)
@@ -864,9 +892,13 @@ local function jammedSamLine(now,jammerUnit,t,ts)
   if not okJp or not okTp or not jp or not tp then return nil end
   local brg=bearingDeg(jp,tp)
   local rngNm=t.rangeNm or mToNm(dist2D(jp,tp))
-  local name=t.groupName or jammedSamName(u)
+  local name=t.targetName or u:getName()
   local state=""
-  if ts and ts.state=="JAMMED" then state=string.format("JAMMED %.0fs",math.max(0,ts.jamUntil-now))
+  if ts and ts.state=="JAMMED" then
+    local ok,emitting=pcall(function() return u:getRadar() end)
+    state=ok and emitting==false and string.format("JAMMED %.0fs",math.max(0,ts.jamUntil-now)) or "SUPPRESSING"
+  elseif ts and ts.state=="UNAVAILABLE" then state="UNAVAILABLE"
+  elseif ts and ts.state=="RELEASING" then state="RESTORE PENDING"
   elseif ts and ts.state=="WINDOW" then state=string.format("REACQ %.0fs",math.max(0,ts.windowUntil-now)) end
   if state=="" and rngNm<=burnThroughNmForTier(t.tier or 1) then state="BURNTHROUGH" end
   if state~="" then return string.format("%s %03d° %.0fnm %s",name,math.floor(brg+0.5),rngNm,state) end
@@ -919,71 +951,65 @@ local function ensureManualTargetState(st) if not st.manualTargets then st.manua
 local function manualSelectedCount(st)
   ensureManualTargetState(st)
   local n=0
-  for _,gname in ipairs(st.manualOrder) do if st.manualTargets[gname] then n=n+1 end end
+  for _,targetName in ipairs(st.manualOrder) do if st.manualTargets[targetName] then n=n+1 end end
   return n
 end
 
-local function manualRemoveTarget(st,groupName)
+local function manualRemoveTarget(st,targetName)
   ensureManualTargetState(st)
-  st.manualTargets[groupName]=nil
+  st.manualTargets[targetName]=nil
   local newOrder={}
-  for _,gname in ipairs(st.manualOrder) do if gname~=groupName and st.manualTargets[gname] then newOrder[#newOrder+1]=gname end end
+  for _,name in ipairs(st.manualOrder) do if name~=targetName and st.manualTargets[name] then newOrder[#newOrder+1]=name end end
   st.manualOrder=newOrder
 end
 
 local function manualClearTargets(st) st.manualTargets={} st.manualOrder={} end
 
-local function manualAddTarget(st,groupName)
+local function manualAddTarget(st,targetName)
   ensureManualTargetState(st)
-  if st.manualTargets[groupName] then return true end
+  if st.manualTargets[targetName] then return true end
 
   -- Capacity follows OFF channels only
   local maxT=effMaxTargets(st)
   if manualSelectedCount(st)>=maxT then return false end
-  st.manualTargets[groupName]=true
-  st.manualOrder[#st.manualOrder+1]=groupName
+  st.manualTargets[targetName]=true
+  st.manualOrder[#st.manualOrder+1]=targetName
   return true
 end
 
-local function manualToggleTarget(unit,st,groupName)
+local function manualToggleTarget(unit,st,targetName)
   ensureManualTargetState(st)
-  if st.manualTargets[groupName] then
-    manualRemoveTarget(st,groupName)
-    msgToUnit(unit,"[AEA] MANUAL TARGET REMOVED: "..groupName,4)
+  if st.manualTargets[targetName] then
+    manualRemoveTarget(st,targetName)
+    msgToUnit(unit,"[AEA] MANUAL TARGET REMOVED: "..targetName,4)
   else
-    local ok=manualAddTarget(st,groupName)
-    if ok then msgToUnit(unit,"[AEA] MANUAL TARGET ADDED: "..groupName,4)
+    local ok=manualAddTarget(st,targetName)
+    if ok then msgToUnit(unit,"[AEA] MANUAL TARGET ADDED: "..targetName,4)
     else msgToUnit(unit,string.format("[AEA] MANUAL TARGET LIST FULL (%d)",effMaxTargets(st)),4) end
   end
   st.nextManualMenuRefresh=0
 end
 
-local function emitterGroupMapForJammer(jammerUnit,st)
-  local emitters=scanEmitters(enemySideOf(jammerUnit))
-  local groupMap={}
-  for _,e in ipairs(emitters) do
-    if e and e:isExist() then
-      local s=scoreEmitter(jammerUnit,st,e)
-      if s then
-        local gname="?"
-        pcall(function() local g=e:getGroup() if g and g:getName() then gname=g:getName() end end)
-        local gm=groupMap[gname]
-        if not gm then gm={groupName=gname,units={},bestScore=s.score,bestUnit=s.unit,minRangeNm=s.rangeNm,tier=s.tier or 0} groupMap[gname]=gm end
-        if (s.tier or 0)>(gm.tier or 0) then gm.tier=s.tier end
-        gm.units[#gm.units+1]=s.unit
-        if s.score>(gm.bestScore or -1e9) then gm.bestScore=s.score gm.bestUnit=s.unit end
-        if s.rangeNm<(gm.minRangeNm or 1e9) then gm.minRangeNm=s.rangeNm end
+local function emitterTargetMapForJammer(jammerUnit,st)
+  local targets={}
+  for _,emitter in ipairs(scanEmitters(enemySideOf(jammerUnit))) do
+    if radarAvailable(emitter) and emitter:getCoalition()==enemySideOf(jammerUnit) then
+      local name=radarIdentity(emitter)
+      local score=scoreEmitter(jammerUnit,st,emitter)
+      if name and score then
+        targets[name]={targetName=name,units={emitter},bestScore=score.score,bestUnit=emitter,
+          minRangeNm=score.rangeNm,tier=score.tier}
       end
     end
   end
-  return groupMap
+  return targets
 end
 
-local function sortedGroupsForMenu(groupMap,st)
+local function sortedTargetsForMenu(groupMap,st)
   ensureManualTargetState(st)
   local out={}
-  for _,gm in pairs(groupMap) do out[#out+1]={groupName=gm.groupName,rangeNm=gm.minRangeNm or 9999,selected=st.manualTargets[gm.groupName]==true} end
-  table.sort(out,function(a,b) if a.selected~=b.selected then return a.selected end if a.rangeNm~=b.rangeNm then return a.rangeNm<b.rangeNm end return tostring(a.groupName)<tostring(b.groupName) end)
+  for _,gm in pairs(groupMap) do out[#out+1]={targetName=gm.targetName,rangeNm=gm.minRangeNm or 9999,selected=st.manualTargets[gm.targetName]==true} end
+  table.sort(out,function(a,b) if a.selected~=b.selected then return a.selected end if a.rangeNm~=b.rangeNm then return a.rangeNm<b.rangeNm end return tostring(a.targetName)<tostring(b.targetName) end)
   return out
 end
 
@@ -998,16 +1024,18 @@ local function rebuildManualTargetMenu(unit,st)
   missionCommands.addCommandForGroup(gid,"CLEAR SELECTED TARGETS",st.manualTargetsMenu,function()
     manualClearTargets(st) msgToUnit(unit,"[AEA] MANUAL TARGETS CLEARED",4) st.nextManualMenuRefresh=0 pushStatus(st,unit,true)
   end)
-  local groupMap=emitterGroupMapForJammer(unit,st)
-  local list=sortedGroupsForMenu(groupMap,st)
+  local groupMap=emitterTargetMapForJammer(unit,st)
+  local list=sortedTargetsForMenu(groupMap,st)
   local shown=0
   for _,item in ipairs(list) do
     if shown>=MANUAL_MENU_MAX_ITEMS then break end
-    local gnameForCmd=item.groupName
+    local targetNameForCmd=item.targetName
     local mark=item.selected and "[X]" or "[ ]"
-    local label=string.format("%s %03.0fnm %s",mark,item.rangeNm or 0,gnameForCmd)
+    local label=string.format("%s %03.0fnm %s",mark,item.rangeNm or 0,targetNameForCmd)
     missionCommands.addCommandForGroup(gid,label,st.manualTargetsMenu,function()
-      manualToggleTarget(unit,st,gnameForCmd) pushStatus(st,unit,true)
+      if st.manualTargets[targetNameForCmd] or emitterTargetMapForJammer(unit,st)[targetNameForCmd] then
+        manualToggleTarget(unit,st,targetNameForCmd) pushStatus(st,unit,true)
+      end
     end)
     shown=shown+1
   end
@@ -1021,55 +1049,38 @@ local function updateManualTargetMenu(now,unit,st)
 end
 
 -- =========================================================
--- OFFENSIVE JAMMING (v2.0)
--- 1 OFF channel = 1 emitter GROUP. Each group runs its own state machine:
---   OPEN    -> roll pJam. Success: JAMMED (WEAPON_HOLD for the tier hold time).
---              Fail: WINDOW (site may fire; ECCM retry delay).
---   JAMMED  -> held until jamUntil (service loop), released early on burn-through.
---   WINDOW  -> site free to engage until windowUntil, then OPEN again.
--- A successful jam may also break guidance of that site's missiles already in flight.
+-- OFFENSIVE JAMMING
+-- 1 OFF channel = 1 selected radar. Its own band, geometry and tier drive the roll.
+-- DCS decides how emission loss affects tracking and missiles. No group-wide
+-- missile deletion: the launcher's group does not identify its guiding radar.
 -- =========================================================
-local function breakLockForGroup(gname,pJam,jammerUnit)
-  if not JAM_BREAK_LOCK then return end
-  local pBreak=clamp01(pJam*JAM_BREAK_LOCK_FACTOR)
-  for id,entry in pairs(AEA.trackedMissiles) do
-    if type(entry)=="table" and entry.launcherGroup==gname and safeExists(entry.missile) then
-      if _rand()<pBreak then
-        local okP,mp=pcall(function() return entry.missile:getPoint() end)
-        if okP and mp then spoofMissileExplosion(mp) end
-        pcall(function() entry.missile:destroy() end)
-        AEA.trackedMissiles[id]=nil
-        msgToUnit(jammerUnit,"[AEA] "..tostring(gname).." MSL GUIDANCE BROKEN",4)
-      end
-    end
-  end
-end
-
-local function engageGroup(now,jammerUnit,st,t)
-  local gname=t.groupName
-  local ts=targetState(gname)
+local function engageRadar(now,jammerUnit,st,t)
+  local ts=targetState(t.unit)
+  if not ts then return nil end
   ts.tier=t.tier or ts.tier or 1
   local burn=burnThroughNmForTier(ts.tier)
   local rng=t.rangeNm or 9999
 
   if ts.state=="JAMMED" then
-    -- our own hold: burn-through frees the site immediately
+    -- Our own hold: burn-through releases this radar immediately.
     if ts.jammer==st.unitName and rng<=burn then releaseJam(ts,now,4) end
     return ts
   end
-  if ts.state~="OPEN" then return ts end      -- WINDOW: site is free to fire
+  if ts.state~="OPEN" then return ts end
   if rng<=burn then return ts end             -- hard burn-through: no jam attempt
 
   local pJam=clamp01(t.score or 0)
   if _rand()<pJam then
     local c=JAM_CYCLE[ts.tier] or JAM_CYCLE[1]
     local pm=powerMods(st.power)
-    applyJam(ts,now,randf(c.holdMin,c.holdMax)*pm.holdMul,st.unitName)
-    breakLockForGroup(gname,pJam,jammerUnit)
+    if not applyJam(ts,now,randf(c.holdMin,c.holdMax)*pm.holdMul,st.unitName) then
+      ts.state="UNAVAILABLE"
+      ts.windowUntil=now+5
+    end
   else
     local r=JAM_RETRY[ts.tier] or JAM_RETRY[1]
     local a,b=r[1],r[2]
-    local g=groupByName(gname)
+    local g=t.unit:getGroup()
     if g and groupIsShip(g) then a,b=a+1,b+2 end
     ts.state="WINDOW"
     ts.windowUntil=now+randf(a,b)
@@ -1085,17 +1096,17 @@ local function runJamming(now,jammerUnit,st)
   st._tickCount=(st._tickCount or 0)+1
   if (st._tickCount%SCAN_EVERY_N_TICKS)~=0 then return end
 
-  local groupMap=emitterGroupMapForJammer(jammerUnit,st)
+  local groupMap=emitterTargetMapForJammer(jammerUnit,st)
   local scored={}
 
   if st.targetingMode=="MANUAL" then
     ensureManualTargetState(st)
-    for _,gname in ipairs(st.manualOrder) do
+    for _,targetName in ipairs(st.manualOrder) do
       if #scored>=cap then break end
-      if st.manualTargets[gname] then
-        local gm=groupMap[gname]
+      if st.manualTargets[targetName] then
+        local gm=groupMap[targetName]
         if gm then
-          scored[#scored+1]={groupName=gm.groupName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier}
+          scored[#scored+1]={targetName=gm.targetName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier}
         end
       end
     end
@@ -1103,12 +1114,12 @@ local function runJamming(now,jammerUnit,st)
     local assigned=st.assigned or {}
     for _,gm in pairs(groupMap) do
       -- AUTO priority: jam chance + threat tier + stickiness (no channel thrash).
-      local prio=(gm.bestScore or 0)+0.04*(gm.tier or 0)+(assigned[gm.groupName] and STICKY_BONUS or 0)
-      scored[#scored+1]={groupName=gm.groupName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier,prio=prio}
+      local prio=(gm.bestScore or 0)+0.04*(gm.tier or 0)+(assigned[gm.targetName] and STICKY_BONUS or 0)
+      scored[#scored+1]={targetName=gm.targetName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier,prio=prio}
     end
     table.sort(scored,function(a,b)
       if a.prio~=b.prio then return a.prio>b.prio end
-      return tostring(a.groupName)<tostring(b.groupName)
+      return tostring(a.targetName)<tostring(b.targetName)
     end)
   end
 
@@ -1144,12 +1155,12 @@ local function runJamming(now,jammerUnit,st)
   local newAssigned={}
   for i=1,n do
     local t=scored[i]
-    newAssigned[t.groupName]=true
-    local ts=engageGroup(now,jammerUnit,st,t)
+    newAssigned[t.targetName]=true
+    local ts=engageRadar(now,jammerUnit,st,t)
     local line=jammedSamLine(now,jammerUnit,t,ts)
     if line then st.jammedSams[#st.jammedSams+1]=line end
   end
-  -- groups that lost their channel (out of range, no LOS, re-prioritised) are released immediately
+  -- Radars that lost their channel or eligibility are released immediately.
   releaseOwnedExcept(st.unitName,newAssigned,now)
   st.assigned=newAssigned
 end
@@ -1537,12 +1548,23 @@ local function ensureJammerState(unit)
   local name=unit:getName()
   local existing=AEA.jammers[name]
   if existing then
+    local pilot=unit:getPlayerName()
+    local id=tostring(unit:getID())
+    if existing.pilot~=pilot or existing.unitId~=id then
+      releaseOwnedExcept(name,nil,timer.getTime())
+      existing.xmit=false
+      existing.assigned={}
+      existing.jammedSams={}
+      manualClearTargets(existing)
+    end
+    existing.pilot=pilot; existing.unitId=id
     refreshJammerLoadout(unit,existing)
     return existing
   end
   local st={}
   for k,v in pairs(DEFAULTS) do st[k]=v end
   st.unitName=name
+  st.pilot=unit:getPlayerName(); st.unitId=tostring(unit:getID())
   refreshJammerLoadout(unit,st)
   st.groupId=unit:getGroup():getID()
   st.lastHeartbeat=0
@@ -1869,7 +1891,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.6"
+local VR_MISSION_VERSION = "1.7"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -1903,7 +1925,7 @@ local function vrFindPlayer(playerName,slotUnit)
     if not safeExists(unit) then return nil,nil,"Growler slot is not active in the mission yet" end
     local ok,name=pcall(function() return unit:getPlayerName() end)
     if not ok or name~=playerName then return nil,nil,"Growler slot pilot does not match the authenticated player" end
-    return unit,AEA.jammers[slotUnit] or ensureJammerState(unit)
+    return unit,ensureJammerState(unit)
   elseif slotUnit then
     return nil,nil,"Occupied slot unit must be named with the [EA-18G] prefix"
   end
@@ -1912,7 +1934,7 @@ local function vrFindPlayer(playerName,slotUnit)
     if safeExists(unit) then
       local ok,name=pcall(function() return unit:getPlayerName() end)
       if ok and name==playerName and string.sub(unitName,1,#NAME_PREFIX)==NAME_PREFIX then
-        return unit,st
+        return unit,ensureJammerState(unit)
       end
     end
   end
@@ -1922,8 +1944,6 @@ end
 -- UI discovery stays independent of TX state; range limits affect exports only.
 local function vrSystemCategory(gm)
   local units=gm.units or {gm.bestUnit}
-  local ok,all=pcall(function() return gm.bestUnit:getGroup():getUnits() end)
-  if ok and type(all)=="table" and #all>0 then units=all end
   local sam,short,ewr=false,false,false
   local function attr(u,name)
     local valid,value=pcall(function() return u:hasAttribute(name) end)
@@ -2054,8 +2074,6 @@ local function vrSystemDesignation(unit)
 end
 local function vrHarmCodes(gm)
   local units=gm.units or {gm.bestUnit}
-  local ok,all=pcall(function() return gm.bestUnit:getGroup():getUnits() end)
-  if ok and type(all)=="table" and #all>0 then units=all end
   local found,codes={},{}
   for _,u in ipairs(units) do
     if safeExists(u) then
@@ -2071,34 +2089,29 @@ local function vrHarmCodes(gm)
   for i,code in ipairs(codes) do codes[i]=tostring(code) end
   return table.concat(codes,"/")
 end
-local function vrUiGroups(unit,st)
-  -- Discovery is not jamming: do not use scoreEmitter/maxJamRangeNm here.
-  -- A pilot may inspect, preselect or export a radar before pods can jam it.
+local function vrRadarLabel(emitter)
+  -- The type and editor unit name distinguish co-located radars of one battery.
+  return vrSystemDesignation(emitter).." / "..emitter:getName()
+end
+
+local function vrUiTargets(unit,st)
   local out={}
   local own=unit:getPoint()
   for _,emitter in ipairs(scanEmitters(enemySideOf(unit))) do
-    -- The shared scan supplies enemy radar types; recheck existence, active
-    -- state and radar emission because cached entries can go dark or die.
     pcall(function()
-      if not safeExists(emitter) or not emitter:isActive() or not emitter:getRadar() then return end
+      if not radarAvailable(emitter) or emitter:getCoalition()~=enemySideOf(unit) then return end
       local point=emitter:getPoint()
       local range=math.sqrt((own.x-point.x)^2+(own.z-point.z)^2)/1852
       if range~=range or range<0 or range>100 or not hasLOS(own,point) then return end
-      local name=emitter:getGroup():getName()
-      if type(name)~='string' or name=='' then return end
-      local gm=out[name]
-      if not gm then
-        gm={groupName=name,units={},bestUnit=emitter,minRangeNm=range}
-        out[name]=gm
-      end
-      gm.units[#gm.units+1]=emitter
-      if range<gm.minRangeNm then gm.bestUnit=emitter; gm.minRangeNm=range end
+      local name=emitter:getName()
+      if type(name)~="string" or name=="" then return end
+      local target={targetName=name,parentGroup=emitter:getGroup():getName(),
+        units={emitter},bestUnit=emitter,minRangeNm=range}
+      target.uiCategory=vrSystemCategory(target)
+      target.uiHarmCodes=vrHarmCodes(target)
+      target.uiDisplayName=vrRadarLabel(emitter)
+      out[name]=target
     end)
-  end
-  for _,gm in pairs(out) do
-    gm.uiCategory=vrSystemCategory(gm)
-    gm.uiHarmCodes=vrHarmCodes(gm)
-    gm.uiDisplayName=vrSystemDesignation(gm.bestUnit)
   end
   return out
 end
@@ -2122,7 +2135,7 @@ local function vrRefreshF10(unit,st)
   if not okGroup or type(groupId)~="number" then vrClearF10(st); return end
   local visible={}
   st.vrF10Markers=st.vrF10Markers or {}
-  for name,group in pairs(vrUiGroups(unit,st)) do
+  for name,group in pairs(vrUiTargets(unit,st)) do
     local valid,point=pcall(function() return group.bestUnit:getPoint() end)
     if valid and type(point)=="table" and type(point.x)=="number" and type(point.z)=="number" and
         point.x==point.x and point.z==point.z and math.abs(point.x)<1e9 and math.abs(point.z)<1e9 then
@@ -2167,7 +2180,7 @@ local function vrCommand(playerName,action,value,slotUnit)
 
   if action=="waypoint" then
     -- Read-only snapshot, reusing all existing emitter eligibility checks.
-    local gm=vrUiGroups(unit,st)[value]
+    local gm=vrUiTargets(unit,st)[value]
     if not gm then return vrResult(false,"Emitter is no longer eligible") end
     local ok,point=pcall(function() return gm.bestUnit:getPoint() end)
     if not ok or type(point)~="table" then return vrResult(false,"Emitter position unavailable") end
@@ -2231,7 +2244,7 @@ local function vrCommand(playerName,action,value,slotUnit)
   elseif action=="target" and value~="" then
     if st.targetingMode~="MANUAL" then return vrResult(false,"Set targeting mode to MANUAL first") end
     if not st.manualTargets[value] then
-      local targetMap=vrUiGroups(unit,st)
+      local targetMap=vrUiTargets(unit,st)
       if not targetMap[value] then return vrResult(false,"Emitter is no longer available") end
     end
     manualToggleTarget(unit,st,value)
@@ -2259,13 +2272,20 @@ local function vrCommand(playerName,action,value,slotUnit)
   return vrResult(true,"Applied")
 end
 
+local function vrTargetRecord(target,targetMap)
+  local entry=targetMap[target.targetName]
+  return {name=target.targetName,rangeNm=target.rangeNm,selected=target.selected,
+    category=entry.uiCategory,harmCodes=entry.uiHarmCodes,displayName=entry.uiDisplayName,parentGroup=entry.parentGroup}
+end
+
 local function vrStatus(playerName,slotUnit)
   local unit,st,reason=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrJson({ready=false,message=reason or "No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
-    ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
+    targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
+    jammingModel="RADAR_EMISSION",jammingModelVersion=1,
     ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
     coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
@@ -2278,34 +2298,69 @@ local function vrStatus(playerName,slotUnit)
     offPods=st._offPods or 0,defPods=st._defPods or 0,pods=st._pods or 0,
     jammedSams=st.jammedSams or {},targets={},
   }
-  local targetMap=vrUiGroups(unit,st)
+  local targetMap=vrUiTargets(unit,st)
   status.targetLabels={}
-  for name,gm in pairs(targetMap) do status.targetLabels[name]=gm.uiDisplayName end
+  for _,name in ipairs(st.manualOrder or {}) do
+    if st.manualTargets[name] then status.selectedTargets[#status.selectedTargets+1]=name end
+  end
+  for name,gm in pairs(targetMap) do
+    if (st.manualTargets or {})[name] then status.targetLabels[name]=gm.uiDisplayName end
+  end
   -- Active reports can remain beyond the UI export's 100 NM view limit.
   if next(st.assigned or {}) then
-    for name,gm in pairs(emitterGroupMapForJammer(unit,st)) do
-      if st.assigned[name] then status.targetLabels[name]=vrSystemDesignation(gm.bestUnit) end
+    for name,gm in pairs(emitterTargetMapForJammer(unit,st)) do
+      if st.assigned[name] then status.targetLabels[name]=vrRadarLabel(gm.bestUnit) end
     end
   end
   if st.targetingMode=="MANUAL" then
-    local targetList=sortedGroupsForMenu(targetMap,st)
+    local targetList=sortedTargetsForMenu(targetMap,st)
+    status.targetTotal=#targetList
+    status.omittedTargets=#targetList
     for _,target in ipairs(targetList) do
-      status.targets[#status.targets+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes,displayName=targetMap[target.groupName].uiDisplayName}
+      status.targets[#status.targets+1]=vrTargetRecord(target,targetMap)
+      status.omittedTargets=#targetList-#status.targets
+      if #vrJson(status)>3800 then
+        status.targets[#status.targets]=nil
+        status.omittedTargets=#targetList-#status.targets
+        break
+      end
     end
+  end
+  -- Very long names still must not prevent authoritative controls from refreshing.
+  if #vrJson(status)>3800 then
+    status.targets={}; status.targetLabels={}; status.omittedTargets=status.targetTotal
   end
   return vrJson(status)
 end
 
-local function vrTargets(playerName,slotUnit)
+local function vrTargets(playerName,slotUnit,offset)
   local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrJson({}) end
-  local targetMap=vrUiGroups(unit,st)
-  local targetList=sortedGroupsForMenu(targetMap,st)
-  local out={}
-  for _,target in ipairs(targetList) do
-    out[#out+1]={name=target.groupName,rangeNm=target.rangeNm,selected=target.selected,category=targetMap[target.groupName].uiCategory,harmCodes=targetMap[target.groupName].uiHarmCodes,displayName=targetMap[target.groupName].uiDisplayName}
+  local targetMap=vrUiTargets(unit,st)
+  local targetList=sortedTargetsForMenu(targetMap,st)
+  local page={version=1,offset=offset or 1,nextOffset=0,total=#targetList,omitted=0,items={}}
+  if offset and (type(offset)~="number" or offset%1~=0 or offset<1 or offset>MAX_EMITTERS_CONSIDERED) then
+    return vrJson({unsupported=true})
   end
-  return vrJson(out)
+  for index=offset or 1,#targetList do
+    local record=vrTargetRecord(targetList[index],targetMap)
+    page.items[#page.items+1]=record
+    if #vrJson(page)>3800 then
+      page.items[#page.items]=nil
+      local kept=page.items
+      page.items={record}
+      local oversized=#vrJson(page)>3800
+      page.items=kept
+      if oversized then
+        page.omitted=page.omitted+1
+      else
+        page.nextOffset=index
+        break
+      end
+    end
+  end
+  -- Legacy clients get a bounded first page. Updated clients request every page.
+  return vrJson(offset and page or page.items)
 end
 
 local function vrMapPoint(object)
@@ -2339,7 +2394,7 @@ local function vrMap(playerName,page,filter,rangeNm,slotUnit)
   if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
   -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
   -- position feed or gameplay calculations are added to the UI adapter.
-  local eligible=vrUiGroups(unit,st)
+  local eligible=vrUiTargets(unit,st)
   rangeNm=({[20]=true,[40]=true,[60]=true,[80]=true,[100]=true})[rangeNm] and rangeNm or 100
   if page and page>0 then
     for name,gm in pairs(eligible) do if (gm.minRangeNm or 1e9)>rangeNm then eligible[name]=nil end end
@@ -2349,17 +2404,17 @@ local function vrMap(playerName,page,filter,rangeNm,slotUnit)
   if page and page>0 and filter~="ALL" then
     for name,gm in pairs(eligible) do if gm.uiCategory~=filter then eligible[name]=nil end end
   end
-  local list=sortedGroupsForMenu(eligible,st)
+  local list=sortedTargetsForMenu(eligible,st)
   local result={version=1,available=true,unit=st.unitName,time=timer.getTime(),
                 ownship=own,contacts={},total=#list,omitted=#list,page=page,filter=filter,rangeNm=rangeNm}
   local first=page>0 and (page-1)*8+1 or 1
   local last=page>0 and math.min(#list,first+7) or #list
   for index=first,last do
     local entry=list[index]
-    local group=eligible[entry.groupName]
+    local group=eligible[entry.targetName]
     local point=vrMapPoint(group and group.bestUnit)
     if point and #result.contacts<12 then
-      local contact={name=entry.groupName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true,category=group.uiCategory,heightFt=point.heightFt,displayName=group.uiDisplayName}
+      local contact={name=entry.targetName,northM=point.northM,eastM=point.eastM,selected=entry.selected==true,category=group.uiCategory,heightFt=point.heightFt,displayName=group.uiDisplayName,parentGroup=group.parentGroup}
       result.contacts[#result.contacts+1]=contact
       result.omitted=#list-#result.contacts
       if #vrJson(result)>3800 then
@@ -2391,25 +2446,17 @@ local function vrDlinkLive(unit)
 end
 
 local function vrDlinkTarget(name,enemy)
-  local group=groupByName(name)
-  if not group or group:getCoalition()~=enemy then return nil end
-  local category=group:getCategory()
+  local emitter=Unit.getByName(name)
+  if not safeExists(emitter) or emitter:getCoalition()~=enemy or not emitter:isActive()
+    or emitter:getLife()<=0 or not unitIsEmitter(emitter) then return nil end
+  local category=emitter:getGroup():getCategory()
   if category~=Group.Category.GROUND and category~=Group.Category.SHIP then return nil end
-  local best,bestPoint
-  for _,emitter in ipairs(group:getUnits()) do
-    if safeExists(emitter) and emitter:isActive() and emitter:getLife()>0 and unitIsEmitter(emitter) then
-      local point=vrMapPoint(emitter)
-      if point then
-        if emitter:getRadar() then best,bestPoint=emitter,point; break end
-        if not best then best,bestPoint=emitter,point end
-      end
-    end
-  end
-  if bestPoint then
-    bestPoint.name=name
-    bestPoint.displayName=vrSystemDesignation(best)
-    bestPoint.category=vrSystemCategory({bestUnit=best})
-    return bestPoint
+  local point=vrMapPoint(emitter)
+  if point then
+    point.name=name
+    point.displayName=vrRadarLabel(emitter)
+    point.category=vrSystemCategory({bestUnit=emitter})
+    return point
   end
 end
 

@@ -19,11 +19,9 @@ function Update-GrowlerMission([string]$MissionPath, [string]$SourcePath, [strin
     $resolvedMission = (Resolve-Path -LiteralPath $MissionPath).ProviderPath
     if ([IO.Path]::GetExtension($resolvedMission) -ine '.miz') { throw 'Mission must be an existing .miz file.' }
     $baseline = [IO.File]::ReadAllText($BaselinePath).Replace("`r`n", "`n").TrimStart([char]0xFEFF)
-    # Integrated releases may intentionally change gameplay below this marker.
-    # Identify those by the original prefix plus the project's control API.
-    $heatMarker = $baseline.IndexOf('-- Heat model', [StringComparison]::Ordinal)
-    if ($heatMarker -lt 1000) { throw 'Supplied Growler baseline has no valid heat marker.' }
-    $gameplayPrefix = $baseline.Substring(0, $heatMarker)
+    # Gameplay revisions may change any gameplay code. Recognise the stable
+    # integrated filename, author header and API signatures together instead.
+    $authorHeader = '-- Script by _Timberwolf_'
     $archive = [IO.Compression.ZipFile]::OpenRead($resolvedMission)
     $matches = @()
     try {
@@ -35,7 +33,8 @@ function Update-GrowlerMission([string]$MissionPath, [string]$SourcePath, [strin
             try { $content = $reader.ReadToEnd().Replace("`r`n", "`n").TrimStart([char]0xFEFF) }
             finally { $reader.Dispose() }
             $original = $content.StartsWith($baseline, [StringComparison]::Ordinal)
-            $integrated = $content.StartsWith($gameplayPrefix, [StringComparison]::Ordinal) -and
+            $integrated = [IO.Path]::GetFileName($entry.FullName) -ieq 'Growler_AEA_Script.lua' -and
+                $content.StartsWith($authorHeader, [StringComparison]::Ordinal) -and
                 $content.Contains('local function ensureJammerState(unit)') -and
                 $content.Contains('local VR_MISSION_VERSION = ') -and
                 $content.Contains('GROWLER_AEA_VR_API={')

@@ -80,6 +80,11 @@ transfer has stopped or finished. Closing and reopening the panel retains the
 warning while entry is running. This warning does not lock cockpit input.
 Resetting jammer settings requires a second click within five seconds.
 See [UI layout previews](UI-REDESIGN.md).
+On the radar jamming branch, EMITTERS and HSD select individual radar units;
+one offensive channel is used per radar. Rows show `system / unit name`, with
+the parent battery in the tooltip. Co-located radars retain separate hit boxes,
+selections and reports. See [radar jamming](RADAR-JAMMING.md) and the
+[generated previews](../screenshots/radar-based-jamming/README.md).
 The [HSD guide](TACTICAL-MAP.md) covers direct target picking and transmitter-
 centered expansion. Initial tactical-map setup needs the server hook and mission
 adapter. The F10-only switch and full paged coordinate list need the current server hook

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -97,6 +98,10 @@ class NetworkWorker(QThread):
                 locations_supported = False
                 filters_supported = False
                 range_supported = False
+                targets_paged = False
+                target_identity = None
+                target_offset, target_buffer, target_omitted = 1, {}, 0
+                last_target_omitted = 0
                 while not self._stopping:
                     client.check()
                     action, value, context = "", "", ""
@@ -134,6 +139,17 @@ class NetworkWorker(QThread):
                                 raise
                             state = None
                         if isinstance(state, dict):
+                            targets_paged = state.get('targetPagingVersion') == 1
+                            if targets_paged and state.get('targetPagingTransportVersion') != 1:
+                                raise TransportError('Update the server hook for individual radar target pages')
+                            identity = (state.get('unit'), state.get('slotId'), state.get('missionGeneration'))
+                            if identity != target_identity:
+                                target_identity = identity
+                                target_offset, target_buffer, target_omitted = 1, {}, 0
+                                last_target_omitted = 0
+                                next_targets = 0
+                                self.targets_received.emit([])
+                            state['targetListOmitted'] = last_target_omitted
                             interval_ms = state.get("tacticalIntervalMs")
                             tactical_interval = interval_ms / 1000 + 0.025 if type(interval_ms) is int and 500 <= interval_ms <= 1000 else 1.1
                             dlink_supported = (state.get("ready") is True and state.get("ewDatalink") is True
@@ -145,14 +161,43 @@ class NetworkWorker(QThread):
                         next_status = time.monotonic() + 0.8
                     if now >= next_targets:
                         try:
-                            targets = client.request("TARGETS")
+                            targets = (client.request('TARGETS', 'PAGE', str(target_offset))
+                                       if targets_paged else client.request("TARGETS"))
                         except TransportError as exc:
                             if str(exc) != "Rate limited":
                                 raise
                             targets = None
                         if isinstance(targets, list):
                             self.targets_received.emit(targets)
-                        next_targets = time.monotonic() + 2.1
+                        if targets_paged and targets is not None:
+                            if (not isinstance(targets, dict) or targets.get('version') != 1
+                                    or targets.get('offset') != target_offset
+                                    or not isinstance(targets.get('items'), list)):
+                                raise TransportError('Update the server mission for individual radar target pages')
+                            following = targets.get('nextOffset')
+                            if type(following) is not int or (following != 0 and not target_offset < following <= 180):
+                                raise TransportError('Invalid radar target page')
+                            omitted = targets.get('omitted', 0)
+                            if type(omitted) is not int or not 0 <= omitted <= 180:
+                                raise TransportError('Invalid radar target omission count')
+                            target_omitted += omitted
+                            for target in targets['items']:
+                                name = target.get('name') if isinstance(target, dict) else None
+                                if not isinstance(name, str) or name in target_buffer:
+                                    continue
+                                target_buffer[name] = target
+                                # Leave space for STATUS, MAP and DLINK in the local datagram.
+                                if len(target_buffer) > 180 or len(json.dumps(list(target_buffer.values())).encode()) > 32000:
+                                    del target_buffer[name]
+                                    target_omitted += 1
+                            target_offset = following or 1
+                            if following == 0:
+                                self.targets_received.emit(list(target_buffer.values()))
+                                last_target_omitted = target_omitted
+                                target_buffer, target_omitted = {}, 0
+                            next_targets = time.monotonic() + (0.20 if following else 2.1)
+                        else:
+                            next_targets = time.monotonic() + 2.1
                     if self._map_enabled and not map_unsupported and self._commands.empty() and now >= next_map:
                         page, category = self._map_request
                         try:

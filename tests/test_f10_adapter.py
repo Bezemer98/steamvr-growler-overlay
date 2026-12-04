@@ -30,7 +30,11 @@ class F10AdapterTests(unittest.TestCase):
           safeExists=function(u) return u~=nil end
           AEA={jammers={['[EA-18G] A']={rwr=true,rwrMode='STICKY'},['[EA-18G] B']={}}}
           eligibleA={Site={bestUnit=siteA}}; eligibleB={Private={bestUnit=siteB}}
-          emitterGroupMapForJammer=function(u) return u==alpha and eligibleA or eligibleB end
+          emitterTargetMapForJammer=function(u) return u==alpha and eligibleA or eligibleB end
+          ensureJammerState=function(u) return u==alpha and AEA.jammers['[EA-18G] A'] or AEA.jammers['[EA-18G] B'] end
+          radarAvailable=function(u) return safeExists(u) and u:isActive() and u:getRadar() end
+          alpha.getCoalition=function() return alpha end
+          bravo.getCoalition=function() return bravo end
           enemySideOf=function(u) return u end
           hasLOS=function() return true end
           scanEmitters=function(u)
@@ -40,6 +44,8 @@ class F10AdapterTests(unittest.TestCase):
               local original=emitter:getGroup()
               original.getName=function() return name end
               emitter.getGroup=function() return original end
+              emitter.getName=function() return name end
+              emitter.getCoalition=function() return u end
               result[#result+1]=emitter
             end
             return result

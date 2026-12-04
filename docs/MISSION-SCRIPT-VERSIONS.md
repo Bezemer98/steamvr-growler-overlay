@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.6"
+local VR_MISSION_VERSION = "1.7"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.6 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.7 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.7** | 4 December 2026 | Select individual radar units, including multiple radars in one battery. Apply offensive emission control and independent jam/reacquisition cycles per radar; preserve ground/naval group AI and let DCS handle guidance. Add radar identity/parent labels and bounded target pages across the session, panel, F10, datalink and waypoint snapshots. |
 | **1.6** | 7 November 2026 | Advertise the occupied-slot API required by automatic pilot matching. |
 | **1.3** | 3 November 2026 | Add authenticated, read-only EW datalink snapshots and slot/mission identity in STATUS. |
 | **1.2** | 1 November 2026 | LOW heat caps at 60%, medium at 85%; HIGH retains overheat shutdown without forced LOW. Detect supported CJS installed pods on joining and refresh live station values, enforce detected pods across F10 and panel controls, retain manual fallback. Remove the client version badge limit waypoint transfers to one, and default HSD to MAP VIEW. |
@@ -45,6 +46,11 @@ the numeric protocol version when the wire contract itself changes.
 
 The supplied v2.0 reference remains unchanged; the integrated mission script
 intentionally changes heat and loadout handling in v1.2.
+Adapter v1.7 also changes offensive gameplay to **radar emission model v1**
+(`jammingModel=RADAR_EMISSION`, `jammingModelVersion=1` in STATUS).
+The numeric DCS session protocol remains v1. Update the server hook and mission,
+and the client relay/panel together for radar target paging. See
+[radar jamming](RADAR-JAMMING.md) for behaviour, previews and live acceptance.
 
 ## CJS pod detection
 

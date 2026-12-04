@@ -10,13 +10,19 @@ capacity. Picked targets remain named in the cards during TX-off standby.
 Reports come directly from the script, including JAMMED, REACQ and BURNTHROUGH.
 A picked target is a request, not proof that it is being jammed.
 
+On the radar jamming branch, each plotted target/pick is an individual radar
+unit, including separate radars in one battery. Each offensive channel serves
+one radar. System/unit labels retain the distinguishing suffix when shortened.
+JAMMED requires an off emission readback; JAM PENDING and CTRL FAILED remain
+neutral. See [radar jamming](RADAR-JAMMING.md) for updated semantics and previews.
+
 ## Pick and expand a transmitter
 
 1. The overlay requests manual targeting for your occupied aircraft and waits
    for **MANUAL PICK** confirmation. Automatic target selection is not offered.
    **PICK MANUALLY** on EMITTERS can request it again if needed; this control never selects
    AUTO. Transmit/start stays disabled until manual mode is confirmed.
-2. Click a numbered emitter to pick or release its group. Its name, actual
+2. Click a numbered emitter to pick or release that radar. Its name, actual
    aircraft-relative range and grid bearing appear below the HSD. A pending
    command shows `*` and temporarily disables that target to avoid double toggles.
    Clicking while manual setup is pending inspects the target without picking it.
@@ -67,9 +73,8 @@ panel to allocate more native GUI pixels; no independent per-HSD supersampling
 control is exposed by this implementation.
 
 Grid north follows DCS local +X; east follows +Z. Grid bearings are not magnetic
-or geodetic true bearings. Each group uses one representative emitter from the
-existing scoring scan. This can differ from the nearest unit in the group, whose
-range appears in the emitter list. Only the existing eligible-emitter set is
+or geodetic true bearings. Each radar uses its own unit position, bearing and
+range. Only the eligible enemy radar set is
 exported; there is no coalition-wide contact feed.
 
 ## Moving-map prototype

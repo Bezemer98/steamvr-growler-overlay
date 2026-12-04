@@ -105,6 +105,24 @@ class SessionHookTests(unittest.TestCase):
             self.assertTrue(self.g.offers[sequence + 1][4])
 
 
+    def test_radar_target_page_is_validated_and_bound_to_current_slot(self):
+        self.g.sandbox.GROWLER_AEA_VR_API.targets=self.lua.eval('''function(player,unit,offset)
+          assert(player=='Alpha' and unit=='Growler-123' and offset==7)
+          return '{"version":1,"offset":7,"nextOffset":0,"items":[]}'
+        end''')
+        generation=self.negotiate(2,'a'*32)
+        self.request(2,1,generation,1,'TARGETS','PAGE','7','')
+        self.flush()
+        self.assertTrue(self.g.offers[2][4])
+        self.assertEqual(json.loads(self.g.offers[2][5])['offset'],7)
+        for sequence,value in enumerate(('0','181','1.5','7); error("injected")'),2):
+            self.g.now+=.21
+            self.request(2,1,generation,sequence,'TARGETS','PAGE',value,'')
+            self.flush()
+            self.assertFalse(self.g.offers[len(self.g.offers)][4])
+            self.assertEqual(self.g.offers[len(self.g.offers)][5],'Invalid radar target page')
+
+
 class SessionChannelTests(unittest.TestCase):
     address = ("127.0.0.1", 54321)
 

@@ -15,11 +15,14 @@ occupancy. It dispatches bounded actions to the mission API through
 `a_do_script` and correlates the resulting `userEvent` reply. DCS RPC
 replies go to the requesting pilot. The existing jammer model remains
 responsible for gameplay.
+The radar jamming branch applies offensive effects to individual radar units
+through `Unit:enableEmission`; selecting a radar does not change its group's
+ROE, alarm state, movement or non-radar weapons. See [radar jamming](RADAR-JAMMING.md).
 
 ## Gameplay compatibility
 
 - Existing F10 controls remain available and affect the same per-aircraft state as the VR panel.
-- No probability, range, targeting, heat, missile, or emitter logic is to be changed to implement the UI.
+- UI changes alone do not change gameplay. The radar jamming revision changes offensive target identity and effect application; it retains the existing numeric scoring, heat, loadout and defensive missile model.
 - The control interface is per pilot and follows the pilot's currently occupied Growler unit.
 - Server responses bind EW controls to the authenticated pilot. The read-only DLINK response shares live friendly Growler positions, TX state and manual EW selections within the requested flight or coalition scope.
 

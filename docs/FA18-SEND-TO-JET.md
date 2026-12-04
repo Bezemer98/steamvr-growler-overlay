@@ -2,6 +2,10 @@
 
 Implemented 1 November 2026; live Hornet/VR acceptance remains outstanding.
 Jamming controls and picks stay in the native VR panel.
+On the radar jamming branch, emitter picks and waypoint snapshots identify a
+specific radar unit within a battery. The destination contains that radar's
+position. The one-waypoint limit, slots 51–58, reserved slot 59, cancellation
+and transfer warning are unchanged. See [radar jamming](RADAR-JAMMING.md).
 
 ## Workflow
 
@@ -9,7 +13,7 @@ Jamming controls and picks stay in the native VR panel.
 2. Choose the destination with **WPT 51** before selecting rows. It cycles
    51â€“58. These are reserved by this workflow, not guaranteed empty in a mission.
    **WPT 59 is reserved for bullseye and cannot be a transfer destination.**
-3. Select one emitter/SAM group. Its row says **TO JET**; selecting another
+3. Select one emitter/radar. Its row says **TO JET**; selecting another
    row replaces that pick. This works with TX OFF and leaves jammer picks alone.
 4. Press **SEND 1 TO JET**. Only the selected destination slot is overwritten.
    Each transfer accepts exactly one waypoint to keep entry time bounded.
@@ -206,10 +210,10 @@ range-button tooltip; SEND TO JET remains disabled without `waypointExport`.
 
 ## Implementation and limits
 
-The native panel sends group identities to its authenticated local relay.
+The native panel sends radar unit identities to its authenticated local relay.
 The relay asks the existing paired mission API for a fresh, read-only `waypoint`
-snapshot for each selected group. The mission rechecks current eligibility and
-returns representative-emitter latitude, longitude, FT MSL elevation and aircraft
+snapshot for the selected radar. The mission rechecks current eligibility and
+returns that radar's latitude, longitude, FT MSL elevation and aircraft
 unit ID. Expired, disappeared, out-of-range or invalid contacts fail the batch.
 Elevation entry currently supports 0â€“25,000 FT MSL; other elevations are rejected.
 Validation reports the specific failed field (range, elevation, coordinates or

@@ -9,6 +9,23 @@ class TacticalGeometryTests(unittest.TestCase):
         self.lua=LuaRuntime(unpack_returned_tuples=True)
         self.map=self.lua.execute(Path('dcs/Growler_TacticalMap.lua').read_text())
 
+    def test_long_radar_labels_preserve_unique_suffix_and_unicode(self):
+        first=self.map.shortName('SA-10 / Battery Alpha radar 01',25)
+        second=self.map.shortName('SA-10 / Battery Alpha radar 02',25)
+        self.assertNotEqual(first,second)
+        self.assertTrue(first.startswith('SA-10'))
+        self.assertTrue(first.endswith('radar 01'))
+        self.assertEqual(len(first),25)
+        self.assertTrue(self.map.shortName('é'*30+'雷达01',18).endswith('雷达01'))
+
+    def test_unconfirmed_radar_commands_never_produce_a_jammed_symbol(self):
+        for suffix,label in [('SUPPRESSING','JAM PENDING'),('UNAVAILABLE','CTRL FAILED'),
+                             ('RESTORE PENDING','RESTORE PENDING')]:
+            report='Flap Lid 031'+chr(176)+' 23nm '+suffix
+            result=self.map.jamming(self.lua.table_from([report]),'Flap Lid')
+            self.assertEqual(result.state,'unknown')
+            self.assertEqual(result.label,label)
+
     def snapshot(self, contacts=None, north=0, east=0):
         return self.lua.table_from(dict(available=True,ownship=self.lua.table_from(dict(northM=north,eastM=east,headingDeg=90)),
             contacts=self.lua.table_from([self.lua.table_from(c) for c in contacts or []])))
@@ -211,9 +228,9 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.lua=LuaRuntime(unpack_returned_tuples=True)
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
-        sorting=source[source.index('local function sortedGroupsForMenu'):source.index('\nlocal function ',source.index('local function sortedGroupsForMenu')+1)]
+        sorting=source[source.index('local function sortedTargetsForMenu'):source.index('\nlocal function ',source.index('local function sortedTargetsForMenu')+1)]
         targetsApi=source[source.index('local function vrTargets'):source.index('local function vrMapPoint')]
-        statusApi=source[source.index('local function vrStatus'):source.index('local function vrTargets')]
+        statusApi=source[source.index('local function vrTargetRecord'):source.index('local function vrTargets')]
         adapter=source[source.index('local function vrMapPoint'):source.index('GROWLER_AEA_VR_API=')]
         self.lua.execute('''
           NAME_PREFIX='[EA-18G]'; timer={getTime=function() return 100 end}
@@ -233,25 +250,30 @@ class MissionMapAdapterTests(unittest.TestCase):
           Unit={getByName=function(name) return units[name] end}
           safeExists=function(unit) return unit~=nil end
           ensureManualTargetState=function(st) st.manualTargets=st.manualTargets or {} end
-          emitterGroupMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
-          enemySideOf=function(unit) return unit end
+          emitterTargetMapForJammer=function(unit,st) return eligible[st.unitName] or {} end
+          ensureJammerState=function(unit)
+            for name,u in pairs(units) do if u==unit then return AEA.jammers[name] end end
+          end
+          radarAvailable=function(u) return safeExists(u) and u:isActive() and u:getRadar() end
+          enemySideOf=function(unit) scanOwn=unit; return 2 end
           hasLOS=function() return true end
           scanEmitters=function(own)
             local groups={}
-            for name,u in pairs(units) do if u==own then groups=eligible[name] or {} end end
+            for name,u in pairs(units) do if u==scanOwn then groups=eligible[name] or {} end end
             local result={}
             for name,gm in pairs(groups) do
               for _,e in ipairs(gm.units or {gm.bestUnit}) do
                 local g=e.getGroup and e:getGroup() or {}
                 g.getName=function() return name end
                 e.getGroup=function() return g end
+                e.getName=function() return name end
                 result[#result+1]=e
               end
             end
             return result
           end
-          eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
-          eligible['[EA-18G] Bravo']={Private={groupName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
+          eligible['[EA-18G] Alpha']={Site={targetName='Site',minRangeNm=10,bestUnit=makeUnit(nil,19520,2000)}}
+          eligible['[EA-18G] Bravo']={Private={targetName='Private',minRangeNm=5,bestUnit=makeUnit(nil,91000,80000)}}
         '''+helpers+'\n'+sorting+'\ncomputeAllocation=function() end\n'+statusApi+'\n'+targetsApi+'\n'+adapter+'\ngetMap=vrMap; getTargets=vrTargets; getStatus=vrStatus; getDlink=vrDlink')
 
     def test_dlink_filters_live_peers_and_exports_deduplicated_standby_intent(self):
@@ -278,10 +300,15 @@ class MissionMapAdapterTests(unittest.TestCase):
           local radar=makeUnit(nil,250000,3000)
           radar.getTypeName=function() return 'S-300PS 40B6M tr' end
           radar.getRadar=function() return false end
-          function groupByName(name)
-            return {getCoalition=function() return 1 end,getCategory=function() return 2 end,
-                    getUnits=function() return {radar} end}
+          radar.getCoalition=function() return 1 end
+          radar.getGroup=function() return {getCategory=function() return 2 end} end
+          function addRemote(name)
+            local u=makeUnit(nil,250000,3000)
+            u.getCoalition=radar.getCoalition; u.getGroup=radar.getGroup
+            u.getName=function() return name end
+            units[name]=u
           end
+          addRemote('Remote SA-10')
         """)
         flight=json.loads(self.lua.globals().getDlink('Alpha','FLIGHT'))
         self.assertEqual([peer['label'] for peer in flight['wingmen']],['1-2','1-3'])
@@ -302,12 +329,18 @@ class MissionMapAdapterTests(unittest.TestCase):
           Group={Category={GROUND=2,SHIP=3}}
           unitIsEmitter=function() return true end
           local radar=makeUnit(nil,250000,3000)
-          function groupByName(name)
-            return {getCoalition=function() return 1 end,getCategory=function() return 2 end,
-                    getUnits=function() return {radar} end}
+          radar.getCoalition=function() return 1 end
+          radar.getGroup=function() return {getCategory=function() return 2 end} end
+          function addRemote(name)
+            local u=makeUnit(nil,250000,3000)
+            u.getCoalition=radar.getCoalition; u.getGroup=radar.getGroup
+            u.getName=function() return name end
+            units[name]=u
           end
+          addRemote('Remote SA-10')
           for i=1,24 do
             local name=string.rep(string.char(195,169)..'" ',125)..i
+            addRemote(name)
             st.manualOrder[i]=name
             st.manualTargets[name]=true
           end
@@ -320,7 +353,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot['omittedSelections'],24-len(snapshot['associations']))
         self.assertGreater(len(snapshot['associations']),0)
 
-    def test_harm_ids_collect_distinct_live_radars_and_preserve_group_identity(self):
+    def test_harm_id_describes_selected_radar_without_collecting_group_peers(self):
         self.lua.execute('''
           function radar(kind,live)
             local unit=makeUnit(nil,19520,2000)
@@ -333,15 +366,15 @@ class MissionMapAdapterTests(unittest.TestCase):
           local all={a,radar('S-300PS 64H6E sr'),radar('S-300PS 40B6MD sr'),
                      radar('S-300PS 5H63C 30H6_tr'),radar('Tor 9A331',false),radar('S-300PS 5P85C ln')}
           a.getGroup=function() return {getUnits=function() return all end} end
-          eligible['[EA-18G] Alpha']={Site={groupName='Site',minRangeNm=10,bestUnit=a}}
+          eligible['[EA-18G] Alpha']={Site={targetName='Site',minRangeNm=10,bestUnit=a}}
           AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
           AEA.jammers['[EA-18G] Alpha'].xmit=false
         ''')
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual(targets[0]['name'],'Site')
-        self.assertEqual(targets[0]['harmCodes'],'103/104/110')
+        self.assertEqual(targets[0]['harmCodes'],'110')
         status=json.loads(self.lua.globals().getStatus('Alpha'))
-        self.assertEqual(status['targets'][0]['harmCodes'],'103/104/110')
+        self.assertEqual(status['targets'][0]['harmCodes'],'110')
         self.assertTrue(status['targets'][0]['selected'])
 
     def test_harm_ids_cover_stock_radars_ships_and_new_units_without_name_guessing(self):
@@ -373,18 +406,18 @@ class MissionMapAdapterTests(unittest.TestCase):
           for i,name in ipairs({'sam123','sam456'}) do
             local u=makeUnit(nil,19520+i*100,2000)
             u.getTypeName=function() return 'S-300PS 40B6M tr' end
-            eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=10+i,bestUnit=u}
+            eligible['[EA-18G] Alpha'][name]={targetName=name,minRangeNm=10+i,bestUnit=u}
           end
           AEA.jammers['[EA-18G] Alpha'].manualTargets={sam123=true}
           AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
         ''')
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual([(t['name'],t['displayName'],t['selected']) for t in targets],
-                         [('sam123','SA-10',True),('sam456','SA-10',False)])
+                         [('sam123','SA-10 / sam123',True),('sam456','SA-10 / sam456',False)])
         contacts=json.loads(self.lua.globals().getMap('Alpha'))['contacts']
-        self.assertEqual({c['name']:c['displayName'] for c in contacts},{'sam123':'SA-10','sam456':'SA-10'})
+        self.assertEqual({c['name']:c['displayName'] for c in contacts},{'sam123':'SA-10 / sam123','sam456':'SA-10 / sam456'})
         self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],
-                         {'sam123':'SA-10','sam456':'SA-10'})
+                         {'sam123':'SA-10 / sam123'})
 
     def test_active_target_beyond_emitters_view_keeps_its_designation(self):
         self.lua.execute('''
@@ -395,7 +428,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           AEA.jammers['[EA-18G] Alpha'].assigned={Site=true}
         ''')
         self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha')),[])
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],{'Site':'SA-15'})
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['targetLabels'],{'Site':'SA-15 / Site'})
 
     def test_unknown_mod_uses_actual_type_designation_instead_of_editor_name(self):
         self.lua.execute('''
@@ -404,10 +437,10 @@ class MissionMapAdapterTests(unittest.TestCase):
           unit.getDesc=function() return {displayName='Experimental search radar'} end
         ''')
         target=json.loads(self.lua.globals().getTargets('Alpha'))[0]
-        self.assertEqual(target['displayName'],'Experimental search radar')
+        self.assertEqual(target['displayName'],'Experimental search radar / Site')
         self.assertEqual(target['name'],'Site')
         self.lua.execute("eligible['[EA-18G] Alpha'].Site.bestUnit.getDesc=nil")
-        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['displayName'],'MOD_RADAR_TYPE')
+        self.assertEqual(json.loads(self.lua.globals().getTargets('Alpha'))[0]['displayName'],'MOD_RADAR_TYPE / Site')
 
     def test_map_is_scoped_to_occupied_growler_and_eligible_contacts(self):
         alpha=json.loads(self.lua.globals().getMap('Alpha'))
@@ -430,7 +463,7 @@ class MissionMapAdapterTests(unittest.TestCase):
           eligible['[EA-18G] Alpha']={}
           for i=1,100 do
             local name=string.rep('Long emitter name ',5)..i
-            eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1852,0)}
+            eligible['[EA-18G] Alpha'][name]={targetName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1852,0)}
             if i==59 then AEA.jammers['[EA-18G] Alpha'].manualTargets[name]=true end
           end
         ''')
@@ -442,14 +475,14 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual(result['omitted'],100-len(result['contacts']))
 
     def test_coordinate_pages_return_all_eight_visible_rows_with_bounded_payload(self):
-        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1000,2000)} end")
+        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={targetName=name,minRangeNm=i,bestUnit=makeUnit(nil,i*1000,2000)} end")
         page=json.loads(self.lua.globals().getMap('Alpha',3))
         self.assertEqual(page['page'],3)
         self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(17,25)])
         self.assertLess(len(json.dumps(page)),3800)
 
     def test_display_range_is_100_nm_and_discovery_works_with_tx_off(self):
-        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+100*1852,2000); eligible['[EA-18G] Alpha'].Far={groupName='Far',minRangeNm=100.01,bestUnit=makeUnit(nil,220000,2000)}")
+        self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=false; eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+100*1852,2000); eligible['[EA-18G] Alpha'].Far={targetName='Far',minRangeNm=100.01,bestUnit=makeUnit(nil,220000,2000)}")
         targets=json.loads(self.lua.globals().getTargets('Alpha'))
         self.assertEqual([t['name'] for t in targets],['Site'])
         self.lua.execute("AEA.jammers['[EA-18G] Alpha'].xmit=true")
@@ -458,7 +491,7 @@ class MissionMapAdapterTests(unittest.TestCase):
     def test_manual_discovery_beyond_60_nm_does_not_use_jamming_range(self):
         self.lua.execute('''
           eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+85*1852,2000)
-          emitterGroupMapForJammer=function() error('Do not use jammer scoring for discovery') end
+          emitterTargetMapForJammer=function() error('Do not use jammer scoring for discovery') end
           AEA.jammers['[EA-18G] Alpha'].xmit=false
           AEA.jammers['[EA-18G] Alpha'].power='LOW'
           AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
@@ -484,7 +517,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         command=source[source.index('local function vrCommand'):source.index('local function vrStatus')]
         self.lua.execute('''
           eligible['[EA-18G] Alpha'].Site.bestUnit=makeUnit(nil,1000+85*1852,2000)
-          emitterGroupMapForJammer=function() return {} end
+          emitterTargetMapForJammer=function() return {} end
           AEA.jammers['[EA-18G] Alpha'].targetingMode='MANUAL'
           AEA.jammers['[EA-18G] Alpha'].manualTargets={}
           manualToggleTarget=function(unit,st,name) st.manualTargets[name]=true end
@@ -513,7 +546,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual(self.lua.globals().st['loadout'],'1xALQ99')
 
     def test_range_is_applied_before_coordinate_paging(self):
-        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={groupName=name,minRangeNm=i*4,bestUnit=makeUnit(nil,i*7408,2000)} end")
+        self.lua.execute("eligible['[EA-18G] Alpha']={}; for i=1,24 do local name=string.format('Site %02d',i); eligible['[EA-18G] Alpha'][name]={targetName=name,minRangeNm=i*4,bestUnit=makeUnit(nil,i*7408,2000)} end")
         page=json.loads(self.lua.globals().getMap('Alpha',2,'ALL',60))
         self.assertEqual(page['rangeNm'],60)
         self.assertEqual(page['total'],15)
@@ -533,31 +566,31 @@ class MissionMapAdapterTests(unittest.TestCase):
         '''+command+''' getWaypoint=function(player,name) return vrCommand(player,'waypoint',name) end''')
         point=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
         self.assertTrue(point['ok'])
-        self.assertEqual(point['missionVersion'],'1.6')
+        self.assertEqual(point['missionVersion'],'1.7')
         self.assertEqual((point['latitude'],point['longitude'],point['elevationFt'],point['unitId']),(-12.5,145.25,100,123))
         self.lua.execute("units['[EA-18G] Alpha'].getID=function() return '123' end")
         self.assertEqual(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['unitId'],123)
         self.lua.execute("units['[EA-18G] Alpha'].getID=function() return 'invalid' end")
         invalid=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
         self.assertFalse(invalid['ok'])
-        self.assertIn('v1.6',invalid['message'])
+        self.assertIn('v1.7',invalid['message'])
         self.assertTrue(self.lua.eval("AEA.jammers['[EA-18G] Alpha'].manualTargets.Site"))
         self.lua.execute("eligible['[EA-18G] Alpha']={}")
         self.assertFalse(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['ok'])
         self.assertFalse(json.loads(self.lua.globals().getWaypoint('Bravo','Site'))['ok'])
 
     def test_running_mission_version_is_reported_even_without_a_slot(self):
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.6')
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.6')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.7')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.7')
 
     def test_startup_log_and_api_metadata_identify_adapter_separately_from_protocol(self):
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         exports=source[source.index('GROWLER_AEA_VR_API={'):]
         self.lua.execute('versionLogs={}; env={info=function(message) versionLogs[#versionLogs+1]=message end}\n'+helpers+'\n'+exports)
-        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.6')
+        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.7')
         self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['version'],1)
-        self.assertIn('Mission adapter v1.6 loaded',self.lua.globals().versionLogs[1])
+        self.assertIn('Mission adapter v1.7 loaded',self.lua.globals().versionLogs[1])
 
     def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
         self.lua.execute("""
@@ -570,11 +603,11 @@ class MissionMapAdapterTests(unittest.TestCase):
             return unit
           end
           eligible['[EA-18G] Alpha']={
-            MisleadingSeaName={groupName='MisleadingSeaName',minRangeNm=1,bestUnit=typed('Mod radar',{})},
-            Ship={groupName='Ship',minRangeNm=2,bestUnit=typed('Ship',{},3)},
-            Short={groupName='Short',minRangeNm=3,bestUnit=typed('Tor 9A331',{})},
-            Battery={groupName='Battery',minRangeNm=4,bestUnit=typed('Radar',{['LR SAM']=true})},
-            Early={groupName='Early',minRangeNm=5,bestUnit=typed('Radar',{EWR=true})}}
+            MisleadingSeaName={targetName='MisleadingSeaName',minRangeNm=1,bestUnit=typed('Mod radar',{})},
+            Ship={targetName='Ship',minRangeNm=2,bestUnit=typed('Ship',{},3)},
+            Short={targetName='Short',minRangeNm=3,bestUnit=typed('Tor 9A331',{})},
+            Battery={targetName='Battery',minRangeNm=4,bestUnit=typed('Radar',{['LR SAM']=true})},
+            Early={targetName='Early',minRangeNm=5,bestUnit=typed('Radar',{EWR=true})}}
           local battery=eligible['[EA-18G] Alpha'].Battery.bestUnit
           battery.getGroup=function() return {getUnits=function() return {battery,typed('Early',{EWR=true})} end,getCategory=function() return 2 end} end
         """)

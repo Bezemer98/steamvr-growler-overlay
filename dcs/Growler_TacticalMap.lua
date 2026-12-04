@@ -49,7 +49,16 @@ function map.bearingText(value)
   return degrees..string.char(194,176)
 end
 
--- Read the server's existing group report exactly; never infer a jam from a pick.
+-- Preserve both the radar type and the unique name suffix in narrow labels.
+function map.shortName(value,limit)
+  local chars={}
+  for char in tostring(value):gmatch('[%z\1-\127\194-\244][\128-\191]*') do chars[#chars+1]=char end
+  if #chars<=limit then return table.concat(chars) end
+  local head=math.floor((limit-3)/2)
+  return table.concat(chars,'',1,head)..'...'..table.concat(chars,'',#chars-(limit-3-head)+1)
+end
+
+-- Read the server's target report exactly; never infer a jam from a pick.
 function map.jamming(reports,name)
   for _,report in ipairs(type(reports)=='table' and reports or {}) do
     if type(report)=='string' and report:sub(1,#name+1)==name..' ' then
@@ -61,6 +70,9 @@ function map.jamming(reports,name)
         seconds=suffix:match('^REACQ (%d+)s$')
         if seconds then return {state='eccm',report=report,seconds=tonumber(seconds),label='ECCM / REACQ'} end
         if suffix=='BURNTHROUGH' then return {state='burnthrough',report=report,label='BURNTHROUGH'} end
+        if suffix=='SUPPRESSING' then return {state='unknown',report=report,label='JAM PENDING'} end
+        if suffix=='UNAVAILABLE' then return {state='unknown',report=report,label='CTRL FAILED'} end
+        if suffix=='RESTORE PENDING' then return {state='unknown',report=report,label='RESTORE PENDING'} end
         return {state='unknown',report=report,label='NO CONFIRMED JAM'}
       end
     end
@@ -214,7 +226,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)
   label('AMBER ECCM',268,map.height-20,'eccm',100)
 
-  if scene.expanded then label(tostring(center.displayName or expandName):sub(1,26),6,21,'own',290) end
+  if scene.expanded then label(map.shortName(center.displayName or expandName,26),6,21,'own',290) end
 
   local ox,oy,ownOutside=project(own)
   scene.ownOutside=ownOutside
@@ -344,7 +356,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   for _,marker in ipairs(priority) do
     local effect=({jammed='JAM',eccm='REACQ',burnthrough='BT'})[marker.jamming.state]
-    local text=marker.displayName:sub(1,18)
+    local text=map.shortName(marker.displayName,18)
     if declutter=='ALL' and marker.harmCode then text=text..' ['..marker.harmCode..']' end
     if effect then text=text..' '..effect end
     -- Reserve a full scaled glyph cell plus margin, rather than average

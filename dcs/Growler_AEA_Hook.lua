@@ -158,7 +158,7 @@ local function dispatchRequest(client, state, fields, now)
   state.lastSequence = sequence
   local kind = fields[3]
   local minInterval = kind == "STATUS" and STATUS_INTERVAL
-    or kind == "TARGETS" and TARGETS_INTERVAL
+    or kind == "TARGETS" and (fields[4]=="PAGE" and COMMAND_INTERVAL or TARGETS_INTERVAL)
     or (kind == "MAP" or kind == "DLINK") and MAP_INTERVAL
     or COMMAND_INTERVAL
   local lastKey = kind == "STATUS" and "lastStatusAt"
@@ -190,12 +190,18 @@ local function dispatchRequest(client, state, fields, now)
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    local prefix = '{"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
     prefix = prefix .. '"commandContext":"' .. context .. '",'
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
       .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"
   elseif kind == "TARGETS" and #fields == 3 then
     expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. slotArg .. ")"
+  elseif kind == "TARGETS" and #fields == 5 then
+    local offset=tonumber(fields[5])
+    if fields[4]~="PAGE" or not offset or offset%1~=0 or offset<1 or offset>180 then
+      return response(client,sequence,false,"Invalid radar target page")
+    end
+    expression = "GROWLER_AEA_VR_API.targets(" .. escapedPlayer .. slotArg .. "," .. offset .. ")"
   elseif kind == "MAP" and (#fields == 3 or #fields == 5) then
     local page=0
     local filter="ALL"
@@ -311,7 +317,7 @@ do
     local fields = {"REQ", id, kind}
     if kind == "SET" then
       fields[4], fields[5], fields[6] = action, value, context
-    elseif kind == "DLINK" or (kind == "MAP" and action ~= "") then
+    elseif kind == "DLINK" or ((kind == "MAP" or kind == "TARGETS") and action ~= "") then
       fields[4], fields[5] = action, value
     elseif action ~= "" or value ~= "" or not ({STATUS=true,TARGETS=true,MAP=true})[kind] then
       state.lastSequence = id

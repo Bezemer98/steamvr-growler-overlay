@@ -890,6 +890,26 @@ class NativePanelLuaTests(unittest.TestCase):
             self.assertNotIn('JAMMED 8s',str(w['text']))
             self.assertNotIn('REACQ 3s',str(w['tooltip']))
 
+    def test_radars_in_same_battery_send_independent_picks_and_show_parent(self):
+        self.update(status={'targetScope':'RADAR','targetingMode':'MANUAL'},targets=[
+            {'name':'Flap Lid','displayName':'SA-10 / Flap Lid','parentGroup':'SA10 battery','harmCodes':'110'},
+            {'name':'Clam Shell','displayName':'SA-10 / Clam Shell','parentGroup':'SA10 battery','harmCodes':'103'}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('Flap Lid').click()")
+        self.assertEqual(self.requests[-1]['value'],'Flap Lid')
+        self.lua.execute("findButton('Clam Shell').click()")
+        self.assertEqual(self.requests[-1]['value'],'Clam Shell')
+        self.assertIn('Group: SA10 battery',self.lua.eval("findButton('Clam Shell').tooltip"))
+        self.assertIn('One offensive channel per radar',self.lua.eval("findButton('Clam Shell').tooltip"))
+
+    def test_paged_targets_take_selection_from_latest_authoritative_status(self):
+        self.update(status={'targetScope':'RADAR','targetingMode':'MANUAL','targetPagingVersion':1,
+                            'selectedTargets':self.lua.table_from(['Clam Shell']),
+                            'targets':self.lua.table_from([])},targets=[
+            {'name':'Flap Lid','selected':True}, {'name':'Clam Shell','selected':False}])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
+        self.assertNotIn('SELECTED',self.lua.eval("findButton('Flap Lid').text"))
+        self.assertIn('SELECTED',self.lua.eval("findButton('Clam Shell').text"))
+
     def test_standby_cards_keep_fresh_bearings_outside_hsd(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':18520,'selected':True}]}

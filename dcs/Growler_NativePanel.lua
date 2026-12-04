@@ -471,7 +471,7 @@ local function boot()
       local code=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$') and target.harmCodes or '---'
       local designation=target and tostring(target.displayName or target.name)
       local picked=target and (hsd.jetMode and hsd.jetSelection[target.name] or not hsd.jetMode and target.selected)
-      local text=target and ((picked and (hsd.jetMode and 'TO JET  |  ' or 'SELECTED  |  ') or '')..designation..' ['..code..']'
+      local text=target and ((picked and (hsd.jetMode and 'TO JET  |  ' or 'SELECTED  |  ') or '')..tactical.shortName(designation,32)..' ['..code..']'
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
         ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
@@ -481,8 +481,10 @@ local function boot()
       button._growlerEmitterTarget=target and target.name or nil
       button:setText(text)
       if button.setTooltipText then button:setTooltipText(target and (designation..' ['..code..']\n'..
+        (target.parentGroup and ('Group: '..target.parentGroup..'\nRadar: '..target.name..'\n') or '')..
         (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
-          'HARM / ALIC IDs of the radars in this group.')) or '') end
+          (state.targetScope=='RADAR' and 'HARM / ALIC ID of this radar. One offensive channel per radar.' or
+            'Legacy group target. Update the server mission for individual radar picks.'))) or '') end
       button:setEnabled(ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name])
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',picked==true)
@@ -496,7 +498,8 @@ local function boot()
     selectionLabel:setText(string.format('%d shown / %d eligible  |  %d %s  |  %d / %d',
       #visibleTargets,#targets,hsd.jetMode and jetCount or selectedCount,hsd.jetMode and 'to jet' or 'jam picks',targetPage,math.max(1,math.ceil(#visibleTargets/8))))
     selectionHint:setText(hsd.jetMode and ('Select one emitter for WPT '..hsd.jetStart..' (overwrites). WPT 59 reserved for bullseye.') or
-      (state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Waiting for manual targeting confirmation. SEND TO JET uses separate selections.'))
+      ((tonumber(state.targetListOmitted) or 0)>0 and (tostring(state.targetListOmitted)..' radars omitted by the local payload limit.') or
+        state.targetingMode=='MANUAL' and 'Filters change visibility only. Jamming picks remain selected.' or 'Waiting for manual targeting confirmation. SEND TO JET uses separate selections.'))
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
     hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and hsd.jetAvailable~=false and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
     hsd.jetSlot:setText('WPT '..hsd.jetStart)
@@ -555,7 +558,7 @@ local function boot()
       if report then hsd.cardNumbers[report.name]=i end
       local designation=report and tostring(designations[report.name] or report.name)
       local role='card_'..(report and report.state or 'unknown')
-      card.title:setText(tostring(i)..' | '..(designation and designation:sub(1,25) or 'NO TARGET'))
+      card.title:setText(tostring(i)..' | '..(designation and tactical.shortName(designation,25) or 'NO TARGET'))
       card.status:setText(report and (report.label..' | '..tactical.bearingText(report.bearingDeg)..(report.rangeNm and string.format(' | %.0f NM',report.rangeNm) or '')) or (ready and (state.xmit and 'NO JAM REPORT' or 'STANDBY') or 'OFFLINE'))
       style(card.title,role,false); style(card.status,role,false)
       for _,item in ipairs({card.title,card.status}) do
@@ -993,7 +996,11 @@ local function boot()
           else
             hsd.mapMotion=nil; hsd.dlinkMotion=nil
           end
-          if state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
+          if state.targetPagingVersion==1 then
+            local selected={}
+            for _,name in ipairs(state.selectedTargets or {}) do selected[name]=true end
+            for _,target in ipairs(targets) do target.selected=selected[target.name]==true end
+          elseif state.targetingMode=='MANUAL' and type(state.targets)=='table' then targets=state.targets end
           if mapData.available~=true then hsd.expandName=nil; hsd.expandMode=false; hsd.focus=nil end
           if tostring(data.message or '')~=(hsd.lastMessage or '') then
             hsd.lastMessage=tostring(data.message or ''); hsd.notice=hsd.lastMessage; hsd.noticeUntil=now+5
