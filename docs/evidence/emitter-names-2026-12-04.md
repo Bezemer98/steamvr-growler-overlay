@@ -99,3 +99,9 @@ No Growler Lua update/jamming/defense error was observed in this startup window.
 This verifies server installation/load/API startup, without claiming a LAN or
 external access test. Live client display/headset confirmation of the new
 labels remains pending; rejoin the updated server using the existing clients.
+
+## User confirmation
+
+After the adapter 1.8 server update, the user confirmed that the emitter-name
+change worked live. This records the user's functional confirmation; the client
+machine, connection and headset-specific checks were not independently recorded.
