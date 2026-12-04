@@ -74,6 +74,22 @@ Update the server embedded mission and the client relay/panel together using
 the existing installers during a coordinated test window. This branch has no
 live DCS, multiplayer or headset validation yet.
 
+### Track-test mission
+
+Generate a separate mission using an existing Marianas Growler test archive.
+
+```powershell
+python scripts/build-tracks-mission.py "C:\path\Marianas Growler HSD Test.miz" "build\Tracks\Marianas Growler Tracks.miz"
+```
+
+The builder embeds the current integrated mission script, keeps the template's
+radars, client aircraft, payloads and resources, and sets a northbound 35 km
+route leg for each Growler-named client. Fly that leg at the starting altitude
+with TX off to build a crossing baseline. The briefing lists the actual slot
+types. The Server PC template currently provides EA-18G slot 1-1 and stock
+Su-25T test slot 1-2. Install the generated test copy with the server installer
+using explicit profile and mission arguments.
+
 ## Pick and expand a transmitter
 
 1. The overlay requests manual targeting for your occupied aircraft and waits
