@@ -72,7 +72,10 @@ summarises groups; it is not the native panel's selection or effect backend.
 Server PC was subsequently updated at the user's request on 4 December 2026;
 adapter 1.7 loading and the mission API check were verified. See the
 [server deployment record](evidence/radar-based-jamming-server-2026-12-04.md).
-Client installation and gameplay/VR acceptance remain pending. Coordinate a
+The subsequent [emitter-name update](evidence/emitter-names-2026-12-04.md#server-installation-pass)
+installed adapter 1.8 in the user's active `Marianas Growler HSD Test23mi333z.miz`
+mission and verified startup/API operation after an authorized restart.
+Client/headset confirmation of the new names remains pending. Coordinate a
 test window before further deployment, and use a test mission copy first.
 
 1. On Server PC and participating clients, check local Git changes and use
@@ -136,6 +139,7 @@ machine, revision, DCS version, profile, mission, adapter/hook and connection in
    SEND TO JET snapshot for the selected radar without changing its transfer
    limits or cancellation workflow.
 
-Live desktop-client, gameplay, multiplayer and VR acceptance remain
-**NOT TESTED** for this build. Server installation, mission load and API startup
-are verified separately in the deployment record; they do not prove gameplay.
+The user reports working individual-radar jamming. Structured multiplayer/VR
+acceptance and live client confirmation of the 1.8 labels remain pending.
+Server installation, mission load and API startup are verified separately in
+the deployment records; they do not establish client display/headset behaviour.
