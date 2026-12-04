@@ -66,8 +66,11 @@ summarises groups; it is not the native panel's selection or effect backend.
 
 ## Update and rollback
 
-Source changes have not installed or restarted DCS. Coordinate a test window
-before deployment, and use a test mission copy first.
+Server PC was subsequently updated at the user's request on 4 December 2026;
+adapter 1.7 loading and the mission API check were verified. See the
+[server deployment record](evidence/radar-based-jamming-server-2026-12-04.md).
+Client installation and gameplay/VR acceptance remain pending. Coordinate a
+test window before further deployment, and use a test mission copy first.
 
 1. On Server PC and participating clients, check local Git changes and use
    `git switch codex/radar-based-jamming` and `git pull --ff-only`. Stop if
@@ -126,6 +129,6 @@ machine, revision, DCS version, profile, mission, adapter/hook and connection in
    SEND TO JET snapshot for the selected radar without changing its transfer
    limits or cancellation workflow.
 
-Live desktop, integrated Server PC, multiplayer and VR acceptance remain
-**NOT TESTED** for this build. No production mission or installed DCS files
-were changed during development.
+Live desktop-client, gameplay, multiplayer and VR acceptance remain
+**NOT TESTED** for this build. Server installation, mission load and API startup
+are verified separately in the deployment record; they do not prove gameplay.
