@@ -273,13 +273,17 @@ local function boot()
     for _,target in ipairs(targets) do
       if target.selected then ownSelections[target.name]=true end
     end
+    if type(state.selectedTargets)=='table' then
+      ownSelections={}
+      for _,name in ipairs(state.selectedTargets) do ownSelections[name]=true end
+    end
     for _,target in ipairs(targets) do targetByName[target.name]=target end
     for _,contact in ipairs(type(mapData.contacts)=='table' and mapData.contacts or {}) do
       if type(contact)=='table' then
         local target=targetByName[contact.name]
         contact.displayName=contact.displayName or (target and target.displayName) or
           (type(state.targetLabels)=='table' and state.targetLabels[contact.name])
-        if state.targetingMode=='MANUAL' then contact.selected=target~=nil and target.selected==true end
+        if state.targetingMode=='MANUAL' then contact.selected=ownSelections[contact.name]==true end
         contact.harmCode=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$')
         contact.jamming=tactical.jamming(ready and state.xmit and state.jammedSams or {},contact.name or '')
         if contact.selected then selected=true end
@@ -395,11 +399,16 @@ local function boot()
       local pending=hsd.pending[marker.name]~=nil
       button._growlerMapTarget=marker.name
       button:setText((hsd.cardNumbers and hsd.cardNumbers[marker.name] or '')..
-        (pending and '*' or marker.offscale and '>' or ''))
+        (pending and '*' or marker.bearingOnly and '?' or marker.offscale and '>' or marker.track and '+' or ''))
       button:setVisible(true)
       button:setEnabled(ready and not paused and (hsd.expandMode or not pending))
-      style(button,'track_'..marker.jamming.state..(scene.focused==marker and '_focus' or ''),marker.selected)
-      if button.setTooltipText then button:setTooltipText(string.format('%s | %.1f NM | BRG %03.0f | %s',marker.displayName,marker.rangeNm,marker.bearingDeg,marker.jamming.label)..(pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')..(marker.dlinkBadge and ' / '..marker.dlinkBadge or '')) end
+      style(button,'track_'..marker.jamming.state..(marker.track and '_estimate' or '')..
+        (scene.focused==marker and '_focus' or ''),marker.selected)
+      if button.setTooltipText then button:setTooltipText(marker.displayName..' | '..
+        (tactical.trackText(marker) or string.format('%.1f NM | BRG %03.0f | %s',marker.rangeNm,marker.bearingDeg,marker.jamming.label))..
+        (marker.track and ' | '..marker.jamming.label or '')..
+        (pending and ' / awaiting server' or marker.selected and ' / picked' or ' / eligible')..
+        (marker.dlinkBadge and ' / '..marker.dlinkBadge or '')) end
     end
   end
 
@@ -458,7 +467,7 @@ local function boot()
     if locationData.available and locationData.page==targetPage and (locationData.filter or 'ALL')==hsd.filter and (locationData.rangeNm or 100)==hsd.emitterRange then
       positionOwn=locationData.ownship
       for _,point in ipairs(locationData.contacts or {}) do positions[point.name]=point end
-    elseif not state.transmitterLocations and mapData.available then
+    elseif not state.transmitterLocations and mapData.available and mapData.trackVersion~=1 then
       positionOwn=mapData.ownship
       for _,point in ipairs(mapData.contacts or {}) do positions[point.name]=point end
     end

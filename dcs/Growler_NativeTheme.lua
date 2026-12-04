@@ -50,6 +50,11 @@ function theme.skin(kind, role, selected)
     else fill=colors.surface; color=colors.text end
     border=selected and '0x59ccffff' or color
     if role:find('_focus',1,true) then border=colors.text end
+    if role:find('_estimate',1,true) then
+      fill='0x00000000'
+      if not selected and not role:find('_focus',1,true) then border='0x00000000' end
+      if role:find('unknown',1,true) then color=colors.warning end
+    end
   end
   local function state(disabled, hover, pressed)
     local textColor = disabled and not isTrack and colors.disabled or color

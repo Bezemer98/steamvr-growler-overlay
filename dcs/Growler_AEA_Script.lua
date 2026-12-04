@@ -1894,7 +1894,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.8"
+local VR_MISSION_VERSION = "1.9"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2174,6 +2174,228 @@ local function vrServiceF10(_,now)
 end
 if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServiceF10,nil,timer.getTime()+2) end
 
+-- Passive local AoA tracker. Truth is used only by the synthetic receiver and
+-- the existing radar identity mapping. The estimator accepts bearings only.
+-- Keep this in the deployed single-file mission script (Lua 5.1 sandbox).
+local vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24}
+function vrTracks.random()
+  -- Private RNG: passive sensing must never consume gameplay's random rolls.
+  vrTracks.seed=(vrTracks.seed*16807)%2147483647
+  return vrTracks.seed/2147483647
+end
+function vrTracks.noise()
+  return math.sqrt(-2*math.log(math.max(1e-9,vrTracks.random())))*math.cos(2*math.pi*vrTracks.random())
+end
+function vrTracks.wrap(angle)
+  return math.atan2(math.sin(angle),math.cos(angle))
+end
+function vrTracks.finite(value)
+  return type(value)=="number" and value==value and math.abs(value)<1e10
+end
+function vrTracks.fit(looks)
+  if #looks<2 then return nil end
+  local best,bestCount,bestError=nil,0,math.huge
+  local geometry=0
+  local candidates={}
+  -- Bounded pair consensus prevents a single bad intersection seeding a fix.
+  for i=1,#looks-1 do
+    local a=looks[i]
+    for j=i+1,#looks do
+      local b=looks[j]
+      local dn,de=b.n-a.n,b.e-a.e
+      local cross=math.sin(b.angle-a.angle)
+      local crossing=math.asin(math.abs(cross))
+      if dn*dn+de*de>=1000^2 and crossing>=math.rad(5) then
+        local ra=(dn*math.sin(b.angle)-de*math.cos(b.angle))/cross
+        local rb=(dn*math.sin(a.angle)-de*math.cos(a.angle))/cross
+        if ra>100 and rb>100 and ra<370400 and rb<370400 then
+          candidates[#candidates+1]={n=a.n+ra*math.cos(a.angle),e=a.e+ra*math.sin(a.angle),crossing=crossing}
+        end
+      end
+    end
+  end
+  -- Spread a fixed consensus budget over the available pairs. This bounds
+  -- angular scoring even when every receiver/track gets a new look together.
+  local limit=math.min(48,#candidates)
+  for index=1,limit do
+    local offset=limit>1 and math.floor((index-1)*(#candidates-1)/(limit-1))+1 or 1
+    local candidate=candidates[offset]
+    local count,err=0,0
+    for _,look in ipairs(looks) do
+      local residual=math.abs(vrTracks.wrap(look.angle-math.atan2(candidate.e-look.e,candidate.n-look.n)))
+      if residual<3*look.sigma then count=count+1; err=err+residual^2 end
+    end
+    if count>bestCount or (count==bestCount and err<bestError) then
+      best={n=candidate.n,e=candidate.e}; bestCount=count; bestError=err; geometry=candidate.crossing
+    end
+  end
+  if not best or bestCount<math.max(2,math.ceil(#looks*.7)) then return nil end
+  local nn,ne,ee,chi,count=0,0,0,0,0
+  for iteration=1,6 do
+    nn,ne,ee,chi,count=0,0,0,0,0
+    local bn,be=0,0
+    for _,look in ipairs(looks) do
+      local dn,de=best.n-look.n,best.e-look.e
+      local r2=dn*dn+de*de
+      if r2<100^2 or r2>370400^2 then return nil end
+      local residual=vrTracks.wrap(look.angle-math.atan2(de,dn))
+      if math.abs(residual)<=3*look.sigma then
+        local hn,he=-de/r2,dn/r2
+        local w=1/look.sigma^2
+        nn=nn+w*hn*hn; ne=ne+w*hn*he; ee=ee+w*he*he
+        bn=bn+w*hn*residual; be=be+w*he*residual
+        chi=chi+w*residual^2; count=count+1
+      end
+    end
+    local determinant=nn*ee-ne*ne
+    if count<2 or determinant<=1e-24 then return nil end
+    if iteration<6 then
+      local dn,de=(ee*bn-ne*be)/determinant,(nn*be-ne*bn)/determinant
+      if not vrTracks.finite(dn) or not vrTracks.finite(de) or dn*dn+de*de>100000^2 then return nil end
+      best.n=best.n+dn; best.e=best.e+de
+    end
+  end
+  if count<math.max(2,math.ceil(#looks*.7)) then return nil end
+  local latest=looks[#looks]
+  if math.abs(vrTracks.wrap(latest.angle-math.atan2(best.e-latest.e,best.n-latest.n)))>3*latest.sigma then return nil end
+  local determinant=nn*ee-ne*ne
+  -- Correlated looks have at most four effective samples. Add a persistent
+  -- angular bias floor at estimated range, plus residual inconsistency.
+  local inflation=math.max(1,count/4)*math.max(1,chi/math.max(1,count-2))
+  local last=looks[#looks]
+  local floor=((best.n-last.n)^2+(best.e-last.e)^2)*math.rad(.15)^2+100^2
+  best.nn=ee/determinant*inflation+floor
+  best.ne=-ne/determinant*inflation
+  best.ee=nn/determinant*inflation+floor
+  best.geometry=math.deg(geometry); best.looks=count
+  return best
+end
+function vrTracks.observe(track,observation)
+  track.bearing=observation; track.lastObserved=observation.time
+  track.looks=track.looks or {}
+  if track.estimate then
+    local residual=vrTracks.wrap(observation.angle-math.atan2(track.estimate.e-observation.e,track.estimate.n-observation.n))
+    track.inconsistent=math.abs(residual)>3*observation.sigma and (track.inconsistent or 0)+1 or 0
+    -- Sustained inconsistency is observable motion/change, including while the
+    -- receiver is stationary. Rebuild without consulting truth velocity.
+    if track.inconsistent>=3 then track.estimate=nil; track.looks={}; track.inconsistent=0 end
+  end
+  local looks=track.looks
+  while #looks>0 and observation.time-looks[1].time>vrTracks.historySeconds do table.remove(looks,1) end
+  local last=looks[#looks]
+  -- Repeated stationary samples update freshness, never independent geometry.
+  if not last or (observation.time-last.time>=10 and
+      (observation.n-last.n)^2+(observation.e-last.e)^2>=750^2) then
+    looks[#looks+1]=observation
+    if #looks>vrTracks.maxLooks then table.remove(looks,1) end
+    track.estimate=vrTracks.fit(looks)
+    track.fitTime=observation.time
+  end
+end
+function vrTracks.receiver(unit,st,now)
+  local identity=tostring(unit:getID()).."/"..tostring(unit:getPlayerName()).."/"..tostring(unit:getCoalition())
+  if not st.esm or st.esm.identity~=identity or now<st.esm.time then
+    st.esm={identity=identity,time=now,tracks={},bias=math.rad(.10)*vrTracks.noise()}
+  end
+  local receiver=st.esm
+  receiver.time=now
+  local own=unit:getPoint()
+  local eligible=vrUiTargets(unit,st)
+  local ordered={}
+  for name,target in pairs(eligible) do ordered[#ordered+1]={name=name,target=target} end
+  table.sort(ordered,function(a,b)
+    local ap,bp=(st.manualTargets or {})[a.name],(st.manualTargets or {})[b.name]
+    if (ap==true)~=(bp==true) then return ap==true end
+    if a.target.minRangeNm~=b.target.minRangeNm then return a.target.minRangeNm<b.target.minRangeNm end
+    return a.name<b.name
+  end)
+  for name,track in pairs(receiver.tracks) do
+    if now-track.lastObserved>600 then receiver.tracks[name]=nil end
+  end
+  local size=0
+  for _ in pairs(receiver.tracks) do size=size+1 end
+  for index,entry in ipairs(ordered) do
+    if index>vrTracks.maxTracks then break end
+    pcall(function()
+      local emitter=entry.target.bestUnit
+      -- A jammer-owned dark emitter remains selectable but emits no evidence.
+      if emitter:getRadar()~=true then return end
+      local id=tostring(emitter:getID())
+      local track=receiver.tracks[entry.name]
+      if track and (track.unitId~=id or track.object~=emitter) then
+        receiver.tracks[entry.name]=nil; size=size-1; track=nil
+      end
+      if not track then
+        if size>=vrTracks.maxTracks then
+          local oldest,oldTime=nil,now
+          for name,candidate in pairs(receiver.tracks) do
+            if not (st.manualTargets or {})[name] and candidate.lastObserved<oldTime then
+              oldest=name; oldTime=candidate.lastObserved
+            end
+          end
+          if not oldest then return end
+          receiver.tracks[oldest]=nil; size=size-1
+        end
+        vrTracks.nextId=vrTracks.nextId+1
+        track={id="T"..vrTracks.nextId,unitId=id,object=emitter,firstSeen=now,
+          displayName=entry.target.uiDisplayName,category=entry.target.uiCategory,
+          bias=math.rad(.10)*vrTracks.noise(),looks={}}
+        receiver.tracks[entry.name]=track; size=size+1
+      end
+      local target=emitter:getPoint()
+      local angle=math.atan2(target.z-own.z,target.x-own.x)+receiver.bias+track.bias+math.rad(.30)*vrTracks.noise()
+      vrTracks.observe(track,{n=own.x,e=own.z,angle=vrTracks.wrap(angle),sigma=math.rad(.35),time=now})
+    end)
+  end
+end
+function vrTracks.service(_,now)
+  for name,st in pairs(AEA.jammers) do
+    local unit=Unit.getByName(name)
+    local ok,live=pcall(function()
+      return safeExists(unit) and unit:isActive() and unit:getLife()>0 and
+        type(unit:getPlayerName())=="string" and unit:getPlayerName()~="" and name:sub(1,#NAME_PREFIX)==NAME_PREFIX
+    end)
+    if ok and live then
+      local sampled,err=pcall(vrTracks.receiver,unit,st,now)
+      if not sampled and env and env.warning then env.warning("[GrowlerAEA] ESM sample failed: "..tostring(err)) end
+    else st.esm=nil end
+  end
+  return now+2
+end
+function vrTracks.summary(track,now)
+  local age=math.max(0,now-track.lastObserved)
+  local result={id=track.id,quality=1,age=math.floor(age),state=age>180 and "DORMANT" or age>15 and "STALE" or "FRESH",
+    looks=#track.looks,bearing={northM=math.floor(track.bearing.n+.5),eastM=math.floor(track.bearing.e+.5),
+      deg=math.floor((math.deg(track.bearing.angle)%360)*100+.5)/100}}
+  local fit=track.estimate
+  -- A fit ages from its last supporting baseline, even if a stationary
+  -- receiver continues hearing the emitter. Ships get immediate process noise.
+  if fit then
+    local elapsed=math.max(0,now-(track.fitTime or now))
+    local drift=track.category=="SEA" and elapsed*20 or math.max(0,elapsed-15)*5
+    local nn,ne,ee=fit.nn+drift^2,fit.ne,fit.ee+drift^2
+    local spread=math.sqrt((nn-ee)^2+4*ne^2)
+    local major=math.sqrt(5.991*math.max(0,(nn+ee+spread)/2))
+    local minor=math.sqrt(5.991*math.max(0,(nn+ee-spread)/2))
+    if vrTracks.finite(major) and major<370400 then
+      result.northM=math.floor(fit.n+.5); result.eastM=math.floor(fit.e+.5)
+      result.ellipse={majorM=math.ceil(major),minorM=math.ceil(minor),headingDeg=math.deg(.5*math.atan2(2*ne,nn-ee))}
+      result.geometry=math.floor(fit.geometry+.5)
+      if major<=10000 then result.quality=2 end
+      if major<=3000 and fit.looks>=3 then result.quality=3 end
+      if major<=500 and fit.geometry>=25 and fit.looks>=6 then result.quality=4 end
+      if elapsed>60 then result.quality=math.min(result.quality,2) end
+      if elapsed>180 then result.quality=1 end
+      -- Q5 deliberately awaits calibrated independent evidence/handoff work.
+    end
+  end
+  if age>60 then result.quality=math.min(result.quality,2) end
+  if age>180 then result.quality=1 end
+  return result
+end
+if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrTracks.service,nil,timer.getTime()+2) end
+
+
 local function vrCommand(playerName,action,value,slotUnit)
   local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrResult(false,"No active Growler slot for this pilot") end
@@ -2286,6 +2508,7 @@ local function vrStatus(playerName,slotUnit)
   if not unit then return vrJson({ready=false,message=reason or "No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
+    esmTrackVersion=1,
     targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
     jammingModel="RADAR_EMISSION",jammingModelVersion=1,
@@ -2395,6 +2618,40 @@ local function vrMap(playerName,page,filter,rangeNm,slotUnit)
   if not unit then return vrJson({available=false,message="No active Growler slot"}) end
   local own=vrAircraftPoint(unit)
   if not own then return vrJson({available=false,message="Aircraft position unavailable"}) end
+  if not page or page==0 then
+    local result={version=2,trackVersion=1,available=true,unit=st.unitName,time=timer.getTime(),
+      slotId=tostring(unit:getID()),coalition=unit:getCoalition(),missionGeneration=VR_MISSION_GENERATION,
+      ownship=own,contacts={},total=0,omitted=0,page=0}
+    local receiver=st.esm
+    local identity=tostring(unit:getID()).."/"..tostring(unit:getPlayerName()).."/"..tostring(unit:getCoalition())
+    local ordered={}
+    if receiver and receiver.identity==identity then
+      for name,track in pairs(receiver.tracks) do
+        if result.time-track.lastObserved<=600 then
+          ordered[#ordered+1]={name=name,track=track,selected=(st.manualTargets or {})[name]==true}
+        end
+      end
+    end
+    table.sort(ordered,function(a,b)
+      if a.selected~=b.selected then return a.selected end
+      if a.track.lastObserved~=b.track.lastObserved then return a.track.lastObserved>b.track.lastObserved end
+      return a.name<b.name
+    end)
+    result.total=#ordered
+    for _,entry in ipairs(ordered) do
+      if #result.contacts>=12 then break end
+      local summary=vrTracks.summary(entry.track,result.time)
+      local contact={name=entry.name,displayName=entry.track.displayName,category=entry.track.category,
+        selected=entry.selected,track=summary,northM=summary.northM,eastM=summary.eastM}
+      -- Centre is carried once, alongside the bounded ellipse and latest ray.
+      summary.northM=nil; summary.eastM=nil
+      result.contacts[#result.contacts+1]=contact
+      result.omitted=#ordered-#result.contacts
+      if #vrJson(result)>3800 then result.contacts[#result.contacts]=nil end
+    end
+    result.omitted=#ordered-#result.contacts
+    return vrJson(result)
+  end
   -- Reuse the existing eligible-emitter scan and ordering. No coalition-wide
   -- position feed or gameplay calculations are added to the UI adapter.
   local eligible=vrUiTargets(unit,st)

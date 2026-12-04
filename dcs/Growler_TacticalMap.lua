@@ -102,6 +102,25 @@ function map.fit(snapshot)
   return #map.ranges
 end
 
+function map.trackText(marker,compact)
+  local track=marker.track
+  if type(track)~='table' then return nil end
+  local text=string.format('%s | Q%d | %s | AGE %ds',tostring(track.id),track.quality or 0,
+    tostring(track.state or 'FRESH'),track.age or 0)
+  if marker.bearingOnly then return text..' | BEARING ONLY | RANGE UNKNOWN' end
+  local ellipse=track.ellipse
+  if type(ellipse)=='table' then
+    text=text..string.format(' | EST %.1f NM | 95%% %.1f x %.1f KM',marker.rangeNm,
+      (ellipse.majorM or 0)*2/1000,(ellipse.minorM or 0)*2/1000)
+  end
+  if compact and type(ellipse)=='table' then
+    return string.format('%s Q%d | EST %.1f NM | 95%% %.1fx%.1f KM | %s %ds',
+      tostring(track.id),track.quality or 0,marker.rangeNm,ellipse.majorM*2/1000,ellipse.minorM*2/1000,
+      tostring(track.state),track.age or 0)
+  end
+  return text
+end
+
 -- Clip the actual segment to the circular plot before drawing its dashes.
 local function clipCircle(x,y,dx,dy,radius)
   local a=dx*dx+dy*dy
@@ -120,6 +139,11 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
                x=map.x,y=map.y,width=map.width,height=map.height}
   if type(snapshot)~='table' or snapshot.available~=true or not point(snapshot.ownship) then
     if type(snapshot)=='table' then scene.message=tostring(snapshot.message or scene.message) end
+    return scene
+  end
+  if (snapshot.version and snapshot.version~=1 and snapshot.version~=2) or
+      (snapshot.version==2 and snapshot.trackVersion~=1) then
+    scene.message='Update the client for this ESM track schema'
     return scene
   end
   rangeNm=finite(rangeNm) and math.max(1,math.min(200,rangeNm)) or 50
@@ -199,9 +223,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     end
     return cx+dx*ratio,cy+dy*ratio,ratio<1
   end
+  local ringSegments=snapshot.trackVersion==1 and 48 or 96
   for _,fraction in ipairs({0.5,1}) do
-    for i=0,95 do
-      local a,b=i*math.pi/48,(i+1)*math.pi/48
+    for i=0,ringSegments-1 do
+      local a,b=i*math.pi*2/ringSegments,(i+1)*math.pi*2/ringSegments
       line(cx+math.sin(a)*r*fraction,cy-math.cos(a)*r*fraction,
            cx+math.sin(b)*r*fraction,cy-math.cos(b)*r*fraction)
     end
@@ -224,7 +249,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   scene.title=label((scene.expanded and 'EXPAND x4 / ' or 'HSD / ')..orientation,6,3,nil,290)
   label('GREEN JAMMED',6,map.height-20,'jammed',110)
   label('RED BURNTHROUGH',122,map.height-20,'burnthrough',140)
-  label('AMBER ECCM',268,map.height-20,'eccm',100)
+  label(snapshot.trackVersion==1 and 'AMBER ESM / ECCM' or 'AMBER ECCM',268,map.height-20,'eccm',170)
 
   if scene.expanded then label(map.shortName(center.displayName or expandName,26),6,21,'own',290) end
 
@@ -269,7 +294,11 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   if scene.expanded then occupied[#occupied+1]={x=cx,y=cy,reserved=expandName} end
   -- Stable by name, even when server selection ordering changes.
   local ordered={}
-  for _,contact in ipairs(contacts) do if point(contact) and type(contact.name)=='string' then ordered[#ordered+1]=contact end end
+  for _,contact in ipairs(contacts) do
+    local bearing=type(contact.track)=='table' and contact.track.bearing
+    if type(contact.name)=='string' and (point(contact) or
+        (point(bearing) and finite(bearing.deg))) then ordered[#ordered+1]=contact end
+  end
   table.sort(ordered,function(a,b) return a.name<b.name end)
   local focused
   local hiddenLabels, omittedLinks=0,0
@@ -285,9 +314,27 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   for _,contact in ipairs(ordered) do
     if #scene.markers>=12 then break end
-    local n,e=contact.northM-own.northM,contact.eastM-own.eastM
+    local bearingOnly=not point(contact)
+    local track=contact.track
+    local anchor=contact
+    if bearingOnly then
+      -- A fixed-length display ray has no estimated range. Its origin is the
+      -- receiver position at measurement time, never current ownship.
+      local b=track.bearing
+      anchor={northM=b.northM+370400*math.cos(math.rad(b.deg)),eastM=b.eastM+370400*math.sin(math.rad(b.deg))}
+    end
+    local n,e=anchor.northM-own.northM,anchor.eastM-own.eastM
     local distance=math.sqrt(n*n+e*e)/1852
-    local px,py,offscale=project(contact)
+    local px,py,offscale=project(anchor)
+    if bearingOnly then
+      local bx,by=rawProject(track.bearing)
+      local tx,ty=rawProject(anchor)
+      local first,last=clipPlot(bx,by,tx-bx,ty-by)
+      if first then
+        px,py=bx+(tx-bx)*last,by+(ty-by)*last
+        line(bx+(tx-bx)*first,by+(ty-by)*first,px,py,track.state=='FRESH' and 'uncertainty' or 'muted')
+      end
+    end
     local x,y=px,py
     -- Separate overlapping click targets; leader lines retain exact plot positions.
     if not free(x,y,contact.name) then
@@ -303,7 +350,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     end
     occupied[#occupied+1]={x=x,y=y}
     local marker={name=contact.name,harmCode=contact.harmCode,displayName=tostring(contact.displayName or contact.name),x=x,y=y,plotX=px,plotY=py,northM=contact.northM,eastM=contact.eastM,
-      selected=contact.selected==true,jamming=contact.jamming or {state='unknown',label='NO JAM REPORT'},rangeNm=distance,bearingDeg=(math.deg(math.atan2(e,n))+360)%360,offscale=offscale}
+      track=track,bearingOnly=bearingOnly,selected=contact.selected==true,
+      jamming=contact.jamming or {state='unknown',label='NO JAM REPORT'},
+      rangeNm=not bearingOnly and distance or nil,
+      bearingDeg=bearingOnly and track.bearing.deg or (math.deg(math.atan2(e,n))+360)%360,offscale=not bearingOnly and offscale}
     if marker.jamming.state=='eccm' then
       -- Indeterminate loading dots, not an invented probability/progress value.
       local phase=math.floor((finite(animationTime) and animationTime or 0)*4)%3
@@ -329,6 +379,34 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     if ar~=br then return ar<br end
     return a.name<b.name
   end)
+  -- World-space uncertainty, rotated by the same projection as the terrain.
+  -- Reserve room for effect lines, friendly aircraft and the ownship overlay.
+  local ellipses,hiddenEllipses=0,0
+  for _,marker in ipairs(priority) do
+    local ellipse=type(marker.track)=='table' and marker.track.ellipse
+    if point(marker) and type(ellipse)=='table' and finite(ellipse.majorM) and
+        finite(ellipse.minorM) and finite(ellipse.headingDeg) and ellipse.majorM>0 and ellipse.minorM>0 then
+      if ellipses<6 and #scene.lines+24<=270 and (declutter~='MIN' or marker==focused or marker.selected) then
+        ellipses=ellipses+1
+        local angle=math.rad(ellipse.headingDeg)
+        local c,s=math.cos(angle),math.sin(angle)
+        local role=marker.track.state=='FRESH' and 'uncertainty' or 'muted'
+        local function vertex(a)
+          local major,minor=ellipse.majorM*math.cos(a),ellipse.minorM*math.sin(a)
+          return rawProject({northM=marker.northM+major*c-minor*s,eastM=marker.eastM+major*s+minor*c})
+        end
+        for segment=0,23 do
+          local x,y=vertex(segment*math.pi/12)
+          local tx,ty=vertex((segment+1)*math.pi/12)
+          local first,last
+          if scene.expanded then first,last=clipCircle(x-cx,y-cy,tx-x,ty-y,r)
+          else first,last=clipPlot(x,y,tx-x,ty-y) end
+          if first then line(x+(tx-x)*first,y+(ty-y)*first,x+(tx-x)*last,y+(ty-y)*last,role) end
+        end
+      else hiddenEllipses=hiddenEllipses+1 end
+    end
+  end
+  scene.hiddenEllipses=hiddenEllipses
   local function clearLabel(x,y,w)
     if x<4 or x+w>map.width-4 or y<(forwardView and 42 or 78) or y+20>map.height-37 then return false end
     for _,m in ipairs(scene.markers) do
@@ -357,6 +435,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   for _,marker in ipairs(priority) do
     local effect=({jammed='JAM',eccm='REACQ',burnthrough='BT'})[marker.jamming.state]
     local text=map.shortName(marker.displayName,18)
+    if marker.track then text=marker.track.id..' '..map.shortName(marker.displayName,12)..' Q'..tostring(marker.track.quality) end
     if declutter=='ALL' and marker.harmCode then text=text..' ['..marker.harmCode..']' end
     if effect then text=text..' '..effect end
     -- Reserve a full scaled glyph cell plus margin, rather than average
@@ -388,9 +467,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local phase=math.floor((finite(animationTime) and animationTime or 0)*4)%3
     for _,marker in ipairs(scene.markers) do
       local effect=marker.jamming.state
-      if effect=='jammed' or effect=='burnthrough' then
+      if not marker.bearingOnly and (effect=='jammed' or effect=='burnthrough') then
         line(ox,oy,marker.plotX,marker.plotY,effect)
-      elseif effect=='eccm' then
+      elseif not marker.bearingOnly and effect=='eccm' then
         -- Same three-step indeterminate animation as the target's loading dots.
         local dx,dy=marker.plotX-ox,marker.plotY-oy
         for segment=0,2 do
@@ -403,10 +482,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   if focused then
     local effect=focused.jamming.state
-    if not ownOutside and effect~='jammed' and effect~='burnthrough' and effect~='eccm' then
+    if not ownOutside and not focused.bearingOnly and effect~='jammed' and effect~='burnthrough' and effect~='eccm' then
       line(ox,oy,focused.plotX,focused.plotY,'focus')
     end
-    scene.detail=string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.displayName,
+    scene.detail=map.trackText(focused,true) or string.format('%s  |  %.1f nm  |  GRID BRG %03.0f  |  %s%s',focused.displayName,
       focused.rangeNm,focused.bearingDeg,focused.selected and 'PICKED' or 'ELIGIBLE',focused.offscale and ' / OFF SCALE' or '')..'  |  '..focused.jamming.label
   else
     scene.detail='No eligible emitter positions.'
@@ -456,7 +535,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
       end
     end
     for _,target in ipairs(dlink.targets) do
-      if point(target) and not localContacts[target.name] and peerLabels[target.name] then
+      if snapshot.trackVersion~=1 and point(target) and not localContacts[target.name] and peerLabels[target.name] then
         local x,y,outside=project(target)
         if not outside and #scene.lines+4<=limit then
           line(x,y-6,x+6,y,'dlink'); line(x+6,y,x,y+6,'dlink')
@@ -476,6 +555,10 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
           local relevant=declutter=='ALL' or peer.id==inspected or
             (declutter=='NORMAL' and target and ((focused and target.name==focused.name) or
               (ownSelections and ownSelections[target.name])))
+          if snapshot.trackVersion==1 then
+            target=nil
+            for _,marker in ipairs(scene.markers) do if marker.name==((dlink.targets[link.target] or {}).name) and not marker.bearingOnly then target=marker end end
+          end
           if link.wingman==index and point(target) and relevant then
             local tx,ty=rawProject(target)
             local dx,dy=tx-x,ty-y
@@ -501,9 +584,9 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     if #scene.labels>=32 then scene.labels[#scene.labels]=nil end
     label(scene.dlinkSummary,6,forwardView and 21 or 58,'own',180)
   end
-  scene.dlinkCounts=string.format('%d tracks omitted / %d associations omitted / %d labels hidden',
+  scene.dlinkCounts=string.format('%d tracks omitted / %d associations omitted / %d labels hidden / %d ellipses hidden',
     (tonumber(snapshot.omitted) or 0)+math.max(0,#ordered-#scene.markers)+(dlink and dlink.omittedTracks or 0),
-    omittedLinks+(dlink and dlink.omittedSelections or 0),hiddenLabels)
+    omittedLinks+(dlink and dlink.omittedSelections or 0),hiddenLabels,hiddenEllipses)
   -- Paint ownship last, above grid lines and target bearing lines.
   for _,item in ipairs(ownLines) do scene.lines[#scene.lines+1]=item end
   return scene

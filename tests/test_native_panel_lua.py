@@ -7,6 +7,29 @@ from lupa.lua51 import LuaRuntime
 
 
 class NativePanelLuaTests(unittest.TestCase):
+    def test_bearing_track_pick_expand_and_silent_selection_use_normal_hsd_controls(self):
+        contact = dict(name='Radar', displayName='Big Bird', selected=False,
+            track=dict(id='T1',quality=1,state='FRESH',age=0,
+                       bearing=dict(northM=0,eastM=0,deg=45)))
+        snapshot = dict(version=2,trackVersion=1,available=True,
+                        ownship=dict(northM=0,eastM=0),contacts=[contact])
+        self.update(tactical=snapshot,targets=[dict(name='Radar',selected=False)])
+        self.lua.execute('window.hotkey()')
+        self.assertIn('RANGE UNKNOWN',self.lua.eval("findMapTarget('Radar').tooltip"))
+        self.lua.execute("findButton('EXPAND x4').click(); findMapTarget('Radar').click()")
+        self.assertTrue(self.lua.eval("findButton('EXPAND x4').visible"))
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
+        self.lua.execute("findMapTarget('Radar').click()")
+        self.assertEqual(self.requests[-1]['value'],'Radar')
+        self.assertEqual(self.requests[-1]['action'],'target')
+        # A silent track can outlive the current eligible target list. The
+        # latest authoritative selection list still owns its picked outline.
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(tactical=snapshot,targets=[],status={
+            'selectedTargets':self.lua.table_from(['Radar'])})
+        self.assertEqual(self.lua.eval("findMapTarget('Radar').skin.skinData.states.released[1].bkg.center_top"),'0xe7eef4ff')
+        self.assertIn('picked',self.lua.eval("findMapTarget('Radar').tooltip"))
+
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.requests = []

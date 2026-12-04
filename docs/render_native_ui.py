@@ -16,7 +16,9 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage,
 
 def color(value):
     value=str(value or '0x101820ff')
-    return QColor('#'+value[2:8])
+    result=QColor('#'+value[2:8])
+    result.setAlpha(int(value[8:10] or 'ff',16))
+    return result
 
 
 def render(fixture, page, output):
@@ -60,8 +62,9 @@ def render(fixture, page, output):
         skin=widget['skin']['skinData']['states'][state][1]
         background=skin['bkg']
         if background:
-            painter.fillRect(rect,color(background['center_top']))
-            painter.fillRect(rect.adjusted(1,1,-1,-1),color(background['center_center']))
+            painter.fillRect(rect,color(background['center_center']))
+            painter.setPen(color(background['center_top']))
+            painter.drawRect(rect.adjusted(0,0,-1,-1))
         text=skin['text']
         font=QFont('Segoe UI'); font.setBold(True); font.setStretch(85)
         font.setPixelSize(int(text['fontSize']))
@@ -78,9 +81,87 @@ def render(fixture, page, output):
     assert image.save(str(output))
 
 
+def render_track_views(fixture, status, output):
+    """Layout samples for the passive tracker, including unbounded bearings."""
+    import copy
+    status = {**status, 'xmit': False, 'esmTrackVersion': 1}
+    status['jammedSams'] = fixture.lua.table_from([])
+    snapshot = dict(version=2, trackVersion=1, available=True, unit=status['unit'],
+        ownship=dict(northM=0, eastM=0, headingDeg=35), time=100, total=3, omitted=0,
+        contacts=[
+            dict(name='SA10-1', displayName='Flap Lid', selected=True, northM=20*1852, eastM=12*1852,
+                 track=dict(id='T1', quality=2, age=0, state='FRESH', looks=4, geometry=18,
+                            ellipse=dict(majorM=9000, minorM=1000, headingDeg=25))),
+            dict(name='SA10-4', displayName='Big Bird', selected=False, northM=32*1852, eastM=-12*1852,
+                 track=dict(id='T2', quality=3, age=2, state='FRESH', looks=10, geometry=40,
+                            ellipse=dict(majorM=2800, minorM=650, headingDeg=-35))),
+            dict(name='Early warning radar', displayName='Box Spring', selected=False,
+                 track=dict(id='T3', quality=1, age=0, state='FRESH', looks=1,
+                            bearing=dict(northM=-2000, eastM=3000, deg=290))),
+        ])
+    targets = [dict(name=c['name'], displayName=c['displayName'], selected=c['selected']) for c in snapshot['contacts']]
+
+    def update(data):
+        fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        fixture.update(status=status, tactical=data, targets=targets, message='')
+
+    update(snapshot)
+    render(fixture, 'MAP', output/'01-tracks.png')
+    fixture.lua.execute("findButton('EXPAND x4').click(); findMapTarget('SA10-1').click()")
+    render(fixture, 'MAP', output/'02-track-expanded.png')
+    fixture.lua.execute("findButton('RETURN').click(); findButton('N UP').click()")
+    render(fixture, 'MAP', output/'03-tracks-heading-up.png')
+    fixture.lua.execute("findButton('DCNTR').click()")
+    stale = copy.deepcopy(snapshot)
+    for contact in stale['contacts']:
+        contact['track'].update(state='STALE', age=75, quality=1)
+        if 'ellipse' in contact['track']:
+            contact['track']['ellipse']['majorM'] *= 1.5
+    update(stale)
+    render(fixture, 'MAP', output/'04-stale-tracks.png')
+    dense = copy.deepcopy(snapshot)
+    dense['contacts'] = []
+    for i in range(12):
+        contact = copy.deepcopy(snapshot['contacts'][i % 2])
+        contact.update(name=f'Radar {i:02}', displayName='Experimental long emitter label' if i % 3 == 0 else 'Big Bird',
+                       northM=(12+i//4*9)*1852, eastM=(-24+i%4*16)*1852, selected=i<2)
+        contact['track']['id'] = f'T{i+1}'
+        dense['contacts'].append(contact)
+    dense['total'] = 12
+    targets = [dict(name=c['name'], displayName=c['displayName'], selected=c['selected']) for c in dense['contacts']]
+    update(dense)
+    render(fixture, 'MAP', output/'05-dense-tracks.png')
+    fixture.lua.execute('window:setSize(396,720)')
+    render(fixture, 'MAP', output/'06-dense-small.png')
+    fixture.lua.execute('window:setSize(990,1080)')
+    render(fixture, 'MAP', output/'07-dense-large.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    targets = [dict(name=c['name'], displayName=c['displayName'], selected=c['selected']) for c in snapshot['contacts']]
+    bearing = copy.deepcopy(snapshot)
+    bearing['contacts'] = [snapshot['contacts'][2]]
+    bearing['total'] = 1
+    update(bearing)
+    render(fixture, 'MAP', output/'08-bearing-only.png')
+    targets = []
+    update({**snapshot, 'contacts': [], 'total': 0})
+    render(fixture, 'MAP', output/'09-empty-tracks.png')
+    update(dict(available=False, message='Relay unavailable; tracks hidden'))
+    render(fixture, 'MAP', output/'10-disconnected.png')
+    links='\n'.join(f'- [{name.stem}]({name.name})' for name in sorted(output.glob('*.png')))
+    (output/'README.md').write_text('# ESM track previews\n\n'
+        'Generated Qt layout previews from the native Lua widgets using fictional track snapshots. '
+        'Amber outlines show simulated 95% uncertainty. Dimensions are full major/minor diameters. '
+        'A question mark identifies a bearing-only contact with unknown range. '
+        'These images cover normal, expanded, heading-up, stale, dense, resized, bearing-only, empty and disconnected views. '
+        'Live DCS terrain and headset checks are pending.\n\n'+links+'\n\n'
+        'Regenerate with `python docs/render_native_ui.py --tracks --output-dir screenshots/tracks`.\n', encoding='utf-8')
+    print(f'PASS: ten ESM track layout previews saved to {output}')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
+    parser.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -97,7 +178,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.8',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.9',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
@@ -113,6 +194,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.tracks:
+        render_track_views(fixture,status,output)
+        return
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
     views=[('01-operate.png','OPERATE'),('02-emitters.png','EMITTERS'),('03-hsd.png','HSD'),
            ('04-hsd-expanded.png','HSD expanded'),('05-configure.png','CONFIGURE'),('06-display.png','DISPLAY'),

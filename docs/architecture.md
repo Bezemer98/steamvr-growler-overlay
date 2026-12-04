@@ -19,6 +19,13 @@ The radar jamming branch applies offensive effects to individual radar units
 through `Unit:enableEmission`; selecting a radar does not change its group's
 ROE, alarm state, movement or non-radar weapons. See [radar jamming](RADAR-JAMMING.md).
 
+Adapter 1.9 adds a passive per-aircraft local AoA tracker inside the integrated
+mission file. A two-second mission timer generates noisy bearings for emitting
+radars with LOS, independently of TX and UI requests. A bounded stationary fit
+produces estimated positions and covariance ellipses for the HSD. Sensor noise
+uses a private RNG. Current radar identities and type labels associate contacts.
+The tracker has no input to the effect backend. See [HSD tracks](TACTICAL-MAP.md#passive-local-tracks).
+
 ## Gameplay compatibility
 
 - Existing F10 controls remain available and affect the same per-aircraft state as the VR panel.

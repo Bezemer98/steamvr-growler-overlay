@@ -170,6 +170,10 @@ class NativePanelRelay:
 
     def map_received(self, snapshot):
         with self._lock:
+            if (snapshot.get("trackVersion") == 1 and snapshot.get("available") is True
+                    and self._dlink_identity(snapshot) != self._dlink_identity(self.status)):
+                self._map = {"available": False, "message": "Aircraft changed; waiting for fresh ESM tracks"}
+                return
             if type(snapshot.get("page")) is int and snapshot["page"] > 0:
                 if snapshot.get("unit") == self.status.get("unit") or not snapshot.get("available"):
                     self._locations = snapshot

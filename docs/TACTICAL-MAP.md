@@ -17,6 +17,63 @@ multiple radars with the same label still have separate unit identities and pick
 JAMMED requires an off emission readback; JAM PENDING and CTRL FAILED remain
 neutral. See [radar jamming](RADAR-JAMMING.md) for updated semantics and previews.
 
+## Passive local tracks
+
+The `Tracks` branch introduces adapter 1.9. Its HSD uses local bearing-based
+position estimates. A `?` indicates a bearing-only contact with unknown range.
+Moving across the emitter's line of sight builds a baseline. With sufficient
+geometry the contact gains an estimated centre (`+`) and a thin amber simulated
+95% uncertainty ellipse, styled after the supplied ESM reference images.
+Hover for track ID, quality, observation age, estimated range and ellipse size.
+The bottom readout shows full major/minor diameters in kilometres. Expand
+centres on the estimate. Bearing-only contacts keep the aircraft view.
+
+The receiver runs with TX off and the panel closed. It samples every two mission
+seconds using synthetic 0.30-degree noise, a persistent 0.10-degree receiver
+bias and 0.10-degree path bias. These are gameplay calibration values.
+Discovery uses the current hostile-emitter scan, LOS and 100 NM ceiling.
+The current radar identity/type mapping supplies association and labels.
+RF signature ambiguity and progressive emitter classification are future work.
+
+The stationary estimator receives only sensor positions, measured bearings,
+measurement times and angular errors. It requires a 1 km baseline and at least
+5 degrees of useful crossing angle, rejects backward/far intersections, uses
+bounded pair consensus and weighted angular fitting, and includes correlation,
+residual and bias uncertainty. Repeated stationary samples refresh hearing
+without adding independent looks. Each aircraft retains at most 32 tracks,
+each with 24 independent looks over a 180-second window. Looks need at least
+10 seconds and 750 m of receiver movement between them.
+
+Q1 is bearing awareness or a broad fix. A semi-major radius of at most 10 km
+allows Q2. At most 3 km with three looks allows Q3. At most 500 m with six looks
+and 25-degree geometry allows Q4. Q5 awaits further independent-evidence
+calibration. These levels describe the tracker and have no gameplay authority
+in this delivery. Cooperative AoA and synthetic TDOA remain future work.
+
+Silence preserves the last estimate, ages the measurement and grows uncertainty.
+State becomes STALE after 15 seconds and DORMANT after 180 seconds. Tracks
+expire after 600 seconds. Loss of signal gives no destruction confirmation.
+Uncertainty also grows when hearing continues without a new baseline. Ships
+use higher process uncertainty. Sustained inconsistent bearings discard the
+stationary fix and rebuild. This is a conservative fallback for movement.
+Pilot, slot and coalition changes reset the receiver. Replacement radars receive
+new tracks. Datalink target lines terminate at local estimates and supply no
+extra geolocation evidence.
+
+Jamming probabilities and action eligibility continue to use the existing
+backend. EMITTERS coordinate pages, F10 markers and SEND TO JET continue to use
+their existing position source and transfer rules. The following older UI
+description applies to those controls and legacy MAP schema 1 where it refers
+to exact positions. The new HSD uses 48 segments per range ring and up to six
+24-segment ellipses within the existing 320-line/32-label pool. Focused and
+picked tracks have display priority. Hover DECLUTTER for omitted ellipse counts.
+
+[Generated Qt previews](../screenshots/tracks/README.md) cover normal, expanded,
+heading-up, stale, dense, resized, bearing-only, empty and disconnected views.
+Update the server embedded mission and the client relay/panel together using
+the existing installers during a coordinated test window. This branch has no
+live DCS, multiplayer or headset validation yet.
+
 ## Pick and expand a transmitter
 
 1. The overlay requests manual targeting for your occupied aircraft and waits

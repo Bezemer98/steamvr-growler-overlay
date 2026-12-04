@@ -88,3 +88,33 @@ readback has not confirmed off. UNAVAILABLE reports a failed emission call;
 RESTORE PENDING reports a failed restore. These three states render neutral,
 without a confirmed-jam line. REACQ remains the radar's retry window. A dark
 radar under this script's emission ownership remains eligible until release.
+
+## Passive HSD tracks (adapter 1.9)
+
+STATUS advertises `esmTrackVersion=1`. The existing unpaged `MAP` request
+(page 0) returns `version=2, trackVersion=1`, mission generation, aircraft unit,
+slot ID and coalition. The relay rejects snapshots from another slot, mission
+or coalition. The session RPC operation set and protocol v1 remain in use.
+No additional hook allowlist entry is required.
+
+Each contact retains its existing radar `name`, display name, category and pick
+state. Its `track` contains `id`, numeric `quality`, observation `age` in seconds,
+`state` (FRESH, STALE or DORMANT), effective `looks` and the latest measured
+`bearing={northM,eastM,deg}`. Bearing coordinates are the sensor location at
+measurement time. Solved contacts additionally carry estimated `northM/eastM`
+and `track.ellipse={majorM,minorM,headingDeg}`. Ellipse dimensions on the wire
+are semi-axis radii in metres. Heading is clockwise from grid north. HSD labels
+show full diameters in kilometres. Bearing-only contacts omit position and ellipse.
+`geometry` reports the fit's useful crossing angle in degrees when solved.
+
+Snapshots remain below 3800 bytes, with at most twelve contacts and explicit
+`total/omitted` counts. Manual picks precede other tracks. Sensor sampling uses
+the mission timer independently of requests or panel visibility. Unknown HSD
+schemas produce a client update message. The client also accepts legacy MAP
+schema 1 from older missions.
+
+Filtered coordinate pages (page 1 and later), F10 markers, TARGETS, existing
+DLINK target records and waypoint snapshots retain their existing behaviour.
+The HSD uses its own estimated contact positions for datalink association lines
+and hides truth-only remote target symbols. This delivery provides local AoA
+tracking. Datalink observations and TDOA fusion are future work.

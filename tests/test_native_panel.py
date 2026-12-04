@@ -172,6 +172,18 @@ class NativeRelayTests(unittest.TestCase):
         self.relay.map_received({'available':True,'unit':'Alpha','ownship':{},'contacts':[]})
         self.assertFalse(self.call()['map']['available'])
 
+    def test_esm_snapshots_reject_delayed_slot_mission_and_coalition_replies(self):
+        identity = dict(unit='Alpha', slotId='42', coalition=2, missionGeneration='mission-a')
+        self.relay.status_received(dict(ready=True, **identity))
+        snapshot = dict(available=True, version=2, trackVersion=1, contacts=[], **identity)
+        self.relay.map_received(snapshot)
+        self.assertTrue(self.call()['map']['available'])
+        for field, value in (('slotId','43'), ('coalition',1), ('missionGeneration','mission-b')):
+            self.relay.map_received(dict(snapshot, **{field:value}))
+            self.assertFalse(self.call()['map']['available'])
+            self.relay.map_received(snapshot)
+            self.assertTrue(self.call()['map']['available'])
+
     def test_unsupported_map_message_does_not_expire_into_a_false_waiting_state(self):
         self.relay.map_received({'available':False,'unsupported':True,'message':'Update server mission adapter'})
         self.relay._map_time=time.monotonic()-10

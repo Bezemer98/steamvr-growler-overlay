@@ -97,6 +97,8 @@ class RadarJammingTests(unittest.TestCase):
           function status() return vrStatus('Alpha') end
           function targets() return vrTargets('Alpha') end
           function snapshot() return vrMap('Alpha') end
+          tracker=vrTracks
+          function sampleTracks(t) now=t; vrTracks.service(nil,t) end
           function command(action,value) return vrCommand('Alpha',action,value) end
           function dlink() return vrDlink('Bravo','FLIGHT') end
           function mapCount() local n=0 for _ in pairs(AEA.targets) do n=n+1 end return n end
@@ -215,6 +217,7 @@ class RadarJammingTests(unittest.TestCase):
         self.assertFalse(self.value('a.radar'))
 
     def test_dark_owned_radar_remains_in_targets_map_f10_and_waypoint(self):
+        self.execute('sampleTracks(now)')
         before=json.loads(self.lua.globals().targets())
         self.assertEqual({t['name'] for t in before}, {'Flap Lid','Clam Shell','Control radar'})
         self.execute("pick(state,'Flap Lid'); run()")
@@ -317,7 +320,7 @@ class RadarJammingTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in page['items']],['Control radar'])
 
     def test_big_bird_label_replaces_editor_name_without_changing_target_identity(self):
-        self.execute("bird=unit('SA10-4',31,battery,'S-300PS 64H6E sr','S'); pick(state,'SA10-4'); run()")
+        self.execute("bird=unit('SA10-4',31,battery,'S-300PS 64H6E sr','S'); sampleTracks(now); pick(state,'SA10-4'); run()")
         targets={t['name']:t for t in json.loads(self.lua.globals().targets())}
         self.assertEqual(targets['SA10-4']['displayName'],'Big Bird')
         self.assertEqual(targets['SA10-4']['harmCodes'],'104')
