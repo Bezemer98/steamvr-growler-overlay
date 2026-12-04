@@ -158,10 +158,77 @@ def render_track_views(fixture, status, output):
     print(f'PASS: ten ESM track layout previews saved to {output}')
 
 
+def render_track_progress(fixture, status, output):
+    """Show actual estimator output along the generated mission's route."""
+    import math
+    from lupa.lua51 import LuaRuntime, lua_type
+
+    source=Path('dcs/Growler_AEA_Script.lua').read_text(encoding='utf-8')
+    start=source.index('-- Passive local AoA tracker.')
+    end=source.index('local function vrCommand(',start)
+    sensor=LuaRuntime(unpack_returned_tuples=True)
+    sensor.execute('timer={}\n'+source[start:end]+'\ntracker=vrTracks')
+    tracker=sensor.globals().tracker
+    tuning=tracker.tuning
+    bias=math.radians(tuning.biasDeg)*(tracker.noise()+tracker.noise())
+    track=sensor.table_from(dict(id='T1',category='SAM',firstSeen=0,looks=[]),recursive=True)
+    status={**status,'xmit':False,'jammedSams':fixture.lua.table_from([])}
+
+    def plain(value):
+        return {key:plain(item) for key,item in value.items()} if lua_type(value)=='table' else value
+
+    for elapsed in range(0,241,2):
+        north,east=473447.77737524+220.97222222222*elapsed,202514.26340074
+        noise,sigma=tracker.measurementSigma(track)
+        angle=math.atan2(107388.74066074-east,512377.24042164-north)+bias+math.radians(noise)*tracker.noise()
+        tracker.observe(track,sensor.table_from(dict(n=north,e=east,time=elapsed,angle=angle,
+                                                     sigma=math.radians(sigma))))
+        if elapsed not in (0,6,20,90,240):
+            continue
+        summary=plain(tracker.summary(track,elapsed))
+        contact=dict(name='SA10-4',displayName='Big Bird',selected=True,track=summary)
+        for key in ('northM','eastM'):
+            if key in summary:
+                contact[key]=summary.pop(key)
+        snapshot=dict(version=2,trackVersion=1,available=True,unit=status['unit'],time=elapsed,
+                      ownship=dict(northM=north,eastM=east,headingDeg=0),contacts=[contact],total=1,omitted=0)
+        fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        fixture.update(status=status,tactical=snapshot,targets=[dict(name='SA10-4',displayName='Big Bird',selected=True)],message='')
+        render(fixture,'MAP',output/f'track-{elapsed:03}s.png')
+    fixture.lua.execute("findButton('EXPAND x4').click(); findMapTarget('SA10-4').click()")
+    render(fixture,'MAP',output/'track-240s-expanded.png')
+    fixture.lua.execute("findButton('RETURN').click()")
+    spec=importlib.util.spec_from_file_location('radar_fixture',Path('tests/test_radar_jamming.py'))
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    receivers=module.RadarJammingTests(); receivers.setUp()
+    receivers.lua.execute("state.xmit=false; peer.xmit=false; jet.z=-20000; wing.z=20000; pick(state,'Flap Lid')")
+    import json
+    for elapsed in range(0,151,2):
+        receivers.lua.execute(f'jet.x={elapsed*220}; wing.x={elapsed*220}; sampleTracks({100+elapsed})')
+        if elapsed not in (0,8,24,76,150):
+            continue
+        snapshot=json.loads(receivers.lua.globals().snapshot())
+        fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        fixture.update(status={**status,'unit':snapshot['unit']},tactical=snapshot,
+                       targets=json.loads(receivers.lua.globals().targets()),message='')
+        render(fixture,'MAP',output/f'cooperative-{elapsed:03}s.png')
+    links='\n'.join(f'- [{name.stem}]({name.name})' for name in sorted(output.glob('*.png')))
+    (output/'README.md').write_text('# Faster track progression\n\n'
+        'Generated Qt layout previews using actual Lua estimator output for a continuously emitting '
+        'stationary radar and the test mission northbound flight at 220.97 m/s, followed by two cooperating '
+        'receivers separated by 40 km and using synthetic TDOA. Times are simulation '
+        'seconds since the first observation. These are synthetic inputs and Qt rendering. '
+        'Live DCS and headset timing remains pending.\n\n'+links+'\n\n'
+        'Regenerate with `python docs/render_native_ui.py --track-progress --output-dir screenshots/track-speed`.\n',encoding='utf-8')
+    print(f'PASS: eleven local/cooperative track previews saved to {output}')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
-    parser.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
+    track_views=parser.add_mutually_exclusive_group()
+    track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
+    track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -178,7 +245,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.9',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.10',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
@@ -194,6 +261,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.track_progress:
+        render_track_progress(fixture,status,output)
+        return
     if args.tracks:
         render_track_views(fixture,status,output)
         return

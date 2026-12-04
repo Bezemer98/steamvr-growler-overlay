@@ -1894,7 +1894,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.9"
+local VR_MISSION_VERSION = "1.10"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2177,7 +2177,13 @@ if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServic
 -- Passive local AoA tracker. Truth is used only by the synthetic receiver and
 -- the existing radar identity mapping. The estimator accepts bearings only.
 -- Keep this in the deployed single-file mission script (Lua 5.1 sandbox).
-local vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24}
+local vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24,
+  -- HTS-style gameplay calibration. Values describe this synthetic receiver.
+  tuning={lookInterval=2,baselineM=250,crossingDeg=.5,noiseDeg=.03,biasDeg=.005,
+    sigmaDeg=.04,initialNoiseDeg=.20,initialSigmaDeg=.25,analysisSeconds=12,
+    biasFloorDeg=.01,positionFloorM=25,effectiveLooks=12,precisionGeometryDeg=5,
+    localTimes={6,20,90,240,900},cooperativeTimes={4,8,24,75,150},
+    tdoa=true,tdoaSigmaM=50,tdoaBiasM=10}}
 function vrTracks.random()
   -- Private RNG: passive sensing must never consume gameplay's random rolls.
   vrTracks.seed=(vrTracks.seed*16807)%2147483647
@@ -2192,7 +2198,12 @@ end
 function vrTracks.finite(value)
   return type(value)=="number" and value==value and math.abs(value)<1e10
 end
-function vrTracks.fit(looks)
+function vrTracks.measurementSigma(track)
+  local fraction=math.exp(-(track.localSeconds or 0)/vrTracks.tuning.analysisSeconds)
+  return vrTracks.tuning.noiseDeg+(vrTracks.tuning.initialNoiseDeg-vrTracks.tuning.noiseDeg)*fraction,
+    vrTracks.tuning.sigmaDeg+(vrTracks.tuning.initialSigmaDeg-vrTracks.tuning.sigmaDeg)*fraction
+end
+function vrTracks.fit(looks,differences)
   if #looks<2 then return nil end
   local best,bestCount,bestError=nil,0,math.huge
   local geometry=0
@@ -2205,11 +2216,11 @@ function vrTracks.fit(looks)
       local dn,de=b.n-a.n,b.e-a.e
       local cross=math.sin(b.angle-a.angle)
       local crossing=math.asin(math.abs(cross))
-      if dn*dn+de*de>=1000^2 and crossing>=math.rad(5) then
+      if dn*dn+de*de>=vrTracks.tuning.baselineM^2 and crossing>=math.rad(vrTracks.tuning.crossingDeg) then
         local ra=(dn*math.sin(b.angle)-de*math.cos(b.angle))/cross
         local rb=(dn*math.sin(a.angle)-de*math.cos(a.angle))/cross
         if ra>100 and rb>100 and ra<370400 and rb<370400 then
-          candidates[#candidates+1]={n=a.n+ra*math.cos(a.angle),e=a.e+ra*math.sin(a.angle),crossing=crossing}
+          candidates[#candidates+1]={n=a.n+ra*math.cos(a.angle),e=a.e+ra*math.sin(a.angle)}
         end
       end
     end
@@ -2226,13 +2237,16 @@ function vrTracks.fit(looks)
       if residual<3*look.sigma then count=count+1; err=err+residual^2 end
     end
     if count>bestCount or (count==bestCount and err<bestError) then
-      best={n=candidate.n,e=candidate.e}; bestCount=count; bestError=err; geometry=candidate.crossing
+      best={n=candidate.n,e=candidate.e}; bestCount=count; bestError=err
     end
   end
   if not best or bestCount<math.max(2,math.ceil(#looks*.7)) then return nil end
   local nn,ne,ee,chi,count=0,0,0,0,0
+  local useful={}
+  local timingCount=0
   for iteration=1,6 do
     nn,ne,ee,chi,count=0,0,0,0,0
+    timingCount=0
     local bn,be=0,0
     for _,look in ipairs(looks) do
       local dn,de=best.n-look.n,best.e-look.e
@@ -2245,6 +2259,24 @@ function vrTracks.fit(looks)
         nn=nn+w*hn*hn; ne=ne+w*hn*he; ee=ee+w*he*he
         bn=bn+w*hn*residual; be=be+w*he*residual
         chi=chi+w*residual^2; count=count+1
+        if iteration==6 then useful[#useful+1]=look end
+      end
+    end
+    for _,measurement in ipairs(differences or {}) do
+      local an,ae=best.n-measurement.a.n,best.e-measurement.a.e
+      local bnorth,beast=best.n-measurement.b.n,best.e-measurement.b.e
+      local ra,rb=math.sqrt(an*an+ae*ae),math.sqrt(bnorth*bnorth+beast*beast)
+      if ra>100 and rb>100 then
+        local residual=measurement.difference-(ra-rb)
+        local hn,he=an/ra-bnorth/rb,ae/ra-beast/rb
+        local determinant=nn*ee-ne*ne
+        local predicted=determinant>1e-24 and (ee*hn*hn-2*ne*hn*he+nn*he*he)/determinant or 0
+        if math.abs(residual)<=3*math.sqrt(measurement.sigma^2+math.max(0,predicted)) then
+          local w=1/measurement.sigma^2
+          nn=nn+w*hn*hn; ne=ne+w*hn*he; ee=ee+w*he*he
+          bn=bn+w*hn*residual; be=be+w*he*residual
+          timingCount=timingCount+1
+        end
       end
     end
     local determinant=nn*ee-ne*ne
@@ -2258,44 +2290,102 @@ function vrTracks.fit(looks)
   if count<math.max(2,math.ceil(#looks*.7)) then return nil end
   local latest=looks[#looks]
   if math.abs(vrTracks.wrap(latest.angle-math.atan2(best.e-latest.e,best.n-latest.n)))>3*latest.sigma then return nil end
+  -- Quality uses the widest accepted baseline, independent of which candidate
+  -- happened to seed the same converged solution.
+  for i=1,#useful-1 do
+    for j=i+1,#useful do
+      local a,b=useful[i],useful[j]
+      if (a.n-b.n)^2+(a.e-b.e)^2>=vrTracks.tuning.baselineM^2 then
+        geometry=math.max(geometry,math.asin(math.abs(math.sin(a.angle-b.angle))))
+      end
+    end
+  end
   local determinant=nn*ee-ne*ne
-  -- Correlated looks have at most four effective samples. Add a persistent
+  -- Bound the effective independent sample count. Add a persistent
   -- angular bias floor at estimated range, plus residual inconsistency.
-  local inflation=math.max(1,count/4)*math.max(1,chi/math.max(1,count-2))
+  local inflation=math.max(1,count/vrTracks.tuning.effectiveLooks)*math.max(1,chi/math.max(1,count-2))
   local last=looks[#looks]
-  local floor=((best.n-last.n)^2+(best.e-last.e)^2)*math.rad(.15)^2+100^2
+  local floor=((best.n-last.n)^2+(best.e-last.e)^2)*math.rad(vrTracks.tuning.biasFloorDeg)^2+vrTracks.tuning.positionFloorM^2
   best.nn=ee/determinant*inflation+floor
   best.ne=-ne/determinant*inflation
   best.ee=nn/determinant*inflation+floor
-  best.geometry=math.deg(geometry); best.looks=count
+  best.geometry=math.deg(geometry); best.looks=count; best.tdoaCount=timingCount
   return best
 end
-function vrTracks.observe(track,observation)
-  track.bearing=observation; track.lastObserved=observation.time
+function vrTracks.refit(track,now)
+  while #(track.differences or {})>0 and now-track.differences[1].time>30 do table.remove(track.differences,1) end
+  track.estimate=vrTracks.fit(track.looks,track.differences)
+  track.fitTime=now; track.needsFit=false
+  if track.estimate and ((track.localSeconds or 0)>=vrTracks.tuning.localTimes[2] or
+      ((track.cooperativeSeconds or 0)>=vrTracks.tuning.cooperativeTimes[2] and now-(track.cooperativeAt or -100)<=6)) then
+    track.positionReady=true
+  end
+end
+function vrTracks.observe(track,observation,deferFit)
+  local sensor=observation.sensor or "LOCAL"
+  track.sensors=track.sensors or {}
+  track.lastLooks=track.lastLooks or {}
+  local sensorCount,oldest,oldTime=0,nil,math.huge
+  local ownSensor=track.localObservation and track.localObservation.sensor or "LOCAL"
+  for key,sample in pairs(track.sensors) do
+    sensorCount=sensorCount+1
+    if key~=ownSensor and sample.time<oldTime then oldest=key; oldTime=sample.time end
+  end
+  if not track.sensors[sensor] and sensorCount>=4 and oldest then
+    track.sensors[oldest]=nil; track.lastLooks[oldest]=nil
+    if track.pairBias then track.pairBias[oldest]=nil; track.pairEpoch[oldest]=nil end
+  end
+  local previous=track.sensors[sensor]
+  if previous and previous.epoch==observation.epoch and previous.time>=observation.time then return end
+  if previous and previous.epoch~=observation.epoch then previous=nil; track.lastLooks[sensor]=nil end
+  if observation.time-(track.lastObserved or observation.time)>15 then
+    track.localSeconds=0; track.cooperativeSeconds=0
+  end
+  if observation.source~="REMOTE" then
+    track.bearing=observation; track.localObservation=observation
+    local delta=previous and observation.time-previous.time or 0
+    track.localSeconds=(track.localSeconds or 0)+(delta<=6 and delta or 0)
+  elseif not track.bearing then track.bearing=observation end
+  track.sensors[sensor]=observation
+  track.lastObserved=math.max(track.lastObserved or observation.time,observation.time)
   track.looks=track.looks or {}
   if track.estimate then
     local residual=vrTracks.wrap(observation.angle-math.atan2(track.estimate.e-observation.e,track.estimate.n-observation.n))
     track.inconsistent=math.abs(residual)>3*observation.sigma and (track.inconsistent or 0)+1 or 0
     -- Sustained inconsistency is observable motion/change, including while the
     -- receiver is stationary. Rebuild without consulting truth velocity.
-    if track.inconsistent>=3 then track.estimate=nil; track.looks={}; track.inconsistent=0 end
+    if track.inconsistent>=3 then
+      track.estimate=nil; track.looks={}; track.lastLooks={}; track.differences={}; track.inconsistent=0; track.positionReady=false
+    end
   end
   local looks=track.looks
   while #looks>0 and observation.time-looks[1].time>vrTracks.historySeconds do table.remove(looks,1) end
-  local last=looks[#looks]
+  local last=track.lastLooks[sensor]
+  if #looks==0 then last=nil end
   -- Repeated stationary samples update freshness, never independent geometry.
-  if not last or (observation.time-last.time>=10 and
-      (observation.n-last.n)^2+(observation.e-last.e)^2>=750^2) then
+  if not last or (observation.time-last.time>=vrTracks.tuning.lookInterval and
+      (observation.n-last.n)^2+(observation.e-last.e)^2>=vrTracks.tuning.baselineM^2) then
     looks[#looks+1]=observation
-    if #looks>vrTracks.maxLooks then table.remove(looks,1) end
-    track.estimate=vrTracks.fit(looks)
-    track.fitTime=observation.time
+    track.lastLooks[sensor]=observation
+    if #looks>vrTracks.maxLooks then
+      -- Keep the oldest/newest rays and thin the most crowded interior look.
+      -- Fast sampling must preserve the long baseline needed for precision.
+      local removeIndex,spacing=2,math.huge
+      for i=2,#looks-1 do
+        local before,after=looks[i-1],looks[i+1]
+        local distance=(after.n-before.n)^2+(after.e-before.e)^2
+        if distance<spacing then removeIndex=i; spacing=distance end
+      end
+      table.remove(looks,removeIndex)
+    end
+    track.needsFit=true
+    if not deferFit then vrTracks.refit(track,observation.time) end
   end
 end
 function vrTracks.receiver(unit,st,now)
   local identity=tostring(unit:getID()).."/"..tostring(unit:getPlayerName()).."/"..tostring(unit:getCoalition())
   if not st.esm or st.esm.identity~=identity or now<st.esm.time then
-    st.esm={identity=identity,time=now,tracks={},bias=math.rad(.10)*vrTracks.noise()}
+    st.esm={identity=identity,time=now,tracks={},bias=math.rad(vrTracks.tuning.biasDeg)*vrTracks.noise()}
   end
   local receiver=st.esm
   receiver.time=now
@@ -2339,13 +2429,75 @@ function vrTracks.receiver(unit,st,now)
         vrTracks.nextId=vrTracks.nextId+1
         track={id="T"..vrTracks.nextId,unitId=id,object=emitter,firstSeen=now,
           displayName=entry.target.uiDisplayName,category=entry.target.uiCategory,
-          bias=math.rad(.10)*vrTracks.noise(),looks={}}
+          bias=math.rad(vrTracks.tuning.biasDeg)*vrTracks.noise(),looks={}}
         receiver.tracks[entry.name]=track; size=size+1
       end
       local target=emitter:getPoint()
-      local angle=math.atan2(target.z-own.z,target.x-own.x)+receiver.bias+track.bias+math.rad(.30)*vrTracks.noise()
-      vrTracks.observe(track,{n=own.x,e=own.z,angle=vrTracks.wrap(angle),sigma=math.rad(.35),time=now})
+      local noise,sigma=vrTracks.measurementSigma(track)
+      local angle=math.atan2(target.z-own.z,target.x-own.x)+receiver.bias+track.bias+math.rad(noise)*vrTracks.noise()
+      vrTracks.observe(track,{n=own.x,e=own.z,angle=vrTracks.wrap(angle),sigma=math.rad(sigma),
+        time=now,sensor=st.unitName,epoch=receiver.identity},true)
     end)
+  end
+end
+function vrTracks.flight(name)
+  local flight=tostring(name):sub(#NAME_PREFIX+1):match("^%s*(%d+)%-[1-4]%s*$")
+  return flight and flight:gsub("^0+","")
+end
+function vrTracks.fuse(now)
+  -- Server-authoritative FLIGHT participation is independent of HSD layers.
+  for name,st in pairs(AEA.jammers) do
+    local receiver=st.esm
+    local flight=vrTracks.flight(name)
+    if receiver and receiver.time==now and flight then
+      for peerName,peer in pairs(AEA.jammers) do
+        local remote=peer.esm
+        if peerName~=name and vrTracks.flight(peerName)==flight and remote and remote.time==now and
+            remote.side==receiver.side then
+          for targetName,track in pairs(receiver.tracks) do
+            local other=remote.tracks[targetName]
+            local a,b=track.localObservation,other and other.localObservation
+            if a and b and a.time==now and b.time==now and track.cooperativeAt~=now and
+                track.unitId==other.unitId and track.object==other.object then
+              local separation=math.sqrt((a.n-b.n)^2+(a.e-b.e)^2)
+              local crossing=math.abs(math.deg(vrTracks.wrap(a.angle-b.angle)))
+              if separation>=15*1852 and separation<=60*1852 and crossing>=30 and crossing<=120 then
+                local observation={}
+                for key,value in pairs(b) do observation[key]=value end
+                observation.source="REMOTE"
+                vrTracks.observe(track,observation,true)
+                local delta=track.cooperativeAt and now-track.cooperativeAt or 0
+                track.cooperativeSeconds=(track.cooperativeSeconds or 0)+(delta<=6 and delta or 0)
+                track.cooperativeAt=now
+                if vrTracks.tuning.tdoa then
+                  -- Synthetic correlated emission timing. Only noisy range
+                  -- difference and receiver states enter the estimator.
+                  local ok,truth=pcall(function() return track.object:getPoint() end)
+                  if ok then
+                    track.pairBias=track.pairBias or {}
+                    track.pairEpoch=track.pairEpoch or {}
+                    if track.pairEpoch[peerName]~=remote.identity then track.pairBias[peerName]=nil end
+                    track.pairEpoch[peerName]=remote.identity
+                    track.pairBias[peerName]=track.pairBias[peerName] or vrTracks.noise()*vrTracks.tuning.tdoaBiasM
+                    local ra=math.sqrt((truth.x-a.n)^2+(truth.z-a.e)^2)
+                    local rb=math.sqrt((truth.x-b.n)^2+(truth.z-b.e)^2)
+                    local difference=ra-rb+track.pairBias[peerName]+vrTracks.noise()*vrTracks.tuning.tdoaSigmaM
+                    track.differences=track.differences or {}
+                    while #track.differences>0 and now-track.differences[1].time>30 do table.remove(track.differences,1) end
+                    if math.abs(difference)<=separation+3*vrTracks.tuning.tdoaSigmaM then
+                      track.differences[#track.differences+1]={a=a,b=b,difference=difference,
+                        sigma=vrTracks.tuning.tdoaSigmaM,time=now}
+                      if #track.differences>8 then table.remove(track.differences,1) end
+                      track.needsFit=true
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
   end
 end
 function vrTracks.service(_,now)
@@ -2357,14 +2509,29 @@ function vrTracks.service(_,now)
     end)
     if ok and live then
       local sampled,err=pcall(vrTracks.receiver,unit,st,now)
+      if sampled and st.esm then st.esm.side=unit:getCoalition() end
       if not sampled and env and env.warning then env.warning("[GrowlerAEA] ESM sample failed: "..tostring(err)) end
     else st.esm=nil end
+  end
+  vrTracks.fuse(now)
+  for _,st in pairs(AEA.jammers) do
+    if st.esm then
+      for _,track in pairs(st.esm.tracks) do if track.needsFit then vrTracks.refit(track,now) end end
+    end
   end
   return now+2
 end
 function vrTracks.summary(track,now)
   local age=math.max(0,now-track.lastObserved)
-  local result={id=track.id,quality=1,age=math.floor(age),state=age>180 and "DORMANT" or age>15 and "STALE" or "FRESH",
+  local contributors=0
+  for _,observation in pairs(track.sensors or {}) do if now-observation.time<=6 then contributors=contributors+1 end end
+  local cooperative=contributors>=2 and track.cooperativeAt and now-track.cooperativeAt<=6
+  local elapsed=cooperative and (track.cooperativeSeconds or 0) or (track.localSeconds or 0)
+  local times=cooperative and vrTracks.tuning.cooperativeTimes or vrTracks.tuning.localTimes
+  local result={id=track.id,quality=elapsed>=times[1] and 1 or 0,age=math.floor(age),
+    source=cooperative and "FUSED" or "LOCAL",contributors=contributors,
+    tdoa=cooperative and track.estimate and (track.estimate.tdoaCount or 0)>0 or false,
+    state=age>180 and "DORMANT" or age>15 and "STALE" or "FRESH",
     looks=#track.looks,bearing={northM=math.floor(track.bearing.n+.5),eastM=math.floor(track.bearing.e+.5),
       deg=math.floor((math.deg(track.bearing.angle)%360)*100+.5)/100}}
   local fit=track.estimate
@@ -2381,16 +2548,19 @@ function vrTracks.summary(track,now)
       result.northM=math.floor(fit.n+.5); result.eastM=math.floor(fit.e+.5)
       result.ellipse={majorM=math.ceil(major),minorM=math.ceil(minor),headingDeg=math.deg(.5*math.atan2(2*ne,nn-ee))}
       result.geometry=math.floor(fit.geometry+.5)
-      if major<=10000 then result.quality=2 end
-      if major<=3000 and fit.looks>=3 then result.quality=3 end
-      if major<=500 and fit.geometry>=25 and fit.looks>=6 then result.quality=4 end
+      local progress=cooperative and (track.cooperativeSeconds or 0) or (track.localSeconds or 0)
+      if progress>=times[2] and major<=10000 then result.quality=2 end
+      if progress>=times[3] and major<=3000 and fit.looks>=3 then result.quality=3 end
+      if progress>=times[4] and major<=500 and fit.geometry>=vrTracks.tuning.precisionGeometryDeg and fit.looks>=6 then result.quality=4 end
+      if progress>=times[5] and major<100 and fit.looks>=12 and (cooperative or fit.geometry>=60) and age<=6 then result.quality=5 end
       if elapsed>60 then result.quality=math.min(result.quality,2) end
       if elapsed>180 then result.quality=1 end
-      -- Q5 deliberately awaits calibrated independent evidence/handoff work.
     end
   end
+  if age>15 then result.quality=math.min(result.quality,3) end
   if age>60 then result.quality=math.min(result.quality,2) end
-  if age>180 then result.quality=1 end
+  if age>180 then result.quality=math.min(result.quality,1) end
+  if not track.positionReady then result.northM=nil; result.eastM=nil; result.ellipse=nil end
   return result
 end
 if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrTracks.service,nil,timer.getTime()+2) end

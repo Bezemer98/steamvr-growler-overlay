@@ -21,7 +21,7 @@ class ESMTrackTests(unittest.TestCase):
     def fly_baseline(self):
         self.lua.execute('''
           state.xmit=false
-          for i=0,12 do jet.z=(i-6)*3000; sampleTracks(100+i*10) end
+          for t=0,120,2 do jet.z=-18000+t*300; sampleTracks(100+t) end
         ''')
 
     def test_one_look_and_stationary_repetition_have_no_position_or_ellipse(self):
@@ -118,6 +118,81 @@ class ESMTrackTests(unittest.TestCase):
     def fit(self, observations):
         return self.tracker.fit(self.lua.table_from(observations, recursive=True))
 
+    def timed_route(self, seed, mission=False, radial=False, duration=100):
+        self.tracker.seed = seed
+        tuning = self.tracker.tuning
+        bias = math.radians(tuning.biasDeg)*(self.tracker.noise()+self.tracker.noise())
+        track = self.lua.table_from(dict(id='T1',category='SAM',firstSeen=0,looks=[]),recursive=True)
+        for elapsed in range(0,duration+1,2):
+            north,east = (473447.77737524+220.97222222222*elapsed,202514.26340074) if mission else (
+                220*elapsed if radial else 0,0 if radial else 220*elapsed)
+            target_north,target_east = (512377.24042164,107388.74066074) if mission else (30*1852,0)
+            noise,sigma = self.tracker.measurementSigma(track)
+            angle = math.atan2(target_east-east,target_north-north)+bias+math.radians(noise)*self.tracker.noise()
+            self.tracker.observe(track,self.lua.table_from(dict(n=north,e=east,time=elapsed,angle=angle,
+                                                               sigma=math.radians(sigma))))
+            yield elapsed,track,self.tracker.summary(track,elapsed),(target_north,target_east)
+
+    def test_user_single_receiver_timing_envelopes_and_radial_plateau(self):
+        for mission in (False,True):
+            reached = {1:(4,10),2:(15,30),3:(60,150),4:(180,360)}
+            for seed in range(6):
+                first = {}
+                for elapsed,_,summary,_ in self.timed_route(17321+seed*7919,mission=mission,duration=360):
+                    for quality in reached:
+                        if summary.quality>=quality:
+                            first.setdefault(quality,elapsed)
+                    self.assertLess(summary.quality,5)
+                for quality,(minimum,maximum) in reached.items():
+                    self.assertIn(quality,first)
+                    self.assertGreaterEqual(first[quality],minimum)
+                    self.assertLessEqual(first[quality],maximum)
+        for elapsed,_,summary,_ in self.timed_route(17321,radial=True,duration=180):
+            self.assertIsNone(summary.northM)
+            self.assertLessEqual(summary.quality,1)
+
+    def test_fast_sampling_retains_long_baseline_and_bounded_history(self):
+        for elapsed,track,_,_ in self.timed_route(17321,duration=180):
+            self.assertLessEqual(len(track.looks),24)
+        self.assertEqual(track.looks[1].time,0)
+        self.assertEqual(track.looks[len(track.looks)].time,180)
+
+    def test_sensor_provenance_registry_is_bounded(self):
+        track=self.lua.table_from(dict(id='T1',category='SAM',looks=[]),recursive=True)
+        for index in range(10):
+            self.tracker.observe(track,self.lua.table_from(dict(n=0,e=index*2000,time=index*2,
+                angle=0,sigma=.01,sensor=f'peer-{index}',source='REMOTE')))
+            self.assertLessEqual(len(list(track.sensors.items())),4)
+
+    def test_single_receiver_q5_requires_prolonged_excellent_geometry(self):
+        track=self.lua.table_from(dict(id='T1',category='SAM',firstSeen=0,looks=[]),recursive=True)
+        for elapsed in range(0,903,2):
+            angle=elapsed*.011
+            north,east=20000*math.cos(angle),20000*math.sin(angle)
+            self.tracker.observe(track,self.lua.table_from(dict(n=north,e=east,time=elapsed,
+                angle=math.atan2(-east,-north),sigma=math.radians(.04))))
+            summary=self.tracker.summary(track,elapsed)
+            if elapsed<900:
+                self.assertLess(summary.quality,5)
+        self.assertEqual(summary.quality,5)
+        self.assertGreaterEqual(summary.geometry,60)
+        self.assertLess(summary.ellipse.majorM,100)
+
+    def test_early_fast_fixes_keep_covariance_coverage(self):
+        covered = total = 0
+        for seed in range(80):
+            for _,track,summary,truth in self.timed_route(17321+seed*7919,mission=True,duration=100):
+                if summary.quality<3:
+                    continue
+                fit = track.estimate
+                dn,de=fit.n-truth[0],fit.e-truth[1]
+                mahal=(fit.ee*dn*dn-2*fit.ne*dn*de+fit.nn*de*de)/(fit.nn*fit.ee-fit.ne**2)
+                covered += mahal<=5.991
+                total += 1
+                break
+        self.assertEqual(total,80)
+        self.assertGreaterEqual(covered/total,.94)
+
     def test_parallel_backward_and_outlier_bearings_cannot_create_precision(self):
         parallel = [dict(n=0, e=i*2000, angle=0, sigma=math.radians(.35), time=i*10) for i in range(5)]
         self.assertIsNone(self.fit(parallel))
@@ -137,9 +212,10 @@ class ESMTrackTests(unittest.TestCase):
         rng = random.Random(901)
         covered = 0
         for _ in range(160):
-            bias = rng.gauss(0, math.radians(math.sqrt(2)*.10))
-            looks = [dict(n=0,e=(i-6)*3000,time=i*10,sigma=math.radians(.35),
-                          angle=math.atan2(-(i-6)*3000,55000)+bias+rng.gauss(0,math.radians(.30)))
+            tuning = self.tracker.tuning
+            bias = rng.gauss(0, math.radians(math.sqrt(2)*tuning.biasDeg))
+            looks = [dict(n=0,e=(i-6)*3000,time=i*10,sigma=math.radians(tuning.sigmaDeg),
+                          angle=math.atan2(-(i-6)*3000,55000)+bias+rng.gauss(0,math.radians(tuning.noiseDeg)))
                      for i in range(13)]
             fit = self.fit(looks)
             self.assertIsNotNone(fit)
@@ -148,6 +224,103 @@ class ESMTrackTests(unittest.TestCase):
             covered += mahal <= 5.991
         self.assertGreaterEqual(covered/160, .94)
         self.assertAlmostEqual(self.tracker.wrap(math.radians(1-359)), math.radians(2))
+
+
+class CooperativeESMTests(unittest.TestCase):
+    def setUp(self):
+        fixture=radar_fixture.RadarJammingTests()
+        fixture.setUp()
+        self.lua=fixture.lua
+        self.tracker=self.lua.globals().tracker
+        self.lua.execute('state.xmit=false; peer.xmit=false; jet.z=-20000; wing.z=20000')
+
+    def step(self, elapsed):
+        self.lua.execute(f'jet.x={elapsed*220}; wing.x={elapsed*220}; sampleTracks({100+elapsed})')
+        return next(c for c in json.loads(self.lua.globals().snapshot())['contacts'] if c['name']=='Flap Lid')
+
+    def test_two_receivers_meet_user_envelopes_with_geometry_and_accuracy_gates(self):
+        windows={1:(3,6),2:(5,12),3:(15,35),4:(45,120),5:(90,240)}
+        first={}
+        for elapsed in range(0,181,2):
+            contact=self.step(elapsed)
+            summary=contact['track']
+            self.assertEqual(summary['source'],'FUSED')
+            self.assertEqual(summary['contributors'],2)
+            for quality in windows:
+                if summary['quality']>=quality:
+                    first.setdefault(quality,elapsed)
+            if summary['quality']<2:
+                self.assertNotIn('northM',contact)
+            if summary['quality']==5:
+                self.assertLess(summary['ellipse']['majorM'],100)
+        for quality,(minimum,maximum) in windows.items():
+            self.assertGreaterEqual(first[quality],minimum)
+            self.assertLessEqual(first[quality],maximum)
+        self.assertEqual(len(self.lua.globals().calls),0)
+
+    def test_close_receivers_poor_angles_and_other_flights_get_no_cooperative_boost(self):
+        for setup in ('jet.z=-2000; wing.z=2000',
+                      'a.x=150000; b.x=150000; c.x=150000',
+                      "wing.name='[EA-18G]2-1'; units[wing.name]=wing; testJammers[wing.name]=peer; testJammers['[EA-18G]1-2']=nil; peer.unitName=wing.name"):
+            with self.subTest(setup=setup):
+                self.setUp()
+                self.lua.execute(setup)
+                for elapsed in range(0,31,2):
+                    contact=self.step(elapsed)
+                self.assertEqual(contact['track']['source'],'LOCAL')
+                self.assertFalse(contact['track']['tdoa'])
+                self.assertLess(contact['track']['quality'],3)
+
+    def test_tdoa_refines_covariance_and_deduplication_preserves_counts(self):
+        for elapsed in range(0,31,2):
+            self.step(elapsed)
+        track=self.lua.eval("state.esm.tracks['Flap Lid']")
+        aoa=self.tracker.fit(track.looks)
+        fused=self.tracker.fit(track.looks,track.differences)
+        self.assertGreater(fused.tdoaCount,0)
+        self.assertLess(fused.nn+fused.ee,aoa.nn+aoa.ee)
+        count=len(track.looks)
+        seconds=track.cooperativeSeconds
+        timings=len(track.differences)
+        self.tracker.fuse(130)
+        self.assertEqual((len(track.looks),track.cooperativeSeconds,len(track.differences)),(count,seconds,timings))
+        self.assertLessEqual(timings,8)
+        for measurement in track.differences.values():
+            baseline=math.hypot(measurement.a.n-measurement.b.n,measurement.a.e-measurement.b.e)
+            self.assertLessEqual(abs(measurement.difference),baseline+3*measurement.sigma)
+
+    def test_lost_contributor_drops_precision_and_stale_timing_is_removed(self):
+        for elapsed in range(0,153,2):
+            self.step(elapsed)
+        self.assertEqual(self.step(154)['track']['quality'],5)
+        self.lua.execute('wing.pilot=nil')
+        for elapsed in range(156,193,2):
+            contact=self.step(elapsed)
+        self.assertEqual(contact['track']['source'],'LOCAL')
+        self.assertLessEqual(contact['track']['quality'],3)
+        self.assertFalse(contact['track']['tdoa'])
+        self.assertEqual(len(self.lua.eval("state.esm.tracks['Flap Lid'].differences")),0)
+
+    def test_cooperative_covariance_covers_seeded_position_and_clock_errors(self):
+        import random
+        rng=random.Random(310)
+        covered=0
+        for _ in range(160):
+            biases=[rng.gauss(0,math.radians(math.sqrt(2)*.005)) for _ in range(2)]
+            looks=[]
+            for north in range(20000,32001,1200):
+                for sensor,east in enumerate((-20000,20000)):
+                    looks.append(dict(n=north,e=east,angle=math.atan2(-east,55560-north)+biases[sensor]+
+                        rng.gauss(0,math.radians(.03)),sigma=math.radians(.04),time=north/220))
+            clock_bias=rng.gauss(0,10)
+            differences=[dict(a=dict(n=north,e=-20000),b=dict(n=north,e=20000),
+                              difference=clock_bias+rng.gauss(0,50),sigma=50) for north in range(29000,32200,400)]
+            fit=self.tracker.fit(self.lua.table_from(looks,recursive=True),self.lua.table_from(differences,recursive=True))
+            self.assertIsNotNone(fit)
+            dn,de=fit.n-55560,fit.e
+            mahal=(fit.ee*dn*dn-2*fit.ne*dn*de+fit.nn*de*de)/(fit.nn*fit.ee-fit.ne**2)
+            covered+=mahal<=5.991
+        self.assertGreaterEqual(covered/160,.94)
 
 
 class ESMGeometryTests(unittest.TestCase):

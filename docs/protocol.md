@@ -116,5 +116,14 @@ schema 1 from older missions.
 Filtered coordinate pages (page 1 and later), F10 markers, TARGETS, existing
 DLINK target records and waypoint snapshots retain their existing behaviour.
 The HSD uses its own estimated contact positions for datalink association lines
-and hides truth-only remote target symbols. This delivery provides local AoA
-tracking. Datalink observations and TDOA fusion are future work.
+and hides truth-only remote target symbols.
+
+Adapter 1.10 adds optional track fields `source` (LOCAL/FUSED), `contributors`
+(fresh receiver count) and boolean `tdoa` (accepted synthetic timing input in
+the current cooperative fit). These fields extend track schema 1. Server-side
+FLIGHT observation sharing uses current pilot, slot, coalition and receiver
+epochs. Original measurement times/positions are retained and duplicate sensor
+timestamps are rejected. Raw observations and timing measurements stay inside
+the mission sandbox. No RPC operation or allowlist change is needed. The HSD
+DL layer switch controls display visibility. ESM FLIGHT participation remains
+active with the panel hidden. Q5 remains informational for this delivery.

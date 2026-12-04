@@ -98,6 +98,7 @@ class RadarJammingTests(unittest.TestCase):
           function targets() return vrTargets('Alpha') end
           function snapshot() return vrMap('Alpha') end
           tracker=vrTracks
+          testJammers=AEA.jammers
           function sampleTracks(t) now=t; vrTracks.service(nil,t) end
           function command(action,value) return vrCommand('Alpha',action,value) end
           function dlink() return vrDlink('Bravo','FLIGHT') end

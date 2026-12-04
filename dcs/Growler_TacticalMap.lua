@@ -107,6 +107,9 @@ function map.trackText(marker,compact)
   if type(track)~='table' then return nil end
   local text=string.format('%s | Q%d | %s | AGE %ds',tostring(track.id),track.quality or 0,
     tostring(track.state or 'FRESH'),track.age or 0)
+  if track.source and not compact then
+    text=text..string.format(' | %s %d RX%s',track.source,track.contributors or 1,track.tdoa and ' + TDOA' or '')
+  end
   if marker.bearingOnly then return text..' | BEARING ONLY | RANGE UNKNOWN' end
   local ellipse=track.ellipse
   if type(ellipse)=='table' then

@@ -24,7 +24,10 @@ mission file. A two-second mission timer generates noisy bearings for emitting
 radars with LOS, independently of TX and UI requests. A bounded stationary fit
 produces estimated positions and covariance ellipses for the HSD. Sensor noise
 uses a private RNG. Current radar identities and type labels associate contacts.
-The tracker has no input to the effect backend. See [HSD tracks](TACTICAL-MAP.md#passive-local-tracks).
+The tracker has no input to the effect backend. Adapter 1.10 shares original
+observations between current same-coalition flight members and refines eligible
+two-receiver fits with synthetic TDOA. Source, geometry, usable observation
+duration and covariance govern quality. See [HSD tracks](TACTICAL-MAP.md#passive-local-tracks).
 
 ## Gameplay compatibility
 

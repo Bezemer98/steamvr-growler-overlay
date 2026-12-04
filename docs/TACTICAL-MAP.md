@@ -28,27 +28,49 @@ Hover for track ID, quality, observation age, estimated range and ellipse size.
 The bottom readout shows full major/minor diameters in kilometres. Expand
 centres on the estimate. Bearing-only contacts keep the aircraft view.
 
-The receiver runs with TX off and the panel closed. It samples every two mission
-seconds using synthetic 0.30-degree noise, a persistent 0.10-degree receiver
-bias and 0.10-degree path bias. These are gameplay calibration values.
+The receiver runs with TX off and the panel closed. Adapter 1.10 samples every
+two mission seconds. Synthetic bearing noise improves from 0.20 to 0.03 degrees
+as usable signal analysis accumulates, with a 12-second integration timescale.
+Persistent receiver and path bias are each 0.005 degrees. The estimator uses
+the corresponding 0.25-to-0.04-degree measurement sigma, a 0.010-degree bias
+uncertainty floor and a 25 m position floor. These are gameplay calibration values.
 Discovery uses the current hostile-emitter scan, LOS and 100 NM ceiling.
 The current radar identity/type mapping supplies association and labels.
 RF signature ambiguity and progressive emitter classification are future work.
 
 The stationary estimator receives only sensor positions, measured bearings,
-measurement times and angular errors. It requires a 1 km baseline and at least
-5 degrees of useful crossing angle, rejects backward/far intersections, uses
+measurement times and angular errors. It requires a 250 m baseline and at least
+0.5 degrees of useful crossing angle, rejects backward/far intersections, uses
 bounded pair consensus and weighted angular fitting, and includes correlation,
 residual and bias uncertainty. Repeated stationary samples refresh hearing
 without adding independent looks. Each aircraft retains at most 32 tracks,
 each with 24 independent looks over a 180-second window. Looks need at least
-10 seconds and 750 m of receiver movement between them.
+two seconds and 250 m of receiver movement between them. History thinning keeps
+the oldest/newest rays and removes crowded interior looks to preserve useful
+long baselines. Covariance caps the effective sample count at twelve.
 
-Q1 is bearing awareness or a broad fix. A semi-major radius of at most 10 km
-allows Q2. At most 3 km with three looks allows Q3. At most 500 m with six looks
-and 25-degree geometry allows Q4. Q5 awaits further independent-evidence
-calibration. These levels describe the tracker and have no gameplay authority
-in this delivery. Cooperative AoA and synthetic TDOA remain future work.
+Quality requires accumulated usable observations and sufficient accuracy.
+Local Q1/Q2/Q3/Q4 reference milestones are 6/20/90/240 seconds after the first
+observation. Cooperative reference milestones are 4/8/24/75 seconds, with Q5
+at 150 seconds when accuracy permits. First detection uses the two-second
+service. These lie within the user's supplied HTS timing ranges. Poor geometry,
+interrupted emissions or insufficient accuracy delay promotion. Semi-major
+radii of at most 10 km/3 km/500 m allow Q2/Q3/Q4. Q3 additionally needs three
+looks. Q4 needs six looks and 5-degree accepted geometry. Q5 needs a radius
+below 100 m, twelve looks and fresh evidence. A single receiver additionally
+needs fifteen minutes of usable observations and at least 60-degree geometry,
+making Q5 exceptional. These levels drive track information.
+
+Same-coalition live Growlers in the same parsed flight exchange original
+observations server-side. FLIGHT participation is active independently of HSD
+friendly-layer visibility. A track uses one qualified peer per service tick,
+requiring both aircraft to observe the same emitting radar, 15–60 NM receiver
+separation and 30–120-degree crossing geometry. The estimator receives noisy
+AoA and optional synthetic horizontal range differences for TDOA refinement.
+Timing noise is equivalent to 50 m range-difference sigma plus 10 m of
+persistent pair bias. Hover a track for LOCAL/FUSED, fresh contributor count
+and accepted TDOA use. [Timed Qt previews](../screenshots/track-speed/README.md)
+and [calibration evidence](evidence/track-speed-2026-12-04.md) document progression.
 
 Silence preserves the last estimate, ages the measurement and grows uncertainty.
 State becomes STALE after 15 seconds and DORMANT after 180 seconds. Tracks
@@ -57,8 +79,8 @@ Uncertainty also grows when hearing continues without a new baseline. Ships
 use higher process uncertainty. Sustained inconsistent bearings discard the
 stationary fix and rebuild. This is a conservative fallback for movement.
 Pilot, slot and coalition changes reset the receiver. Replacement radars receive
-new tracks. Datalink target lines terminate at local estimates and supply no
-extra geolocation evidence.
+new tracks. Original observations supply cooperative geolocation evidence.
+Datalink selection lines terminate at estimates and add no observations.
 
 Jamming probabilities and action eligibility continue to use the existing
 backend. EMITTERS coordinate pages, F10 markers and SEND TO JET continue to use
