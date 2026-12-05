@@ -29,10 +29,10 @@ The bottom readout shows full major/minor diameters in kilometres. Expand
 centres on the estimate. Bearing-only contacts keep the aircraft view.
 
 The receiver runs with TX off and the panel closed. Adapter 1.10 samples every
-two mission seconds. Synthetic bearing noise improves from 0.20 to 0.03 degrees
+two mission seconds. Adapter 1.11 synthetic bearing noise improves from 0.20 to 0.025 degrees
 as usable signal analysis accumulates, with a 12-second integration timescale.
 Persistent receiver and path bias are each 0.005 degrees. The estimator uses
-the corresponding 0.25-to-0.04-degree measurement sigma, a 0.010-degree bias
+the corresponding 0.25-to-0.035-degree measurement sigma, a 0.010-degree bias
 uncertainty floor and a 25 m position floor. These are gameplay calibration values.
 Discovery uses the current hostile-emitter scan, LOS and 100 NM ceiling.
 The current radar identity/type mapping supplies association and labels.
@@ -50,7 +50,7 @@ the oldest/newest rays and removes crowded interior looks to preserve useful
 long baselines. Covariance caps the effective sample count at twelve.
 
 Quality requires accumulated usable observations and sufficient accuracy.
-Local Q1/Q2/Q3/Q4 reference milestones are 6/20/90/240 seconds after the first
+Local Q1/Q2/Q3/Q4 reference milestones are 6/20/90/150 seconds after the first
 observation. Cooperative reference milestones are 4/8/24/75 seconds, with Q5
 at 150 seconds when accuracy permits. First detection uses the two-second
 service. These lie within the user's supplied HTS timing ranges. Poor geometry,
@@ -60,6 +60,23 @@ looks. Q4 needs six looks and 5-degree accepted geometry. Q5 needs a radius
 below 100 m, twelve looks and fresh evidence. A single receiver additionally
 needs fifteen minutes of usable observations and at least 60-degree geometry,
 making Q5 exceptional. These levels drive track information.
+
+### ESM flight guide
+
+Use **GUIDE OFF / GUIDE ON** beside MAP SET on HSD. It starts off and retains
+the preference within the DCS session. A purple dashed arrow suggests a 10 NM
+lateral baseline for the focused fresh track. Hover the toggle for the suggested
+grid heading. The guide uses the estimated line of sight, or the measured
+bearing before a fix exists, and favours the perpendicular direction requiring
+the smaller heading change. A small direction deadband reduces left/right
+flipping near a head-on course.
+
+This maximizes instantaneous bearing change for single-aircraft AoA geometry.
+It is a geometric advisory. Terrain, threats, airspace and cooperative formation
+planning are outside its calculation. It follows map rotation and clipping,
+and hides when track data is stale/unavailable or ownship is outside an expanded
+view. The toggle is a local display preference. [Generated guide previews](../screenshots/esm-guide/README.md)
+cover selection, heading-up, expansion, bearing-only, stale, dense and resized views.
 
 Same-coalition live Growlers in the same parsed flight exchange original
 observations server-side. FLIGHT participation is active independently of HSD

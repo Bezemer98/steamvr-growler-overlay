@@ -223,12 +223,70 @@ def render_track_progress(fixture, status, output):
     print(f'PASS: eleven local/cooperative track previews saved to {output}')
 
 
+def render_guide_views(fixture,status,output):
+    import copy
+    status={**status,'xmit':False,'jammedSams':fixture.lua.table_from([])}
+    snapshot=dict(version=2,trackVersion=1,available=True,unit=status['unit'],
+        ownship=dict(northM=0,eastM=0,headingDeg=35),total=1,omitted=0,
+        contacts=[dict(name='SA10-4',displayName='Big Bird',northM=25*1852,eastM=8*1852,selected=True,
+            track=dict(id='T1',quality=2,state='FRESH',age=0,
+                       ellipse=dict(majorM=9000,minorM=1800,headingDeg=20)))])
+    def update(data):
+        fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        fixture.update(status=status,tactical=data,targets=[dict(name=c['name'],displayName=c.get('displayName'),
+            selected=c.get('selected',False)) for c in data.get('contacts',[])],message='')
+    update(snapshot)
+    render(fixture,'MAP',output/'01-guide-off.png')
+    fixture.lua.execute("findButton('GUIDE OFF').click()")
+    render(fixture,'MAP',output/'02-guide-on.png')
+    fixture.lua.execute("findButton('N UP').click()")
+    render(fixture,'MAP',output/'03-heading-up.png')
+    fixture.lua.execute("findButton('DCNTR').click(); findButton('EXPAND x4').click(); findMapTarget('SA10-4').click()")
+    render(fixture,'MAP',output/'04-expanded-own-outside.png')
+    fixture.lua.execute("findButton('RETURN').click()")
+    bearing=copy.deepcopy(snapshot)
+    contact=bearing['contacts'][0]
+    contact.pop('northM'); contact.pop('eastM'); contact['track'].pop('ellipse')
+    contact['track'].update(quality=1,bearing=dict(northM=0,eastM=0,deg=20))
+    update(bearing)
+    render(fixture,'MAP',output/'05-bearing-only.png')
+    stale=copy.deepcopy(snapshot); stale['contacts'][0]['track'].update(state='STALE',age=45)
+    update(stale)
+    render(fixture,'MAP',output/'06-stale-guide-hidden.png')
+    dense=copy.deepcopy(snapshot)
+    dense['contacts']=[]; dense['total']=12
+    for i in range(12):
+        c=copy.deepcopy(snapshot['contacts'][0]); c.update(name=f'Radar {i:02}',
+            displayName='Experimental long emitter label' if i%3==0 else 'Big Bird',
+            northM=(12+i//4*9)*1852,eastM=(-24+i%4*16)*1852,selected=i<2)
+        c['track']['id']=f'T{i+1}'; dense['contacts'].append(c)
+    update(dense)
+    render(fixture,'MAP',output/'07-dense-guide.png')
+    fixture.lua.execute('window:setSize(396,720)')
+    render(fixture,'MAP',output/'08-small.png')
+    fixture.lua.execute('window:setSize(990,1080)')
+    render(fixture,'MAP',output/'09-large.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    update({**snapshot,'contacts':[],'total':0})
+    render(fixture,'MAP',output/'10-empty.png')
+    update(dict(available=False,message='Waiting for fresh tracks',contacts=[]))
+    render(fixture,'MAP',output/'11-disconnected.png')
+    links='\n'.join(f'- [{p.stem}]({p.name})' for p in sorted(output.glob('*.png')))
+    (output/'README.md').write_text('# ESM flight guide previews\n\n'
+        'Generated Qt layout previews from the native Lua widgets and synthetic track data. '
+        'The purple dashed arrow shows a lateral baseline for the focused fresh track. '
+        'Guide OFF is the default. Native DCS terrain and headset checks remain pending.\n\n'+links+'\n\n'
+        'Regenerate with `python docs/render_native_ui.py --esm-guide --output-dir screenshots/esm-guide`.\n',encoding='utf-8')
+    print(f'PASS: eleven flight guide previews saved to {output}')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
+    track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -245,7 +303,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.10',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.11',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
@@ -261,6 +319,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.esm_guide:
+        render_guide_views(fixture,status,output)
+        return
     if args.track_progress:
         render_track_progress(fixture,status,output)
         return

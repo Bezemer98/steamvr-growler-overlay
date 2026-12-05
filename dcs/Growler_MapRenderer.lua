@@ -1,6 +1,6 @@
 -- Native DCS widgets only. Avoid OverlayWidget's version-dependent draw API.
 local renderer = {}
-local colors={uncertainty='0xffcc75ff',dlink='0x42e9ffff',grid='0x344a57ff',muted='0x9aafbdff',own='0x59ccffff',focus='0x59ccffff',selected='0x50dfb0ff',
+local colors={guide='0xd3a4ffff',uncertainty='0xffcc75ff',dlink='0x42e9ffff',grid='0x344a57ff',muted='0x9aafbdff',own='0x59ccffff',focus='0x59ccffff',selected='0x50dfb0ff',
   jammed='0x50dfb0ff',burnthrough='0xff9ca4ff',eccm='0xffcc75ff',eccmdim='0x665a41ff',
   beam_eccm='0xffcc75ff',beam_eccmdim='0x665a41ff'}
 local function rounded(n) return math.floor(n+.5) end

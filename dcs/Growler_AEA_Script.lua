@@ -1894,7 +1894,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.10"
+local VR_MISSION_VERSION = "1.11"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2179,10 +2179,10 @@ if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServic
 -- Keep this in the deployed single-file mission script (Lua 5.1 sandbox).
 local vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24,
   -- HTS-style gameplay calibration. Values describe this synthetic receiver.
-  tuning={lookInterval=2,baselineM=250,crossingDeg=.5,noiseDeg=.03,biasDeg=.005,
-    sigmaDeg=.04,initialNoiseDeg=.20,initialSigmaDeg=.25,analysisSeconds=12,
+  tuning={lookInterval=2,baselineM=250,crossingDeg=.5,noiseDeg=.025,biasDeg=.005,
+    sigmaDeg=.035,initialNoiseDeg=.20,initialSigmaDeg=.25,analysisSeconds=12,
     biasFloorDeg=.01,positionFloorM=25,effectiveLooks=12,precisionGeometryDeg=5,
-    localTimes={6,20,90,240,900},cooperativeTimes={4,8,24,75,150},
+    localTimes={6,20,90,150,900},cooperativeTimes={4,8,24,75,150},
     tdoa=true,tdoaSigmaM=50,tdoaBiasM=10}}
 function vrTracks.random()
   -- Private RNG: passive sensing must never consume gameplay's random rolls.

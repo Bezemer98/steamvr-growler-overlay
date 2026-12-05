@@ -135,7 +135,7 @@ class ESMTrackTests(unittest.TestCase):
 
     def test_user_single_receiver_timing_envelopes_and_radial_plateau(self):
         for mission in (False,True):
-            reached = {1:(4,10),2:(15,30),3:(60,150),4:(180,360)}
+            reached = {1:(4,10),2:(15,30),3:(60,150),4:(120,180)}
             for seed in range(6):
                 first = {}
                 for elapsed,_,summary,_ in self.timed_route(17321+seed*7919,mission=mission,duration=360):
@@ -297,7 +297,7 @@ class CooperativeESMTests(unittest.TestCase):
         for elapsed in range(156,193,2):
             contact=self.step(elapsed)
         self.assertEqual(contact['track']['source'],'LOCAL')
-        self.assertLessEqual(contact['track']['quality'],3)
+        self.assertLessEqual(contact['track']['quality'],4)
         self.assertFalse(contact['track']['tdoa'])
         self.assertEqual(len(self.lua.eval("state.esm.tracks['Flap Lid'].differences")),0)
 
@@ -327,6 +327,39 @@ class ESMGeometryTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.map = self.lua.execute(Path('dcs/Growler_TacticalMap.lua').read_text())
+
+    def test_guide_chooses_lateral_baseline_and_hides_for_stale_tracks(self):
+        own=self.lua.table_from(dict(northM=0,eastM=0,headingDeg=90))
+        contact=self.lua.table_from(dict(name='Radar',northM=18520,eastM=0,
+            track=dict(state='FRESH',age=0)),recursive=True)
+        self.assertAlmostEqual(self.map.triangulationGuide(own,contact).headingDeg,90)
+        own.headingDeg=270
+        self.assertAlmostEqual(self.map.triangulationGuide(own,contact).headingDeg,270)
+        contact.track.state='STALE'
+        self.assertIsNone(self.map.triangulationGuide(own,contact))
+        contact.track.state='FRESH'; contact.northM=None; contact.eastM=None
+        contact.track.bearing=self.lua.table_from(dict(deg=90))
+        own.headingDeg=0
+        self.assertAlmostEqual(self.map.triangulationGuide(own,contact).headingDeg,0)
+
+    def test_guide_projection_toggle_clipping_and_budget(self):
+        contact=dict(name='Radar',northM=18520,eastM=0,selected=True,
+            track=dict(id='T1',quality=2,state='FRESH',age=0,ellipse=dict(majorM=9000,minorM=1000,headingDeg=0)))
+        snapshot=self.snapshot([contact])
+        disabled=self.map.scene(snapshot,5,'Radar')
+        self.assertFalse(any(l.role=='guide' for l in disabled.lines.values()))
+        for heading_up in (False,True):
+            scene=self.map.scene(snapshot,5,'Radar',None,0,None,None,None,'ALL',heading_up,True)
+            self.assertIsNotNone(scene.guide)
+            self.assertLessEqual(len(scene.lines),320)
+            lines=[l for l in scene.lines.values() if l.role=='guide']
+            self.assertGreater(len(lines),0)
+            for line in lines:
+                self.assertTrue(all(16-1e-6<=x<=604+1e-6 for x in (line.x1,line.x2)))
+                self.assertTrue(all(18-1e-6<=y<=444+1e-6 for y in (line.y1,line.y2)))
+        expanded=self.map.scene(snapshot,5,'Radar','Radar',0,None,None,None,'ALL',False,True)
+        self.assertTrue(expanded.ownOutside)
+        self.assertFalse(any(l.role=='guide' for l in expanded.lines.values()))
 
     def snapshot(self, contacts):
         return self.lua.table_from(dict(available=True,trackVersion=1,version=2,

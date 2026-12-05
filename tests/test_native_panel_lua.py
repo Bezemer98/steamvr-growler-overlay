@@ -7,6 +7,24 @@ from lupa.lua51 import LuaRuntime
 
 
 class NativePanelLuaTests(unittest.TestCase):
+    def test_esm_guide_toggle_is_local_and_tracks_freshness(self):
+        contact=dict(name='Radar',northM=18520,eastM=0,selected=True,
+            track=dict(id='T1',quality=2,state='FRESH',age=0))
+        snapshot=dict(version=2,trackVersion=1,available=True,
+            ownship=dict(northM=0,eastM=0,headingDeg=90),contacts=[contact])
+        self.update(tactical=snapshot,targets=[dict(name='Radar',selected=True)])
+        self.lua.execute('window.hotkey()')
+        before=len(self.requests)
+        self.lua.execute("findButton('GUIDE OFF').click()")
+        self.assertEqual(len(self.requests),before)
+        self.assertTrue(any(w['_mapLineRole']=='guide' and w['visible'] for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('GUIDE ON').click()")
+        self.assertFalse(any(w['_mapLineRole']=='guide' and w['visible'] for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('GUIDE OFF').click(); now=now+.3; hook.onSimulationFrame()")
+        contact['track']['state']='STALE'
+        self.update(tactical=snapshot,targets=[dict(name='Radar',selected=True)])
+        self.assertFalse(any(w['_mapLineRole']=='guide' and w['visible'] for _,w in self.lua.globals().widgets.items()))
+
     def test_bearing_track_pick_expand_and_silent_selection_use_normal_hsd_controls(self):
         contact = dict(name='Radar', displayName='Big Bird', selected=False,
             track=dict(id='T1',quality=1,state='FRESH',age=0,

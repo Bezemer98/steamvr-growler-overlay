@@ -136,7 +136,20 @@ local function clipCircle(x,y,dx,dy,radius)
   if first<last then return first,last end
 end
 
-function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter,decentered)
+-- Choose the lateral baseline with the smaller heading change. The estimate
+-- supplies a current LOS. Bearing-only tracks retain their measured direction.
+function map.triangulationGuide(own,contact)
+  if not point(own) or type(contact)~='table' or type(contact.track)~='table' then return nil end
+  local track=contact.track
+  if track.state~='FRESH' or (track.age or 0)>15 then return nil end
+  local bearing=point(contact) and map.bearing(own,contact) or (track.bearing and track.bearing.deg)
+  if not finite(bearing) then return nil end
+  local heading=(bearing+90)%360
+  if finite(own.headingDeg) and math.cos(math.rad(heading-own.headingDeg))<-.15 then heading=(heading+180)%360 end
+  return {headingDeg=heading,lengthNm=10,name=contact.name,displayName=contact.displayName or contact.name}
+end
+
+function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter,decentered,guideEnabled)
   declutter=declutter or 'ALL'
   local scene={available=false,lines={},labels={},markers={},message='Waiting for HSD positions',
                x=map.x,y=map.y,width=map.width,height=map.height}
@@ -203,7 +216,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local target=role=='own' and ownLines or scene.lines
     target[#target+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role or 'grid',
       width=(role=='own' or role=='eccm' or role=='eccmdim' or role=='jammed'
-        or role=='burnthrough' or role=='beam_eccm' or role=='beam_eccmdim') and 2 or 1}
+        or role=='burnthrough' or role=='beam_eccm' or role=='beam_eccmdim' or role=='guide') and 2 or 1}
   end
   local function label(text,x,y,role,width)
     local item={text=text,x=x,y=y,role=role or 'muted',width=width}
@@ -373,6 +386,36 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
   end
   focused=focused or scene.markers[1]
   scene.focused=focused
+  if guideEnabled and focused and not ownOutside then
+    scene.guide=map.triangulationGuide(own,focused)
+    if scene.guide then
+      local angle=math.rad(scene.guide.headingDeg)
+      local destination={northM=own.northM+18520*math.cos(angle),eastM=own.eastM+18520*math.sin(angle)}
+      local x,y=rawProject(own)
+      local tx,ty=rawProject(destination)
+      local dx,dy=tx-x,ty-y
+      local first,last
+      if scene.expanded then first,last=clipCircle(x-cx,y-cy,dx,dy,r)
+      else first,last=clipPlot(x,y,dx,dy) end
+      if first then
+        for segment=0,7 do
+          local a=first+(last-first)*(segment+.10)/8
+          local b=first+(last-first)*(segment+.72)/8
+          line(x+dx*a,y+dy*a,x+dx*b,y+dy*b,'guide')
+        end
+        local ex,ey=x+dx*last,y+dy*last
+        local length=math.sqrt(dx*dx+dy*dy)
+        local ux,uy=dx/length,dy/length
+        for _,sign in ipairs({-1,1}) do
+          local ax,ay=ex-ux*8+sign*uy*5,ey-uy*8-sign*ux*5
+          local a,b
+          if scene.expanded then a,b=clipCircle(ex-cx,ey-cy,ax-ex,ay-ey,r)
+          else a,b=clipPlot(ex,ey,ax-ex,ay-ey) end
+          if a then line(ex+(ax-ex)*a,ey+(ay-ey)*a,ex+(ax-ex)*b,ey+(ay-ey)*b,'guide') end
+        end
+      end
+    end
+  end
   -- Place names after all symbols so text never masks a neighboring pick box.
   local labels,priority={},{}
   for i,marker in ipairs(scene.markers) do marker.index=i; priority[#priority+1]=marker end
