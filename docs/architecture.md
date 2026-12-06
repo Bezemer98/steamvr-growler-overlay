@@ -33,6 +33,12 @@ Collection modes enforce fixed track capacities and analysis rates, while raw
 detection remains on the two-second sensor service. Cooperative requests and
 accepted participation share two TDOA slots per aircraft and are bound to live receiver/emitter identities. The
 server remains authoritative. See [ESM controls](ESM-SETTINGS.md).
+Adapter 1.16 adds receiver-scoped bounded event history and stable objectives,
+owned-request completion/release, immutable estimated fix snapshots and measured
+cooperative steering. Alert generation continues with the panel hidden. The
+native relay optionally plays a local asynchronous chime; reconnect/context
+changes establish a new notification baseline. These features have no input to
+jamming, heat, missile logic or cockpit transfer eligibility.
 
 ## Gameplay compatibility
 

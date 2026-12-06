@@ -142,9 +142,16 @@ local actionValues = {
   esm_share="OFF FLIGHT",
   esm_fix="REQUEST CANCEL",esm_sector="ALL FORWARD SELECTED",esm_heading="LEFT RIGHT TRACK",
   esm_memory="AUTO HOLD DROP",
+  esm_alerts="OFF FOCUSED ALL",esm_sound="OFF ON",esm_auto_release="OFF ON",
 }
 local function validAction(action, value)
-  if action=="esm_page" then return value=="1" or value=="2" or value=="3" or value=="4" end
+  if action=="esm_events" then return value:match("^[0-8]$")~=nil end
+  if action=="esm_tdoa_finish" or action=="esm_tdoa_auto" then
+    local id,choice=value:match("^(R%d+):([A-Z]+)$")
+    return #value<=24 and id~=nil and (action=="esm_tdoa_finish" and (choice=="HOLD" or choice=="RELEASE") or
+      action=="esm_tdoa_auto" and (choice=="ON" or choice=="OFF"))
+  end
+  if action=="esm_page" then return value:match("^[1-8]$")~=nil end
   if action=="esm_focus1" or action=="esm_focus2" or action=="esm_tdoa1" or action=="esm_tdoa2" or action=="esm_focus" then
     if value=="NONE" or value=="CURRENT" then return action~="esm_focus" end
     if #value<=12 and value:match("^T%d+$") then return true end
@@ -202,7 +209,7 @@ local function dispatchRequest(client, state, fields, now)
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"esmSettingsTransportVersion":3,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    local prefix = '{"esmSettingsTransportVersion":4,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
     prefix = prefix .. '"commandContext":"' .. context .. '",'
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
       .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"

@@ -1,7 +1,7 @@
 # One-client TDOA mission
 
 Use `missions/Marianas Growler Solo TDOA Test.miz` from branch `Tracks`.
-Adapter **1.15** and the current server hook, relay and native panel are required.
+Adapter **1.16** and the current server hook, relay and native panel are required.
 The mission has one human test pilot in **[EA-18G]1-1** and a stock F-16C AI
 receiver named **[EA-18G]1-4**. The second existing client slot can stay empty.
 The CJS Growler requirement for the human slot is preserved from the template.
@@ -39,7 +39,7 @@ with the repository installer:
 ```
 
 Select this separate mission in the dedicated server UI and start/reload it.
-Verify the server log reports adapter **1.15** loaded and the mission API
+Verify the server log reports adapter **1.16** loaded and the mission API
 round-trip check succeeds. On the pilot PC, run **autoinstall.bat** after pulling,
 then start DCS normally and join. Installer success alone does not establish
 which embedded Lua the running mission loaded.
@@ -47,6 +47,34 @@ which embedded Lua the running mission loaded.
 No installed mission or running process was changed while building this file.
 To roll back, select the previous mission and use the installer's matching
 hook/source backups if reverting the adapter too.
+
+## ESM workflow checks (adapter 1.16)
+
+1. In ESM OPTIONS leave alerts at FOCUSED & TDOA and auto release OFF. Select
+   Q3 or Q4 in SETUP before requesting a fix. Each request captures that goal.
+2. Fly the useful baseline with a TDOA target selected. After six seconds of
+   stable goal quality, expect a unit-specific FIX READY message even with the
+   panel closed. Open TDOA: OBJECTIVE MET should offer HOLD TDOA / RELEASE and
+   show live quality separately from the captured goal and completion time.
+3. HOLD retains the slots within the original five-minute lifetime. RELEASE
+   frees the matching simulated partner slot. The last completed estimated
+   coordinates/ellipse remain as a timestamped snapshot; live quality can fall.
+4. Repeat with new-request AUTO RELEASE ON, or turn the owned request's policy
+   on before completion. Both matching slots should clear at completion.
+5. In EVENTS, inspect NEW EMITTER, FIX READY and the earlier silent/reacquired
+   transitions. Dropping/replacing a track makes historical rows informational;
+   selecting an unavailable old track should reject safely.
+6. Temporarily disable the simulated partner. Expect cooperative advice to
+   become LOCAL BASELINE. Poor live separation/crossing should produce specific
+   guidance once it has persisted; GUIDE OFF hides the helper without disabling
+   collection. Partner loss alone does not mean the emitting radar is silent.
+7. Optionally enable CHIME on VR PC and verify the intended headset/default
+   audio output. Reopen the panel/rejoin: an old fix should not play again.
+
+The simulated receiver cannot prove two-client isolation or network behaviour.
+Actual two-client request ownership, reconnect/slot changes, native cursor and
+headset audio/readability need separate live validation. The repository mission
+is refreshed; installed Saved Games mission copies are not updated by Git pull.
 
 ## Flight conditions
 

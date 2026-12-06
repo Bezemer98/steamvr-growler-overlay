@@ -20,6 +20,7 @@ from .settings import load_settings
 from .hotas import Controllers, binding_path, load_binding
 from .jet_transfer import JetTransfer
 from .session_transport import SessionChannel
+from .esm_notifications import ESMNotifications
 
 LOG = logging.getLogger(__name__)
 
@@ -42,7 +43,9 @@ VALUES = {
 
     "esm_fix": {"REQUEST", "CANCEL"}, "esm_sector": {"ALL", "FORWARD", "SELECTED"},
     "esm_heading": {"LEFT", "RIGHT", "TRACK"}, "esm_memory": {"AUTO", "HOLD", "DROP"},
-    "esm_reset": {""}, "esm_page": {"1", "2", "3", "4"},
+    "esm_reset": {""}, "esm_page": set("12345678"),
+    "esm_alerts": {"OFF", "FOCUSED", "ALL"}, "esm_sound": {"OFF", "ON"},
+    "esm_auto_release": {"OFF", "ON"}, "esm_events": set("012345678"),
 }
 
 
@@ -53,6 +56,7 @@ class NativePanelRelay:
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise ValueError("Invalid native-panel key; rerun scripts/install-native-panel.ps1")
         self.worker, self.token = worker, token
+        self.esm_notifications = ESMNotifications()
         self.session_channel = session_channel
         self._controllers = None
         self._hotas_binding = None
@@ -122,6 +126,7 @@ class NativePanelRelay:
             self.connected = connected
             self.message = detail
             if not connected:
+                self.esm_notifications.reset()
                 self._manual_requested = False
                 self.jet.cancel()
                 self.status, self.targets = {}, []
@@ -152,6 +157,7 @@ class NativePanelRelay:
             elif status.get("ewDatalink") is not True or not status.get("ready"):
                 self._dlink = {}
             self.status = status
+            self.esm_notifications.update(status)
             self._state_time = time.monotonic()
             if status.get('targetingMode') == 'MANUAL':
                 self._manual_requested = False
@@ -298,12 +304,21 @@ class NativePanelRelay:
                             esm = self.status.get("esm", {})
                             choices = esm.get("options", []) if isinstance(esm, dict) else []
                             valid = valid or any(t.get("id") == value for t in choices)
+                            if action == "esm_focus":
+                                valid = valid or any(isinstance(e, list) and len(e) == 8 and e[3] == value
+                                                     for e in esm.get("events", []))
                             if action != "esm_focus" and value in {"NONE", "CURRENT"}:
                                 valid = True
                         if action == "esm_watch_set":
                             parts = value.split(",") if value else []
                             valid = len(value) <= 160 and len(parts) <= 8 and all(
                                 p.startswith("T") and p[1:].isascii() and p[1:].isdigit() for p in parts)
+                        if action in {"esm_tdoa_finish", "esm_tdoa_auto"}:
+                            request_id, sep, choice = value.partition(":")
+                            jobs = self.status.get("esm", {}).get("tdoaSlots", [])
+                            valid = (len(value) <= 24 and sep == ":" and
+                                     choice in ({"HOLD", "RELEASE"} if action == "esm_tdoa_finish" else {"ON", "OFF"}) and
+                                     any(j.get("kind") == "OWN" and j.get("requestId") == request_id for j in jobs))
                         if action in {"esm_accept", "esm_decline"}:
                             esm = self.status.get("esm")
                             incoming = esm.get("incoming") if isinstance(esm, dict) else None
@@ -311,8 +326,8 @@ class NativePanelRelay:
                             valid = bool(incoming.get("id") == value and value.startswith("R")
                                          and value[1:].isascii() and value[1:].isdigit() and len(value) <= 12)
                         if action.startswith("esm_"):
-                            valid = bool(valid and self.status.get("esmSettingsVersion") == 3
-                                         and self.status.get("esmSettingsTransportVersion") == 3)
+                            valid = bool(valid and self.status.get("esmSettingsVersion") == 4
+                                         and self.status.get("esmSettingsTransportVersion") == 4)
                         if action == 'xmit' and value == 'ON' and self.status.get('targetingMode') != 'MANUAL':
                             valid = False
                     accepted = bool(command_ready and valid and (self.worker.submit(action, value, context)

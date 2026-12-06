@@ -128,10 +128,10 @@ the mission sandbox. No RPC operation or allowlist change is needed. The HSD
 DL layer switch controls display visibility. ESM FLIGHT participation remains
 active with the panel hidden. Q5 remains informational for this delivery.
 
-## ESM settings (adapter 1.15)
+## ESM settings (adapter 1.16)
 
-STATUS advertises `esmSettingsVersion=3`; the server hook adds
-`esmSettingsTransportVersion=3`. Native controls and relay submissions require
+STATUS advertises `esmSettingsVersion=4`; the server hook adds
+`esmSettingsTransportVersion=4`. Native controls and relay submissions require
 both. Session protocol v1 and track schema 1 are unchanged.
 
 `esm` includes task, plan, goal, sharing, sector/heading, watchlist labels and
@@ -142,9 +142,9 @@ ellipse heading. `focusSlots` has two local opaque track IDs or NONE.
 request ID, status and optional `sharedBy` requester callsign. `tdoaUsed` counts own and partner jobs against the same
 limit of two. Automatic AoA sharing does not imply timing participation.
 
-`options` returns at most eight current track choices, with ID, bounded label,
+`options` returns at most four current track choices, with ID, bounded label,
 quality, radar-type family representative and watch state. `choicesPage` and
-`choicesTotal` describe up to four pages, keeping STATUS below 3800 bytes.
+`choicesTotal` describe up to eight pages, keeping STATUS below 3800 bytes.
 
 | SET action | Values |
 | --- | --- |
@@ -153,7 +153,7 @@ quality, radar-type family representative and watch state. `choicesPage` and
 | `esm_focus` | Local track ID, NEXT, PREVIOUS, CLEAR |
 | `esm_focus1`, `esm_focus2` | Local track ID, CURRENT, NONE |
 | `esm_tdoa1`, `esm_tdoa2` | Local track ID, CURRENT, NONE |
-| `esm_page` | 1–4 |
+| `esm_page` | 1–8 |
 | `esm_goal` | Q3, Q4 |
 | `esm_watch_set` | Up to eight distinct radar-type representative track IDs separated by commas; empty clears. Atomic update also selects CUSTOM. |
 | `esm_watch` | ADD, REMOVE, CLEAR (F10 shortcuts) |
@@ -164,6 +164,38 @@ quality, radar-type family representative and watch state. `choicesPage` and
 | `esm_heading` | LEFT, RIGHT, TRACK |
 | `esm_memory` | AUTO, HOLD, DROP |
 | `esm_reset` | Empty |
+| `esm_events` | 0 returns normal choices; 1–8 return that event-history page instead of choices |
+| `esm_alerts` | OFF, FOCUSED, ALL |
+| `esm_sound` | OFF, ON; optional client chime |
+| `esm_auto_release` | OFF, ON; default for new requests only |
+| `esm_tdoa_finish` | Current owned request ID followed by :HOLD or :RELEASE; HOLD requires completion |
+| `esm_tdoa_auto` | Current owned request ID followed by :ON or :OFF |
+
+Capability v4 adds `alerts`, `sound`, `autoRelease`, `missionTime`, `eventEpoch`,
+`eventLast`, `eventPage` and `eventTotal`. A bounded 32-event history is kept
+mission-side per receiver identity. Pages contain at most four `events` tuples:
+`[sequence, missionSeconds, kind, localTrackId, label, objectiveQuality,
+ellipseMajorRadiusM, ellipseMinorRadiusM]`. Missing quality/radii are zero;
+labels are at most 24 UTF-8 bytes. `notification` is the latest eligible FIX_READY
+tuple. The first client snapshot is a baseline; only new sequences at most eight
+mission seconds old can chime or produce a panel notice. Unit-specific DCS text
+is emitted at generation time, independently of polling. `eventsOmitted` and
+`optionsOmitted` report additional trimming when the STATUS budget requires it.
+
+TDOA slots additionally carry captured `goal`, `autoRelease`, `expiresIn`,
+`liveQuality`, optional `completed` mission time and `holding`. Six continuous
+seconds meeting the goal are required. Completion uses the requester's track;
+borrowers cannot complete/close another pilot's request or change its policy.
+Release immediately removes matching PARTNER jobs, retaining independent OWN
+requests. `completedFix` is the latest immutable estimated snapshot, with track
+ID, label, request ID, goal, time, estimated grid/lat/lon and ellipse radii.
+It is not the live track and is not an input to jamming or SEND TO JET.
+
+Selected `focus.guidance` exposes measured separation/crossing and a limiting
+status, with optional steering heading. MAP contacts carry only the compact
+`guidance.status` and optional `headingDeg`. Recommendations are generated from
+observations and estimated positions, with four-second status and six-second
+heading persistence. No enemy truth positions are added to the protocol.
 
 The mission validates local track IDs, duplicate selections, freshness, request
 identity/lifetime, actor identity and partner capacity. Requests expire after
@@ -177,6 +209,6 @@ MAP track schema 1 additionally carries optional `tdoaRole` (OWN/PARTNER)
 and `sharedBy` metadata for reserved slots. Existing `tdoa` still means fresh
 accepted timing in the fit, not merely a reservation. Labels are derived on the
 server, stripped of control characters and bounded to 24 UTF-8 bytes without
-cutting a character. They never serve as command identities. Version 3 is
-required for the updated category selector on both producer and transport;
+cutting a character. They never serve as command identities. Version 4 is
+required for current ESM controls on both producer and transport;
 session protocol v1 and numeric track schema 1 remain unchanged.

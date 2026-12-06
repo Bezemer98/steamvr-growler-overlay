@@ -67,7 +67,7 @@ class SessionHookTests(unittest.TestCase):
         self.request(2,1,generation,1,'STATUS','','','')
         self.flush()
         status=json.loads(self.g.offers[2][5])
-        self.assertEqual(status['esmSettingsTransportVersion'],3)
+        self.assertEqual(status['esmSettingsTransportVersion'],4)
         context=status['commandContext']
         self.lua.execute('''sandbox.GROWLER_AEA_VR_API.command=function(player,action,value,unit)
           calls[#calls+1]={player=player,action=action,value=value,unit=unit}
@@ -76,7 +76,9 @@ class SessionHookTests(unittest.TestCase):
         operations=[('esm_task','FOCUS'),('esm_plan','CUSTOM'),('esm_focus','NEXT'),('esm_goal','Q3'),
                     ('esm_watch','ADD'),('esm_share','OFF'),('esm_focus1','CURRENT'),('esm_tdoa1','CURRENT'),
                     ('esm_fix','REQUEST'),('esm_sector','SELECTED'),('esm_heading','TRACK'),
-                    ('esm_memory','HOLD'),('esm_accept','R7'),('esm_decline','R7'),('esm_reset','')]
+                    ('esm_memory','HOLD'),('esm_accept','R7'),('esm_decline','R7'),('esm_reset',''),
+                    ('esm_alerts','FOCUSED'),('esm_sound','ON'),('esm_auto_release','OFF'),
+                    ('esm_events','8'),('esm_tdoa_finish','R7:HOLD'),('esm_tdoa_auto','R7:ON')]
         for sequence,(action,value) in enumerate(operations,2):
             self.g.now+=.25
             self.request(2,1,generation,sequence,'SET',action,value,context)
@@ -86,7 +88,8 @@ class SessionHookTests(unittest.TestCase):
             self.assertEqual((call.player,call.unit,call.action,call.value),('Alpha','Growler-123',action,value))
         before=len(self.g.calls)
         for sequence,(action,value) in enumerate([('esm_share','GLOBAL'),('esm_goal','Q5'),
-                ('esm_accept','R7);error("injected")'),('esm_memory','DELETE_ALL')],20):
+                ('esm_accept','R7);error("injected")'),('esm_memory','DELETE_ALL'),
+                ('esm_events','9'),('esm_tdoa_finish','R7:DELETE'),('esm_tdoa_auto','R7:HOLD')],40):
             self.g.now+=.25
             self.request(2,1,generation,sequence,'SET',action,value,context)
             self.flush()

@@ -60,6 +60,16 @@ class NativeRelayTests(unittest.TestCase):
         self.assertEqual(state['targets'][0]['name'], 'SA-10 Group')
         self.worker.submit.assert_not_called()
 
+    def test_esm_history_selection_and_completion_only_accept_current_reported_ids(self):
+        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=4,
+            esmSettingsTransportVersion=4,esm=dict(events=[[1,110,'REACQUIRED','T7','Radar',0,0,0]],
+                tdoaSlots=[dict(kind='OWN',requestId='R9')],options=[])))
+        self.assertTrue(self.call(id=1,kind='set',action='esm_focus',value='T7')['accepted'])
+        self.assertFalse(self.call(id=2,kind='set',action='esm_focus',value='T8')['accepted'])
+        self.assertTrue(self.call(id=3,kind='set',action='esm_tdoa_finish',value='R9:RELEASE')['accepted'])
+        self.assertFalse(self.call(id=4,kind='set',action='esm_tdoa_finish',value='R8:RELEASE')['accepted'])
+        self.assertFalse(self.call(id=5,kind='set',action='esm_tdoa_auto',value='R9:INVALID')['accepted'])
+
     def test_jet_pilot_identity_comes_from_server_status_not_widget_request(self):
         self.relay.status_received(dict(ready=True,unit='Hornet',player='Pilot Alpha',waypointExport=True))
         reply=self.call(kind='jet_send',value=['SA-10 Group'],waypoint_start=51,player='Forged pilot')
@@ -100,8 +110,8 @@ class NativeRelayTests(unittest.TestCase):
 
     def test_esm_requires_capabilities_and_accepts_only_current_request(self):
         self.assertFalse(self.call(kind='set',action='esm_task',value='FOCUS')['accepted'])
-        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=3,
-            esmSettingsTransportVersion=3,esm=dict(incoming=dict(id='R7'))))
+        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=4,
+            esmSettingsTransportVersion=4,esm=dict(incoming=dict(id='R7'))))
         self.assertTrue(self.call(id=2,kind='set',action='esm_task',value='FOCUS')['accepted'])
         self.assertFalse(self.call(id=3,kind='set',action='esm_accept',value='R6')['accepted'])
         self.assertTrue(self.call(id=4,kind='set',action='esm_accept',value='R7')['accepted'])

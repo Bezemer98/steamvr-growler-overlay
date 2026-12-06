@@ -80,7 +80,9 @@ transfer has stopped or finished. Closing and reopening the panel retains the
 warning while entry is running. This warning does not lock cockpit input.
 Resetting jammer settings requires a second click within five seconds.
 The [ESM settings tab](ESM-SETTINGS.md) has SETUP and STATUS
-views with paged dropdown selectors. Its focus selection is separate from jammer picks. ESM FLIGHT sharing
+views with paged dropdown selectors, plus TDOA completion, EVENTS history and
+OPTIONS for fix alerts, optional chime and new-request auto release. Its focus
+selection is separate from jammer picks. ESM FLIGHT sharing
 controls actual observation exchange; the HSD DL selector controls display.
 Update the server hook, embedded mission adapter and clients together for ESM
 settings. Unsupported servers show an update message with disabled controls.

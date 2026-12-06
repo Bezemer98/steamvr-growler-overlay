@@ -298,7 +298,7 @@ def render_esm_settings(fixture, status, output):
     command('esm_tdoa1',target); command('esm_tdoa2',other)
     server.lua.execute('for t=2,90,2 do jet.x=t*220; wing.x=t*220; sampleTracks(100+t) end')
     def update(overrides=None,pilot='Alpha'):
-        current={**status,**json.loads(api.status(pilot)),'esmSettingsTransportVersion':3}
+        current={**status,**json.loads(api.status(pilot)),'esmSettingsTransportVersion':4}
         if overrides: current.update(overrides)
         fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
         fixture.update(status=current,targets=[],message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map(pilot)))
@@ -338,6 +338,38 @@ def render_esm_settings(fixture, status, output):
     fixture.lua.execute('window:setSize(660,720)')
     view('SETUP','30-esm-threat-categories.png'); open_drop('esm_plan'); save('31-esm-threat-dropdown.png')
     fixture.lua.execute("findButton('CANCEL').click()")
+    # Exercise completion and alerts through actual mission requests and samples.
+    command('esm_task','BALANCED'); command('esm_goal','Q4'); command('esm_events','0')
+    update(pilot='Alpha')
+    command('esm_tdoa1',target)
+    server.lua.execute('jet.z=-20000; wing.z=20000')
+    for t in range(276,400,2):
+        server.lua.execute(f'jet.x={(t-276)*220}; wing.x=jet.x; sampleTracks({t})')
+        if server.lua.eval('state.esm.jobs[1] and state.esm.jobs[1].completed~=nil'): break
+    assert server.lua.eval('state.esm.jobs[1].completed~=nil'),'Completion preview never reached Q4'
+    update(); view('TDOA','32-esm-tdoa-complete.png')
+    save('35-esm-fix-ready.png')
+    update(pilot='Bravo'); view('TDOA','41-esm-shared-completion.png')
+    request=server.lua.eval('state.esm.jobs[1].id')
+    command('esm_tdoa_finish',request+':HOLD')
+    update(); view('TDOA','42-esm-holding-tdoa.png')
+    command('esm_events','1'); update(); view('EVENTS','33-esm-events.png')
+    fixture.lua.execute('window:setSize(396,720)'); save('37-esm-events-small.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    command('esm_events','0'); update(); view('OPTIONS','34-esm-options.png')
+    fixture.lua.execute("findButton('TDOA').click()")
+    fixture.lua.execute('window:setSize(396,720)'); save('38-esm-tdoa-small.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    fixture.lua.execute("findButton('HSD').click()")
+    if fixture.lua.eval("findButton('GUIDE OFF')~=nil"):
+        fixture.lua.execute("findButton('GUIDE OFF').click()")
+    render(fixture,'MAP',output/'36-hsd-cooperative-guide.png'); names.append('36-hsd-cooperative-guide.png')
+    command('esm_tdoa_finish',server.lua.eval('state.esm.jobs[1].id')+':RELEASE')
+    update(); view('TDOA','39-esm-released-fix.png')
+    server.lua.execute('wing.z=jet.z+1000; for t=now+2,now+6,2 do sampleTracks(t) end')
+    update(); render(fixture,'MAP',output/'44-hsd-increase-separation.png'); names.append('44-hsd-increase-separation.png')
+    empty={**json.loads(api.status('Alpha'))['esm'],'events':[],'eventPage':1,'eventTotal':0}
+    update({'esm':empty}); view('EVENTS','40-esm-events-empty.png')
     links='\n'.join(f'- [{name}]({name})' for name in names)
     (output/'ESM-README.md').write_text('# ESM dropdown previews\n\n'
         'Qt-generated native layout previews using actual mission reports against DCS fixtures. '
@@ -371,7 +403,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.15',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.16',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',

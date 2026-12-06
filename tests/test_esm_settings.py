@@ -137,7 +137,7 @@ class ESMSettingsTests(unittest.TestCase):
         self.lua.execute("for i=1,25 do unit('Radar '..i,100+i,battery) end; sampleTracks(102)")
         self.cmd('esm_page','2')
         self.assertEqual(self.report()['choicesPage'],2)
-        self.assertEqual(len(self.report()['options']),8)
+        self.assertEqual(len(self.report()['options']),4)
         self.assertLessEqual(len(self.api.status('Alpha').encode()),3800)
     def test_hold_and_drop_retain_aging_semantics_without_changing_jammer(self):
         self.cmd('esm_focus',self.tid()); self.cmd('esm_memory','HOLD')

@@ -398,3 +398,25 @@ partner job. The TDOA n/2 footer counter includes borrowed slots and is hidden
 while MAP SET uses that row. Friendly DL display visibility does not disable
 these cues. [Generated previews](../screenshots/tdoa-awareness/ESM-README.md)
 cover active, geometry-limited, shared, small and category-selector states.
+
+### Cooperative guide (adapter 1.16)
+
+GUIDE remains optional and shared with ESM STATUS. For a fresh estimated track,
+the mission selects a current same-flight partner, preferring accepted TDOA
+participation and useful observations. Separation below 15 NM, above 60 NM or
+crossing outside 30–120 degrees produces INCREASE SEPARATION, REDUCE SEPARATION
+or IMPROVE CROSSING ANGLE. Other states include GEOMETRY GOOD, PARTNER NOT
+OBSERVING, TRACK NOT BUILDING and LOCAL BASELINE. Partner loss removes cooperative
+steering. The footer advice remains independent of friendly DL display layers.
+
+With an estimated location, 16 candidate headings are evaluated over a 2 NM
+ownship projection, holding the partner at its measured position. The chosen
+heading favours useful separation/crossing with a small turn penalty. Status
+changes persist for four seconds; heading updates are at least six seconds
+apart. The existing drawn line remains 10 NM long. Bearing-only tracks retain
+the lateral-baseline guide. The guide does not predict partner manoeuvres,
+route around terrain/threats or guarantee a Q level. Q5 thresholds are unchanged.
+
+[Generated Qt previews](../screenshots/esm-workflow/ESM-README.md) include the
+guide, event history, fix notice and completion controls. Live VR checks remain
+separate from these previews.

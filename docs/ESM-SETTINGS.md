@@ -1,6 +1,7 @@
 # ESM setup
 
-Adapter **1.15** provides a separate ESM tab with **SETUP** and **STATUS** views.
+Adapter **1.16** provides a separate ESM tab with **SETUP**, **STATUS**, **TDOA**,
+**EVENTS** and **OPTIONS** views.
 Its controls are gameplay abstractions, not verified ALQ-218 cockpit controls.
 The layout follows the supplied Designer.jpg reference while preserving the
 existing native header, DCS mouse, scaling and transfer overlay.
@@ -33,7 +34,7 @@ sharing settings remain separate. CUSTOM opens an
 editor for up to eight observed radar types, with staged checkboxes, SELECT PAGE,
 CLEAR ALL, APPLY and CANCEL. APPLY atomically replaces the watchlist and selects
 CUSTOM; CANCEL sends no watchlist or plan change. Choices are paged in groups
-of eight so all 32 tracked emitters remain accessible within protocol limits.
+of four so all 32 tracked emitters remain accessible within protocol limits.
 
 ## Manual TDOA and partner capacity
 
@@ -67,6 +68,48 @@ model remains synthetic and noisy. A slot reservation does not guarantee a fix.
 
 ## Status and native dropdowns
 
+TDOA captures the current Q3/Q4 objective and default auto-release setting when
+each request is created. Later changes to defaults do not alter existing jobs.
+The requester's live estimated track must satisfy its captured goal continuously
+for six mission seconds, with observations no older than six seconds. Quality
+fluctuations or sampling gaps reset the stability timer. Completion is an
+irreversible milestone for that request, not a promise of current precision.
+
+TDOA shows OBJECTIVE MET with HOLD TDOA / RELEASE. HOLD keeps timing slots until
+release or the original five-minute expiry; it does not extend the request.
+AUTO RELEASE can be changed per owned request. Releasing an owned request frees
+its matching borrowed slots immediately, preserving independent requests for
+the same emitter. A partner can RELEASE its own borrowed slot, but cannot
+change the requester's policy or close the originating request. Track-memory
+HOLD is separate. The most recent completed fix is displayed with its timestamp,
+estimated coordinates and full ellipse. Four snapshots are retained internally;
+the live track continues aging and may lose quality after timing is released.
+
+EVENTS retains 32 events per current receiver identity, newest first, in pages
+of four. NEW EMITTER occurs once per track identity; TRANSMISSION LOST means
+no usable observations for over 15 seconds; REACQUIRED occurs when observations
+resume. Range, LOS and receiver availability can cause a loss, so it never
+confirms destruction. POSSIBLE RELOCATION attaches to the existing three-sample
+inconsistency/rebuild detector only after that track has established Q3.
+Detection uses noisy measurements against the previous fit, not truth motion.
+Selecting an event inspects the live track if it still exists. F10 provides
+the same history and settings; no panel polling is needed to generate events.
+
+OPTIONS controls fix-ready alerts: OFF / FOCUSED & TDOA / ALL TRACKS, defaulting
+to FOCUSED & TDOA. A stable objective produces a unit-specific six-second DCS
+message even with the panel closed, a brief panel-header notice and a history
+entry. Repeated polls, ordinary quality fluctuation and reopening the panel do
+not re-alert. A changed objective, estimator rebuild or new request can produce
+a new fix event. OFF suppresses notices, preserving relevant history.
+
+CHIME defaults OFF. When enabled it plays the Windows SystemAsterisk sound
+asynchronously on the client default output; no mission-wide sound is sent.
+The first status snapshot after a reconnect, slot/mission/command-context or
+receiver change establishes a baseline without replaying past fixes. Alerts
+older than eight mission seconds are silent. Simultaneous fixes remain separate
+history/unit-text events; the panel header and chime coalesce to the latest.
+Windows sound-scheme availability and actual headset output need live checking.
+
 STATUS provides a track dropdown, quality, estimated coordinates, observation
 age, contributors, LOCAL AOA / COOPERATIVE AOA / TDOA ACTIVE, limiting factor,
 and full 95% ellipse dimensions. The small ellipse graphic uses the estimated
@@ -96,12 +139,12 @@ independent of the friendly-symbol DL display selector.
 ## Compatibility and checks
 
 Update the server hook, embedded mission, client relay and panel together.
-STATUS requires `esmSettingsVersion=3` and `esmSettingsTransportVersion=3` for
+STATUS requires `esmSettingsVersion=4` and `esmSettingsTransportVersion=4` for
 these controls. Older versions show an update message. Session protocol v1 and
 track schema 1 remain unchanged. Actions retain authenticated pilot binding,
 command context, bounded values, replay protection and no automatic SET retry.
 
-[Generated previews](../screenshots/tdoa-awareness/ESM-README.md) show SETUP,
+[Generated previews](../screenshots/esm-workflow/ESM-README.md) show SETUP,
 STATUS, focus selections, open dropdowns, watchlist editing, resizing, silence,
 offline and compatibility states. These are Qt previews, not live DCS or VR
 captures. Live dropdown hit-testing, headset readability and multiplayer checks

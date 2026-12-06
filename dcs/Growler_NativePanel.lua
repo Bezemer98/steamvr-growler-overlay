@@ -213,7 +213,7 @@ local function boot()
 
   local function command(action, value)
     if ready and not paused and not hsd.jetBusy then
-      if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=3 or state.esmSettingsTransportVersion~=3) then return false end
+      if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=4 or state.esmSettingsTransportVersion~=4) then return false end
       if action=='xmit' and value=='ON' and state.targetingMode~='MANUAL' then return false end
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
@@ -344,7 +344,7 @@ local function boot()
       displayedDl,hsd.dlinkInspect,ownSelections,hsd.declutter,hsd.decentered,hsd.esmGuide)
     hsd.guideButton:setText(hsd.esmGuide and 'GUIDE ON' or 'GUIDE OFF')
     style(hsd.guideButton,'button',hsd.esmGuide==true)
-    hsd.guideButton:setTooltipText(scene.guide and string.format('Purple dashed ESM baseline for %s | GRID HDG %s | 10 NM look-ahead',scene.guide.displayName,tactical.bearingText(scene.guide.headingDeg)) or
+    hsd.guideButton:setTooltipText(scene.guide and string.format('ESM guide for %s | %s | GRID HDG %s | 10 NM line; 2 NM cooperative projection',scene.guide.displayName,scene.guide.status,tactical.bearingText(scene.guide.headingDeg)) or
       'Toggle ESM lateral-baseline guide for the focused fresh track. Uses measured/estimated geometry. Terrain and threats are outside this guide.')
     hsd.orientationButton:setText(hsd.decentered and 'DCNTR' or 'N UP')
     style(hsd.orientationButton,'button',hsd.decentered==true)
@@ -371,7 +371,10 @@ local function boot()
       (focused and focused.dlinkBadge and '\n'..focused.dlinkBadge or ''))
     hsd.tdoaBadge:setText(type(td.tdoaUsed)=='number' and ('TDOA '..td.tdoaUsed..'/2') or 'TDOA --')
     hsd.tdoaBadge:setVisible(not hsd.mapSettings)
-    hsd.tdoaBadge:setTooltipText('TDOA slots in use, including partner jobs. TD = timing active; TD? = assigned and waiting. Open ESM SETUP to select or release slots.')
+    local guidance=track and track.guidance
+    hsd.guideStatus:setText(hsd.esmGuide and guidance and guidance.status or '')
+    hsd.guideStatus:setVisible(not hsd.mapSettings and hsd.esmGuide==true)
+    hsd.tdoaBadge:setTooltipText('TDOA slots in use, including partner jobs. TD = timing active; TD? = assigned and waiting. Open ESM TDOA to manage completion and release.')
     hsd.detail:setTooltipText((hsd.backgroundError and hsd.backgroundError..'\n' or '')..(scene.detail or '')..(scene.focused and scene.focused.dlinkBadge and '\n'..scene.focused.dlinkBadge or ''))
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
@@ -446,7 +449,7 @@ local function boot()
 
   renderESM=function()
     if not esm.focusLabel then return end
-    local supported=state.esmSettingsVersion==3 and state.esmSettingsTransportVersion==3
+    local supported=state.esmSettingsVersion==4 and state.esmSettingsTransportVersion==4
     local e=ready and supported and type(state.esm)=='table' and state.esm or {}
     local f=e.focus
     if not ready or hsd.jetBusy or page~='ESM' then esm.popup=nil end
@@ -454,12 +457,48 @@ local function boot()
     esm.focusLabel:setText(f and (f.id..' | '..f.label..' | Q'..f.quality..'  v') or 'Select track  v')
     esm.status:setText(string.format('%s | %d / %d building | %.2fx speed | %d TDOA slots / 2',
       e.task or 'BALANCED',e.activeCount or 0,e.capacity or 5,e.rate or 1,e.tdoaUsed or 0))
-    esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v3.' or
+    esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v4.' or
       f and ('Q'..f.quality..' | '..f.limiting..' | '..(f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')) or 'Background bearing warnings remain available.')
     esm.details:setText(f and string.format('QUALITY          Q%d\nEST. POSITION    %s\n95%% ELLIPSE      %s\nAGE              %ds\nCONTRIBUTORS     %d\nFUSION           %s',
       f.quality,f.latitude and string.format('%.4f / %.4f',f.latitude,f.longitude) or 'RANGE UNRESOLVED',
       f.majorM and string.format('%.2f x %.2f km (full size)',f.majorM*2/1000,(f.minorM or 0)*2/1000) or 'BEARING ONLY',
       f.age or 0,f.contributors or 0,f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA') or 'Select a track for its estimated location, uncertainty and contributors.')
+    esm.coop:setText(f and f.guidance and (f.guidance.status..(f.guidance.separationNm and
+      string.format(' | %.1f NM / %d DEG',f.guidance.separationNm,f.guidance.crossingDeg or 0) or '')) or 'LOCAL BASELINE')
+    local eventPage=math.max(1,e.eventPage or 1)
+    esm.eventsTitle:setText(string.format('ACTIVITY HISTORY  |  %d events  |  %d / %d',e.eventTotal or 0,eventPage,math.max(1,math.ceil((e.eventTotal or 0)/4))))
+    esm.eventsPrevious:setEnabled(available and eventPage>1)
+    esm.eventsNext:setEnabled(available and eventPage*4<(e.eventTotal or 0))
+    esm.eventsEmpty:setVisible(shown and page=='ESM' and esm.section=='EVENTS' and not hsd.jetBusy and #(e.events or {})==0)
+    for i,row in ipairs(esm.eventRows) do
+      local event=e.events and e.events[i]
+      row:setVisible(shown and page=='ESM' and esm.section=='EVENTS' and not hsd.jetBusy and not esm.popup and event~=nil)
+      row:setEnabled(available and event~=nil)
+      row._esmTrackId=event and event[4]
+      if event then
+        local seconds=event[2]
+        row:setText(string.format('%02d:%02d:%02d  %s  %s\n%s%s',math.floor(seconds/3600),math.floor(seconds/60)%60,seconds%60,
+          event[4],event[5],event[3]:gsub('_',' '),event[6]>0 and (' Q'..event[6]) or ''))
+        row:setTooltipText(event[7]>0 and string.format('95%% ellipse %.2f x %.2f km (full size). Select to inspect the live track.',event[7]*2/1000,event[8]*2/1000) or
+          'Receiver observation event; silence does not confirm destruction. Select to inspect the live track.')
+      end
+    end
+    for slot,card in ipairs(esm.jobCards) do
+      local job=e.tdoaSlots and e.tdoaSlots[slot] or {}
+      card.detail:setText(job.kind and job.kind~='EMPTY' and string.format('%s%s\nQ%d objective | LIVE Q%d | %ds until expiry%s',
+        job.status or 'WAITING',job.sharedBy and (' | Shared by '..job.sharedBy) or '',job.goal or 4,job.liveQuality or 0,job.expiresIn or 0,
+        job.completed and (' | Met at '..job.completed..'s') or '') or 'AVAILABLE\nSelect a target above. Each request uses one slot per receiver.')
+      for kind,button in pairs(card.buttons) do
+        button._esmRequestId=job.requestId
+        button._esmPartner=job.kind=='PARTNER'
+        button:setEnabled(available and (job.kind=='OWN' or (kind=='RELEASE' and job.kind=='PARTNER')) and (kind~='HOLD' or job.completed~=nil))
+        if kind=='AUTO' then button:setText('AUTO RELEASE '..(job.autoRelease and 'ON' or 'OFF')); button._esmNextAuto=job.autoRelease and 'OFF' or 'ON' end
+      end
+    end
+    local fix=e.completedFix
+    esm.completed:setText(fix and string.format('LAST FIX: %s %s / Q%d at %ds\nEST. COORD %s\n95%% ellipse %.2f x %.2f km (full size)\nSnapshot retained; live quality continues to age.',
+      fix.id,fix.label,fix.goal,fix.at,fix.latitude and string.format('%.5f / %.5f',fix.latitude,fix.longitude) or 'See stored grid estimate',
+      (fix.majorM or 0)*2/1000,(fix.minorM or 0)*2/1000) or 'Completed fixes appear here.\nHOLD TDOA retains timing slots until release or request expiry.\nTrack-memory HOLD is a separate setting.')
     for _,c in ipairs(esm.controls) do
       local enabled=available
       if c.action=='esm_memory' then enabled=enabled and f~=nil end
@@ -540,7 +579,7 @@ local function boot()
         item:setText(choice and choice[1] or '')
         item:setEnabled(ready and supported and not paused)
       end
-      esm.popupPage:setText('PAGE '..tostring(e.choicesPage or 1)..' / '..math.max(1,math.ceil((e.choicesTotal or 0)/8)))
+      esm.popupPage:setText('PAGE '..tostring(e.choicesPage or 1)..' / '..math.max(1,math.ceil((e.choicesTotal or 0)/4)))
       for _,item in ipairs({esm.popupPrev,esm.popupNext,esm.popupPage}) do item:setVisible(shown and popup.options==nil) end
       esm.popupApply:setVisible(shown and popup.watch==true)
       esm.popupSelect:setVisible(shown and popup.watch==true); esm.popupClear:setVisible(shown and popup.watch==true)
@@ -656,9 +695,10 @@ local function boot()
     statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or ew.linkStatus)))
     statusLabel:setTooltipText(not ready and (state.message or hsd.lastMessage or '') or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
-    contextLabel:setText((hsd.notice and hsd.notice~='' and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
+    local fixNotice=ready and (state.esm or {}).alerts~='OFF' and socket.gettime()<(esm.noticeUntil or 0) and esm.notice
+    contextLabel:setText(fixNotice or (hsd.notice and hsd.notice~='' and socket.gettime()<(hsd.noticeUntil or 0)) and (fixNotice or hsd.notice) or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
       or (linkUp and state.message) or 'Connect to the server and occupy your Growler slot.'))
-    if contextLabel.setTooltipText then contextLabel:setTooltipText((not ready and linkUp and state.message) or hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
+    if contextLabel.setTooltipText then contextLabel:setTooltipText(fixNotice and esm.noticeDetail or (not ready and linkUp and state.message) or hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
@@ -794,18 +834,23 @@ local function boot()
       item._growlerDropdownAction=action
       esm.drops[#esm.drops+1]={item=item,action=action,label=label}
       item:addChangeCallback(function()
-        if not ready or paused or hsd.jetBusy or state.esmSettingsVersion~=3 or esm.popup then return end
+        if not ready or paused or hsd.jetBusy or state.esmSettingsVersion~=4 or esm.popup then return end
         esm.popup={title=label,action=action,options=options}
         renderESM()
       end)
       return item
     end
-    esmWidget('Static','ESM SETUP',20,132,400,24,nil,'compactTitle')
+    esmWidget('Static','ESM CONTROL',20,132,400,24,nil,'compactTitle')
     esmWidget('Static','AN/ALQ-218',464,134,176,22,nil,'muted')
-    for i,name in ipairs({'SETUP','STATUS'}) do
+    for i,name in ipairs({'SETUP','STATUS','TDOA','EVENTS','OPTIONS'}) do
       local section=name
-      local item=esmWidget('Button',name,20+(i-1)*314,164,306,28,nil,'tab')
-      item:addChangeCallback(function() esm.section=section; esm.popup=nil; setPage('ESM') end)
+      local item=esmWidget('Button',name,20+(i-1)*126,164,116,28,nil,'tab')
+      item:addChangeCallback(function()
+        esm.section=section; esm.popup=nil
+        local eventPage=(state.esm or {}).eventPage or 0
+        if section=='EVENTS' then command('esm_events','1') elseif eventPage>0 then command('esm_events','0') end
+        setPage('ESM')
+      end)
       esm.sections[name]=item
     end
     esmRow('SETUP',206,'COLLECTION MODE','esm_task','task',{{'WIDE 10 / 0.75x','WIDE'},{'BALANCED 5 / 1x','BALANCED'},{'FOCUS 2 / 2x','FOCUS'}})
@@ -818,7 +863,8 @@ local function boot()
     dropdown('TDOA SLOT 1',536,'SETUP','esm_tdoa1')
     dropdown('TDOA SLOT 2',574,'SETUP','esm_tdoa2')
     esm.focusLabel=dropdown('FOCUSED TRACK',206,'STATUS','esm_focus')
-    esm.details=esmWidget('Static','No track selected',20,250,370,210,'STATUS','body')
+    esm.details=esmWidget('Static','No track selected',20,250,370,190,'STATUS','body')
+    esm.coop=esmWidget('Static','LOCAL BASELINE',20,448,620,20,'STATUS','muted')
     esmRow('STATUS',470,'TRACK MEMORY','esm_memory',nil,{{'AUTO','AUTO'},{'HOLD SELECTED','HOLD'},{'DROP TRACK','DROP',role='danger'}})
     esm.guide=esmWidget('Button','GUIDE OFF',20,548,200,32,'STATUS','button')
     esm.guide:addChangeCallback(function() hsd.esmGuide=not hsd.esmGuide; renderMap(); renderESM() end)
@@ -826,6 +872,47 @@ local function boot()
     esmButton('+30 DEG',440,548,200,32,'STATUS','esm_heading','RIGHT')
     esmButton('ALIGN SECTOR TO TRACK',20,590,306,32,'STATUS','esm_heading','TRACK')
     esmButton('RESTORE ESM DEFAULTS',334,590,306,32,'STATUS','esm_reset','',nil,'danger')
+    esm.jobCards={}
+    for slot=1,2 do
+      local y=206+(slot-1)*176
+      dropdown('TDOA SLOT '..slot,y,'TDOA','esm_tdoa'..slot)
+      local card={detail=esmWidget('Static','AVAILABLE',20,y+40,620,60,'TDOA','body'),buttons={}}
+      for i,kind in ipairs({'HOLD','RELEASE','AUTO'}) do
+        local action=kind
+        local button=esmWidget('Button',kind=='HOLD' and 'HOLD TDOA' or kind=='RELEASE' and 'RELEASE' or 'AUTO RELEASE OFF',
+          20+(i-1)*210,y+108,200,32,'TDOA','button')
+        button._growlerTdoaSlot=slot; button._growlerTdoaAction=kind
+        button:addChangeCallback(function()
+          if action=='RELEASE' and button._esmPartner then command('esm_tdoa'..slot,'NONE')
+          elseif button._esmRequestId then command(action=='AUTO' and 'esm_tdoa_auto' or 'esm_tdoa_finish',
+            button._esmRequestId..':'..(action=='AUTO' and button._esmNextAuto or action)) end
+        end)
+        card.buttons[kind]=button
+      end
+      esm.jobCards[slot]=card
+    end
+    esm.completed=esmWidget('Static','',20,548,620,78,'TDOA','muted')
+    esm.eventsTitle=esmWidget('Static','ACTIVITY HISTORY',20,206,620,24,'EVENTS','section')
+    esm.eventsEmpty=esmWidget('Static','No events in this receiver session.',20,248,620,50,'EVENTS','muted')
+    esm.eventRows={}
+    for i=1,4 do
+      local row=esmWidget('Button','',20,242+(i-1)*78,620,66,'EVENTS','button')
+      row._growlerEventRow=i
+      row:addChangeCallback(function()
+        if row._esmTrackId and command('esm_focus',row._esmTrackId) then
+          command('esm_events','0'); esm.section='STATUS'; setPage('ESM')
+        end
+      end)
+      esm.eventRows[i]=row
+    end
+    esm.eventsPrevious=esmWidget('Button','NEWER',20,566,306,32,'EVENTS','button')
+    esm.eventsNext=esmWidget('Button','OLDER',334,566,306,32,'EVENTS','button')
+    esm.eventsPrevious:addChangeCallback(function() command('esm_events',tostring(math.max(1,((state.esm or {}).eventPage or 1)-1))) end)
+    esm.eventsNext:addChangeCallback(function() command('esm_events',tostring(math.min(8,((state.esm or {}).eventPage or 1)+1))) end)
+    esmRow('OPTIONS',206,'FIX READY ALERTS','esm_alerts','alerts',{{'OFF','OFF'},{'FOCUSED & TDOA','FOCUSED'},{'ALL TRACKS','ALL'}})
+    esmRow('OPTIONS',290,'FIX READY SOUND','esm_sound','sound',{{'OFF','OFF'},{'CHIME','ON'}})
+    esmRow('OPTIONS',374,'NEW TDOA REQUESTS: AUTO RELEASE','esm_auto_release','autoRelease',{{'OFF (ASK ME)','OFF'},{'ON AT OBJECTIVE','ON'}})
+    esmWidget('Static','Alerts require six seconds of stable Q3 / Q4 quality.\nChimes play on your default audio output.\nExisting requests keep their captured objective and release setting.\n\nSilence means no usable observation; it never confirms destruction.\nThe manoeuvre guide considers measured geometry, not safe routing.',20,462,620,148,'OPTIONS','muted')
     esm.status=esmWidget('Static','',20,632,620,18,nil,'muted')
     esm.limiting=esmWidget('Static','',20,652,620,18,nil,'muted')
     -- Bounded native-widget dropdown surface. It consumes underlying mouse
@@ -869,7 +956,7 @@ local function boot()
     esm.popupNext=popupWidget('Button','NEXT',492,574,140,32,'button')
     esm.popupPage=popupWidget('Static','',176,574,308,32,'muted')
     esm.popupPrev:addChangeCallback(function() command('esm_page',tostring(math.max(1,((state.esm or {}).choicesPage or 1)-1))) end)
-    esm.popupNext:addChangeCallback(function() command('esm_page',tostring(math.min(math.max(1,math.ceil(((state.esm or {}).choicesTotal or 0)/8)),((state.esm or {}).choicesPage or 1)+1))) end)
+    esm.popupNext:addChangeCallback(function() command('esm_page',tostring(math.min(math.max(1,math.ceil(((state.esm or {}).choicesTotal or 0)/4)),((state.esm or {}).choicesPage or 1)+1))) end)
     esm.popupApply=popupWidget('Button','APPLY',336,620,144,32,'primary')
     esm.popupApply:addChangeCallback(function()
       if not esm.popup or not esm.popup.watch then return end
@@ -998,6 +1085,7 @@ local function boot()
     local settings=widget('Button','MAP SET',548,632,92,26,'MAP')
     settings:addChangeCallback(function() hsd.mapSettings=not hsd.mapSettings; renderMap() end)
     hsd.tdoaBadge=widget('Static','TDOA 0/2',20,666,150,16,'MAP','mapown')
+    hsd.guideStatus=widget('Static','',180,666,460,16,'MAP','mapown')
     hsd.detail=widget('Static','',20,632,400,16,'MAP','mapown')
     hsd.participants=widget('Static','',20,648,400,16,'MAP','mapown')
     hsd.guideButton=widget('Button','GUIDE OFF',428,632,114,26,'MAP')
@@ -1267,6 +1355,22 @@ local function boot()
             hsd.dlinkInspect=nil; hsd.mapMotion=nil; hsd.dlinkMotion=nil
           end
           state=data.status or {}; targets=data.targets or {}
+          local currentEsm=ready and state.esmSettingsVersion==4 and state.esm or {}
+          local notice=currentEsm.notification
+          local number=type(notice)=='table' and notice[1] or 0
+          local noticeEpoch=tostring(currentEsm.eventEpoch)..'/'..tostring(state.commandContext)
+          if not ready or esm.noticeEpoch~=noticeEpoch then
+            esm.noticeEpoch=noticeEpoch; esm.noticeSeq=number; esm.notice=nil; esm.noticeUntil=0
+          elseif number>(esm.noticeSeq or 0) then
+            esm.noticeSeq=number
+            local age=(currentEsm.missionTime or 0)-notice[2]
+            if currentEsm.alerts~='OFF' and age>=0 and age<=8 then
+              esm.notice=string.format('FIX READY %s %s Q%d',notice[4],tactical.shortName(notice[5],18),notice[6])
+              esm.noticeDetail=string.format('FIX READY — %s %s Q%d | 95%% ellipse %.2f x %.2f km (full size)',
+                notice[4],notice[5],notice[6],notice[7]*2/1000,notice[8]*2/1000)
+              esm.noticeUntil=now+6
+            end
+          end
           hsd.dlink=ready and type(data.dlink)=='table' and data.dlink or {}
           hsd.locations=type(data.locations)=='table' and data.locations or {}
           mapData=type(data.map)=='table' and data.map or {available=false,message='Update the native relay for tactical positions'}

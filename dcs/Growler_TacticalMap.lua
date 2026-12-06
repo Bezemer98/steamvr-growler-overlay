@@ -148,7 +148,10 @@ function map.triangulationGuide(own,contact)
   if not finite(bearing) then return nil end
   local heading=(bearing+90)%360
   if finite(own.headingDeg) and math.cos(math.rad(heading-own.headingDeg))<-.15 then heading=(heading+180)%360 end
-  return {headingDeg=heading,lengthNm=10,name=contact.name,displayName=contact.displayName or contact.name}
+  local guidance=type(track.guidance)=='table' and track.guidance or {}
+  if finite(guidance.headingDeg) then heading=guidance.headingDeg end
+  return {headingDeg=heading,lengthNm=10,name=contact.name,displayName=contact.displayName or contact.name,
+    status=guidance.status or 'LOCAL BASELINE'}
 end
 
 function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,inspected,ownSelections,declutter,decentered,guideEnabled)

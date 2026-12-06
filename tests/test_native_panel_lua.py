@@ -219,7 +219,7 @@ class NativePanelLuaTests(unittest.TestCase):
                 contributors=2,source='FUSED',tdoa=True,majorM=800,minorM=100,
                 objectiveMet=False,limiting='COLLECTING'))
         settings.update(extra)
-        return dict(esmSettingsVersion=3,esmSettingsTransportVersion=3,esmTrackVersion=1,esm=settings)
+        return dict(esmSettingsVersion=4,esmSettingsTransportVersion=4,esmTrackVersion=1,esm=settings)
 
     def test_esm_mode_waits_for_confirmed_settings(self):
         self.update(status=self.esm_status())
@@ -287,6 +287,53 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue({'ALL','EWR','SAM','SHORAD','SEA','OTHER'}.issubset(texts))
         self.lua.execute("findButton('SEA').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_plan','SEA'))
+
+    def test_esm_events_page_selects_track_and_restores_normal_status_payload(self):
+        status=self.esm_status(eventPage=1,eventTotal=5,events=[[7,120,'REACQUIRED','T1','Big Bird',0,0,0]])
+        self.update(status=status)
+        self.lua.execute("window.hotkey(); findButton('ESM').click(); findButton('EVENTS').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_events','1'))
+        row=next(w for w in self.lua.globals().widgets.values() if w['_growlerEventRow']==1)
+        self.assertTrue(row['visible']); self.assertIn('REACQUIRED',row['text'])
+        row['click']()
+        self.assertEqual([(r['action'],r['value']) for r in self.requests[-2:]], [('esm_focus','T1'),('esm_events','0')])
+
+    def test_tdoa_completion_uses_request_id_and_partner_release_only_dismisses_slot(self):
+        status=self.esm_status(tdoaSlots=[dict(kind='OWN',id='T1',label='Big Bird',requestId='R7',goal=3,
+            liveQuality=4,expiresIn=200,completed=120,status='OBJECTIVE MET - HOLD / RELEASE',autoRelease=False)])
+        self.update(status=status)
+        self.lua.execute("window.hotkey(); findButton('ESM').click(); findButton('TDOA').click(); findButton('HOLD TDOA').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_tdoa_finish','R7:HOLD'))
+        self.lua.execute("findButton('AUTO RELEASE OFF').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_tdoa_auto','R7:ON'))
+        status['esm']['tdoaSlots'][0]['kind']='PARTNER'
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()'); self.update(status=status)
+        self.assertFalse(self.lua.eval("findButton('HOLD TDOA').enabled"))
+        self.lua.execute("findButton('RELEASE').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_tdoa1','NONE'))
+
+    def test_fix_notice_is_once_per_live_event_and_not_replayed_when_reopened(self):
+        status=self.esm_status(eventEpoch='mission/1',missionTime=110,alerts='FOCUSED')
+        self.update(status=status)
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        status['esm']['notification']=[1,110,'FIX_READY','T1','Big Bird',4,200,50]
+        self.update(status=status); self.lua.execute('window.hotkey()')
+        context=next(w for w in self.lua.globals().widgets.values() if w['bounds'] and w['bounds']['x']==198 and w['bounds']['y']==6)
+        self.assertIn('FIX READY',context['text'])
+        self.assertIn('full size',context['tooltip'])
+        self.lua.execute('now=now+7; hook.onSimulationFrame()')
+        status['esm']['missionTime']=117
+        self.update(status=status); self.lua.execute('window.hotkey(); window.hotkey()')
+        self.assertNotIn('FIX READY',context['text'])
+        status['esm']['eventEpoch']='mission/2'
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()'); self.update(status=status)
+        self.assertNotIn('FIX READY',context['text'])
+
+    def test_notification_preferences_wait_for_server_confirmation(self):
+        self.update(status=self.esm_status(alerts='FOCUSED',sound='OFF',autoRelease='OFF'))
+        self.lua.execute("window.hotkey(); findButton('ESM').click(); findButton('OPTIONS').click(); findControl('esm_sound','ON').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_sound','ON'))
+        self.assertTrue(self.lua.eval("findControl('esm_sound','OFF').enabled"))
 
     def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
         self.lua.execute('window.hotkey()')
