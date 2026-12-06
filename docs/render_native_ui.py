@@ -291,6 +291,7 @@ def render_esm_settings(fixture, status, output):
     api=server.lua.globals().GROWLER_AEA_VR_API
     target=server.lua.eval('state.esm.tracks["Flap Lid"].id')
     other=server.lua.eval('state.esm.tracks["Clam Shell"].id')
+    bearing_targets=json.loads(api.targets('Alpha'))
     def command(action,value):
         reply=json.loads(api.command('Alpha',action,value)); assert reply['ok'],reply
     command('esm_focus',target)
@@ -315,6 +316,14 @@ def render_esm_settings(fixture, status, output):
     fixture.lua.execute("findButton('SEND TO JET').click()")
     render(fixture,'EMITTERS',output/'46-emitter-estimate-transfer.png'); names.append('46-emitter-estimate-transfer.png')
     fixture.lua.execute("findButton('Cancel jet').click()")
+    current={**status,**json.loads(api.status('Alpha')),'esmSettingsTransportVersion':4}
+    fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+    fixture.update(status=current,targets=bearing_targets,message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map('Alpha')))
+    fixture.lua.execute("findButton('SEND TO JET').click()")
+    render(fixture,'EMITTERS',output/'47-bearing-only-transfer-disabled.png'); names.append('47-bearing-only-transfer-disabled.png')
+    render(fixture,'MAP',output/'48-hsd-after-unresolved-transfer.png'); names.append('48-hsd-after-unresolved-transfer.png')
+    fixture.lua.execute("findButton('EMITTERS').click(); findButton('Cancel jet').click()")
+    update()
     view('SETUP','16-esm-setup.png'); view('STATUS','17-esm-status.png')
     command('esm_task','FOCUS'); server.lua.execute('sampleTracks(192)'); update(); view('SETUP','18-esm-focus.png')
     open_drop('esm_focus1'); save('19-esm-track-dropdown.png')

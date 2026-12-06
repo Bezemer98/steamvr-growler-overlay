@@ -674,8 +674,8 @@ local function boot()
         (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
           (state.targetScope=='RADAR' and 'HARM / ALIC ID of this radar. One offensive channel per radar.' or
             'Legacy group target. Update the server mission for individual radar picks.'))) or '') end
-      button:setEnabled(ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name]
-        and (not hsd.jetMode or state.waypointEstimateVersion~=1 or (located and (track.age or 999)<=15 and track.quality>=2)))
+      button:setEnabled((ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name]
+        and (not hsd.jetMode or state.waypointEstimateVersion~=1 or (located and (track.age or 999)<=15 and track.quality>=2)))==true)
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',picked==true)
     end
@@ -693,7 +693,7 @@ local function boot()
     hsd.jetButton:setText(hsd.jetBusy and 'SENDING TO JET...' or hsd.jetMode and ('SEND '..jetCount..' TO JET') or 'SEND TO JET')
     hsd.jetButton:setEnabled(ready and not paused and not hsd.jetBusy and hsd.jetAvailable~=false and (not hsd.jetMode or jetCount>0) and state.waypointExport==true)
     hsd.jetSlot:setText('WPT '..hsd.jetStart)
-    hsd.jetSlot:setEnabled(ready and not paused and hsd.jetMode and not hsd.jetBusy and jetCount==0)
+    hsd.jetSlot:setEnabled(ready and not paused and hsd.jetMode==true and not hsd.jetBusy and jetCount==0)
     hsd.jetCancel:setEnabled(hsd.jetMode==true or hsd.jetBusy==true)
     if hsd.jetMode then
       hsd.clearButton:setText('Clear jet selection')

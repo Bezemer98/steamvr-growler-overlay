@@ -4,6 +4,8 @@ Qt-generated native layout previews using actual mission reports against DCS fix
 
 - [45-emitter-tracks.png](45-emitter-tracks.png)
 - [46-emitter-estimate-transfer.png](46-emitter-estimate-transfer.png)
+- [47-bearing-only-transfer-disabled.png](47-bearing-only-transfer-disabled.png)
+- [48-hsd-after-unresolved-transfer.png](48-hsd-after-unresolved-transfer.png)
 - [16-esm-setup.png](16-esm-setup.png)
 - [17-esm-status.png](17-esm-status.png)
 - [18-esm-focus.png](18-esm-focus.png)

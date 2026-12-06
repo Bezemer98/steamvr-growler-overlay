@@ -74,7 +74,7 @@ class NativePanelLuaTests(unittest.TestCase):
             local w={text=text,visible=true,enabled=true,width=660,height=720}
             function w:setText(t) self.text=t end
             function w:setTooltipText(t) self.tooltip=t end
-            function w:setEnabled(b) self.enabled=b end
+            function w:setEnabled(b) assert(type(b)=='boolean','DCS WidgetSetEnabled requires a boolean'); self.enabled=b end
             function w:setVisible(b)
               if self.text=='root' then assert(b,'Root shortcut host must stay visible') end
               self.visible=b
@@ -334,6 +334,19 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("window.hotkey(); findButton('ESM').click(); findButton('OPTIONS').click(); findControl('esm_sound','ON').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_sound','ON'))
         self.assertTrue(self.lua.eval("findControl('esm_sound','OFF').enabled"))
+
+    def test_bearing_only_jet_selection_and_hsd_switch_keep_polling_without_commands(self):
+        target=dict(name='Radar',selected=False,track=dict(id='T1',quality=1,age=0,bearing=dict(deg=45)))
+        self.update(status=dict(waypointEstimateVersion=1,waypointExport=True),targets=[target])
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SEND TO JET').click()")
+        self.assertIs(self.lua.eval("findButton('Radar').enabled"),False)
+        before=len(self.requests)
+        self.lua.execute("findButton('HSD').click(); now=now+.3; hook.onSimulationFrame()")
+        self.assertGreater(len(self.requests),before)
+        self.assertTrue(all(r['kind']=='poll' for r in self.requests[before:]))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status=dict(waypointEstimateVersion=1,waypointExport=True),targets=[target])
+        self.assertIs(self.lua.eval("findButton('Radar').enabled"),False)
 
     def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
         self.lua.execute('window.hotkey()')
