@@ -287,7 +287,7 @@ def render_esm_settings(fixture, status, output):
     module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     server=module.RadarJammingTests(); server.setUp()
     fixture.lua.execute("window:setSize(660,720)")
-    server.lua.execute("state.xmit=false; peer.xmit=false; jet.z=-20000; wing.z=20000; sampleTracks(100)")
+    server.lua.execute("state.xmit=false; peer.xmit=false; jet.getCallsign=function() return 'Enfield11' end; wing.getCallsign=function() return 'Springfield12' end; jet.z=-20000; wing.z=20000; sampleTracks(100)")
     api=server.lua.globals().GROWLER_AEA_VR_API
     target=server.lua.eval('state.esm.tracks["Flap Lid"].id')
     other=server.lua.eval('state.esm.tracks["Clam Shell"].id')
@@ -297,11 +297,11 @@ def render_esm_settings(fixture, status, output):
     command('esm_focus1',target); command('esm_focus2',other)
     command('esm_tdoa1',target); command('esm_tdoa2',other)
     server.lua.execute('for t=2,90,2 do jet.x=t*220; wing.x=t*220; sampleTracks(100+t) end')
-    def update(overrides=None):
-        current={**status,**json.loads(api.status('Alpha')),'esmSettingsTransportVersion':2}
+    def update(overrides=None,pilot='Alpha'):
+        current={**status,**json.loads(api.status(pilot)),'esmSettingsTransportVersion':3}
         if overrides: current.update(overrides)
         fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
-        fixture.update(status=current,targets=[],message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map('Alpha')))
+        fixture.update(status=current,targets=[],message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map(pilot)))
     def view(section,name):
         fixture.lua.execute("findButton('ESM').click()")
         fixture.lua.execute(f"findButton('{section}').click()")
@@ -327,13 +327,24 @@ def render_esm_settings(fixture, status, output):
     fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
     fixture.update(ready=False,status={},targets=[],message='Relay unavailable')
     view('SETUP','25-esm-offline.png')
+    server.lua.execute('a.radar=true; b.radar=true; c.radar=true; for t=234,266,2 do jet.x=(90+t-232)*220; wing.x=jet.x; sampleTracks(t) end')
+    update(pilot='Bravo'); view('SETUP','26-esm-shared-by.png')
+    fixture.lua.execute("findButton('HSD').click()")
+    render(fixture,'MAP',output/'27-hsd-tdoa-shared.png'); names.append('27-hsd-tdoa-shared.png')
+    server.lua.execute('wing.z=jet.z+1000; sampleTracks(274)')
+    update(pilot='Bravo'); render(fixture,'MAP',output/'28-hsd-tdoa-waiting.png'); names.append('28-hsd-tdoa-waiting.png')
+    fixture.lua.execute('window:setSize(396,720)')
+    render(fixture,'MAP',output/'29-hsd-tdoa-small.png'); names.append('29-hsd-tdoa-small.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    view('SETUP','30-esm-threat-categories.png'); open_drop('esm_plan'); save('31-esm-threat-dropdown.png')
+    fixture.lua.execute("findButton('CANCEL').click()")
     links='\n'.join(f'- [{name}]({name})' for name in names)
     (output/'ESM-README.md').write_text('# ESM dropdown previews\n\n'
         'Qt-generated native layout previews using actual mission reports against DCS fixtures. '
         'These are not live DCS or headset captures. Dropdowns use bounded native-button popup surfaces.\n\n'
         +links+'\n\nRegenerate with `python docs/render_native_ui.py --esm-settings '
-        '--output-dir screenshots/esm-dropdowns`.\n',encoding='utf-8')
-    print('PASS: ten ESM dropdown layouts rendered with bounds/overlap checks.')
+        f'--output-dir {output.as_posix()}`.\n',encoding='utf-8')
+    print('PASS: ESM/HSD TDOA layouts rendered with bounds/overlap checks.')
 
 
 def main():
@@ -360,7 +371,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.14',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.15',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',

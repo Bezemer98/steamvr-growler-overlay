@@ -128,10 +128,10 @@ the mission sandbox. No RPC operation or allowlist change is needed. The HSD
 DL layer switch controls display visibility. ESM FLIGHT participation remains
 active with the panel hidden. Q5 remains informational for this delivery.
 
-## ESM settings (adapter 1.13)
+## ESM settings (adapter 1.15)
 
-STATUS advertises `esmSettingsVersion=2`; the server hook adds
-`esmSettingsTransportVersion=2`. Native controls and relay submissions require
+STATUS advertises `esmSettingsVersion=3`; the server hook adds
+`esmSettingsTransportVersion=3`. Native controls and relay submissions require
 both. Session protocol v1 and track schema 1 are unchanged.
 
 `esm` includes task, plan, goal, sharing, sector/heading, watchlist labels and
@@ -139,7 +139,7 @@ representative track IDs, collection capacity/rate/active count, workload,
 selected detail and available partners. `focus` adds estimated coordinates and
 ellipse heading. `focusSlots` has two local opaque track IDs or NONE.
 `tdoaSlots` has exactly two entries with ID, label, kind (EMPTY/OWN/PARTNER),
-request ID and status. `tdoaUsed` counts own and partner jobs against the same
+request ID, status and optional `sharedBy` requester callsign. `tdoaUsed` counts own and partner jobs against the same
 limit of two. Automatic AoA sharing does not imply timing participation.
 
 `options` returns at most eight current track choices, with ID, bounded label,
@@ -149,7 +149,7 @@ quality, radar-type family representative and watch state. `choicesPage` and
 | SET action | Values |
 | --- | --- |
 | `esm_task` | WIDE, BALANCED, FOCUS |
-| `esm_plan` | ALL, AIR_DEFENCE, NAVAL, CUSTOM |
+| `esm_plan` | ALL, EWR, SAM, SHORAD, SEA, OTHER, CUSTOM |
 | `esm_focus` | Local track ID, NEXT, PREVIOUS, CLEAR |
 | `esm_focus1`, `esm_focus2` | Local track ID, CURRENT, NONE |
 | `esm_tdoa1`, `esm_tdoa2` | Local track ID, CURRENT, NONE |
@@ -172,3 +172,11 @@ never evict an existing job to accept a request. Timing still requires qualified
 geometry, current observations and correlation with the same DCS emitter.
 SET context/replay/single-flight/no-retry rules remain in force. Dropdown and
 watchlist edits cannot submit arbitrary Lua or change jammer picks.
+
+MAP track schema 1 additionally carries optional `tdoaRole` (OWN/PARTNER)
+and `sharedBy` metadata for reserved slots. Existing `tdoa` still means fresh
+accepted timing in the fit, not merely a reservation. Labels are derived on the
+server, stripped of control characters and bounded to 24 UTF-8 bytes without
+cutting a character. They never serve as command identities. Version 3 is
+required for the updated category selector on both producer and transport;
+session protocol v1 and numeric track schema 1 remain unchanged.

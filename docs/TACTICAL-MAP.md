@@ -388,3 +388,13 @@ Datalink targets are display-only. Existing jammer effects continue to reflect
 ownship reports. Cross-machine testing requires the updated server hook,
 mission adapter v1.3 embedded in the .miz, and the updated native client and
 relay. The EW datalink proposal describes the single-PC and two-pilot checks.
+
+### TDOA awareness (adapter 1.15)
+
+HSD emitter labels show TD for active accepted timing and TD? for a selected
+TDOA job waiting for usable timing. The second footer row shows fusion state,
+contributors, assigned slot, waiting reason and Shared by <callsign> for a
+partner job. The TDOA n/2 footer counter includes borrowed slots and is hidden
+while MAP SET uses that row. Friendly DL display visibility does not disable
+these cues. [Generated previews](../screenshots/tdoa-awareness/ESM-README.md)
+cover active, geometry-limited, shared, small and category-selector states.

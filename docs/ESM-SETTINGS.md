@@ -1,6 +1,6 @@
 # ESM setup
 
-Adapter **1.13** provides a separate ESM tab with **SETUP** and **STATUS** views.
+Adapter **1.15** provides a separate ESM tab with **SETUP** and **STATUS** views.
 Its controls are gameplay abstractions, not verified ALQ-218 cockpit controls.
 The layout follows the supplied Designer.jpg reference while preserving the
 existing native header, DCS mouse, scaling and transfer overlay.
@@ -27,13 +27,25 @@ AoA geometry, accuracy, observation age and the Q3/Q4 objective still matter.
 A stationary aircraft cannot create missing triangulation. Exceptional local
 Q5 retains its fifteen-minute wall-time and excellent-geometry conditions.
 
-SETUP includes threat-plan, sector and sharing dropdowns. CUSTOM opens an
+SETUP threat priorities match the jammer emitter filter: ALL, EWR, SAM, SHORAD,
+SEA and OTHER. The existing CUSTOM WATCHLIST option is retained. Sector and
+sharing settings remain separate. CUSTOM opens an
 editor for up to eight observed radar types, with staged checkboxes, SELECT PAGE,
 CLEAR ALL, APPLY and CANCEL. APPLY atomically replaces the watchlist and selects
 CUSTOM; CANCEL sends no watchlist or plan change. Choices are paged in groups
 of eight so all 32 tracked emitters remain accessible within protocol limits.
 
 ## Manual TDOA and partner capacity
+
+Requests are communicated inside the authoritative server mission, not through
+chat or a new connection. An authenticated SET creates the requester's job. The
+two-second receiver service reserves a partner slot when available. That
+partner's normal STATUS response returns the accepted job; observations and
+timing samples remain inside the mission sandbox.
+
+Accepted slots read **Shared by <callsign>**. The server uses the requester's
+aircraft callsign when available, otherwise its pilot name, then its slot name.
+The bounded display label is separate from authentication and job identity.
 
 Each aircraft has **two TDOA slots total**, shared between its own manually
 selected targets and accepted partner jobs. Select a radar in TDOA SLOT 1 or 2
@@ -71,15 +83,25 @@ The opaque surface consumes underlying clicks. Popup content is paged, closes
 when leaving the tab or starting a transfer, and follows panel scaling. This
 implementation does not rely on an unverified ComboList skin or popup API.
 
+## HSD TDOA information
+
+Emitter labels append **TD** for fresh accepted timing or **TD?** for a reserved
+slot waiting for useful timing. The selected-track footer shows fusion state,
+contributor count, slot number, waiting reason and requester callsign for
+borrowed slots. Hover for the full slot status and existing datalink information.
+A **TDOA n/2** counter includes own and partner jobs. It is hidden while MAP SET
+occupies that footer row; the track cues remain available. These cues are
+independent of the friendly-symbol DL display selector.
+
 ## Compatibility and checks
 
 Update the server hook, embedded mission, client relay and panel together.
-STATUS requires `esmSettingsVersion=2` and `esmSettingsTransportVersion=2` for
+STATUS requires `esmSettingsVersion=3` and `esmSettingsTransportVersion=3` for
 these controls. Older versions show an update message. Session protocol v1 and
 track schema 1 remain unchanged. Actions retain authenticated pilot binding,
 command context, bounded values, replay protection and no automatic SET retry.
 
-[Generated previews](../screenshots/esm-dropdowns/ESM-README.md) show SETUP,
+[Generated previews](../screenshots/tdoa-awareness/ESM-README.md) show SETUP,
 STATUS, focus selections, open dropdowns, watchlist editing, resizing, silence,
 offline and compatibility states. These are Qt previews, not live DCS or VR
 captures. Live dropdown hit-testing, headset readability and multiplayer checks

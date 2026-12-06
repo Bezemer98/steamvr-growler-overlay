@@ -103,6 +103,31 @@ class ESMSettingsTests(unittest.TestCase):
         self.setUp(); self.cmd('esm_tdoa1',self.tid()); self.lua.execute('sampleTracks(102)')
         self.cmd('esm_share','OFF'); self.lua.execute('sampleTracks(104)')
         self.assertEqual(self.report('Bravo')['tdoaUsed'],0)
+    def test_shared_slots_identify_requester_and_map_metadata(self):
+        self.lua.execute("jet.getCallsign=function() return 'Enfield11' end; jet.z=-20000; wing.z=20000; sampleTracks(102)")
+        self.cmd('esm_tdoa1',self.tid())
+        self.lua.execute('sampleTracks(104)')
+        borrowed=self.report('Bravo')['tdoaSlots'][0]
+        self.assertEqual(borrowed['sharedBy'],'Enfield11')
+        self.assertEqual(borrowed['kind'],'PARTNER')
+        contact=next(c for c in json.loads(self.api.map('Bravo'))['contacts'] if c['name']=='Flap Lid')
+        self.assertEqual(contact['track']['sharedBy'],'Enfield11')
+        self.assertEqual(contact['track']['tdoaRole'],'PARTNER')
+        self.lua.execute("jet.getCallsign=function() error('unavailable') end")
+        self.assertEqual(self.report('Bravo')['tdoaSlots'][0]['sharedBy'],'Alpha')
+        self.lua.execute("jet.pilot='Replacement'")
+        self.assertNotIn('sharedBy',self.report('Bravo')['tdoaSlots'][0])
+    def test_threat_categories_match_jammer_choices_and_rank_admission(self):
+        self.lua.execute("naval=unit('ZZ Naval',92,group('Naval',3,1)); for i=1,10 do unit('Extra '..i,110+i,battery) end; sampleTracks(102)")
+        self.assertEqual(self.lua.eval('state.esm.tracks["ZZ Naval"].effort'),0)
+        for category in ['ALL','EWR','SAM','SHORAD','SEA','OTHER']:
+            self.cmd('esm_plan',category)
+            self.assertEqual(self.report()['plan'],category)
+        self.cmd('esm_plan','SEA'); self.lua.execute('sampleTracks(104)')
+        self.assertEqual(self.lua.eval('state.esm.tracks["ZZ Naval"].category'),'SEA')
+        self.assertEqual(self.lua.eval('state.esm.tracks["ZZ Naval"].effort'),1)
+        self.assertEqual(self.report()['activeCount'],5)
+
     def test_watchlist_atomic_apply_paging_and_wrong_track_ids(self):
         self.cmd('esm_watch_set',self.tid())
         self.assertEqual(len(self.report()['watch']),1)

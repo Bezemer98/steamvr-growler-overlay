@@ -213,7 +213,7 @@ local function boot()
 
   local function command(action, value)
     if ready and not paused and not hsd.jetBusy then
-      if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=2 or state.esmSettingsTransportVersion~=2) then return false end
+      if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=3 or state.esmSettingsTransportVersion~=3) then return false end
       if action=='xmit' and value=='ON' and state.targetingMode~='MANUAL' then return false end
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
@@ -351,8 +351,27 @@ local function boot()
     hsd.declutterButton:setText(hsd.declutter)
     hsd.declutterButton:setTooltipText(scene.dlinkCounts or 'Cycle HSD declutter')
     hsd.detail:setText(scene.detail or '')
-    hsd.participants:setText(scene.focused and (scene.focused.dlinkBadge or
-      (scene.focused.selected and 'YOU' or '')) or '')
+    local focused=scene.focused
+    local track=focused and focused.track
+    local td=type(state.esm)=='table' and state.esm or {}
+    local fusion=track and (track.tdoa and 'TDOA ACTIVE' or track.tdoaRole and 'TDOA WAIT' or track.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')
+    local cue=track and string.format('%s | %d RX',fusion,track.contributors or 1) or ''
+    local tooltip={cue}
+    for i,job in ipairs(td.tdoaSlots or {}) do
+      if track and job.id==track.id and job.kind~='EMPTY' then
+        cue=cue..' | SLOT '..i
+        tooltip[#tooltip+1]=job.status or ''
+        if not track.tdoa then cue=cue..' | '..(({['POOR CROSSING ANGLE']='GEOMETRY',['PARTNER NOT OBSERVING']='NO SIGNAL',['WAITING FOR PARTNER']='WAIT PARTNER'})[job.status] or 'WAIT') end
+        if job.sharedBy then cue=cue..' | Shared by '..tactical.shortName(job.sharedBy,12) end
+      end
+    end
+    if cue=='' then cue=focused and (focused.dlinkBadge or (focused.selected and 'YOU' or '')) or '' end
+    hsd.participants:setText(cue)
+    hsd.participants:setTooltipText(table.concat(tooltip,'\n')..(track and track.sharedBy and '\nShared by '..track.sharedBy or '')..
+      (focused and focused.dlinkBadge and '\n'..focused.dlinkBadge or ''))
+    hsd.tdoaBadge:setText(type(td.tdoaUsed)=='number' and ('TDOA '..td.tdoaUsed..'/2') or 'TDOA --')
+    hsd.tdoaBadge:setVisible(not hsd.mapSettings)
+    hsd.tdoaBadge:setTooltipText('TDOA slots in use, including partner jobs. TD = timing active; TD? = assigned and waiting. Open ESM SETUP to select or release slots.')
     hsd.detail:setTooltipText((hsd.backgroundError and hsd.backgroundError..'\n' or '')..(scene.detail or '')..(scene.focused and scene.focused.dlinkBadge and '\n'..scene.focused.dlinkBadge or ''))
     hsd.scene=scene
     if not scene.expanded then hsd.expandName=nil end
@@ -427,7 +446,7 @@ local function boot()
 
   renderESM=function()
     if not esm.focusLabel then return end
-    local supported=state.esmSettingsVersion==2 and state.esmSettingsTransportVersion==2
+    local supported=state.esmSettingsVersion==3 and state.esmSettingsTransportVersion==3
     local e=ready and supported and type(state.esm)=='table' and state.esm or {}
     local f=e.focus
     if not ready or hsd.jetBusy or page~='ESM' then esm.popup=nil end
@@ -435,7 +454,7 @@ local function boot()
     esm.focusLabel:setText(f and (f.id..' | '..f.label..' | Q'..f.quality..'  v') or 'Select track  v')
     esm.status:setText(string.format('%s | %d / %d building | %.2fx speed | %d TDOA slots / 2',
       e.task or 'BALANCED',e.activeCount or 0,e.capacity or 5,e.rate or 1,e.tdoaUsed or 0))
-    esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v2.' or
+    esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v3.' or
       f and ('Q'..f.quality..' | '..f.limiting..' | '..(f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')) or 'Background bearing warnings remain available.')
     esm.details:setText(f and string.format('QUALITY          Q%d\nEST. POSITION    %s\n95%% ELLIPSE      %s\nAGE              %ds\nCONTRIBUTORS     %d\nFUSION           %s',
       f.quality,f.latitude and string.format('%.4f / %.4f',f.latitude,f.longitude) or 'RANGE UNRESOLVED',
@@ -453,14 +472,14 @@ local function boot()
     for _,drop in ipairs(esm.drops or {}) do
       local text=drop.label
       if drop.action=='esm_focus' then text=f and (f.id..' | '..f.label..' | Q'..f.quality) or 'Select track'
-      elseif drop.action=='esm_plan' then text=({ALL='ALL THREATS',AIR_DEFENCE='AIR DEFENCE',NAVAL='NAVAL',CUSTOM='CUSTOM WATCHLIST'})[e.plan] or 'ALL THREATS'
+      elseif drop.action=='esm_plan' then text=({ALL='ALL',EWR='EWR',SAM='SAM',SHORAD='SHORAD',SEA='SEA',OTHER='OTHER',CUSTOM='CUSTOM WATCHLIST'})[e.plan] or 'ALL THREATS'
       elseif drop.action=='esm_sector' then text=({ALL='ALL ROUND',FORWARD='FORWARD',SELECTED='SELECTED SECTOR'})[e.sector] or 'ALL ROUND'
       elseif drop.action=='esm_share' then text=e.sharing=='OFF' and 'OFF' or 'FLIGHT (SHARE & RECEIVE)'
       elseif drop.action=='esm_focus1' or drop.action=='esm_focus2' then text=e['focusLabel'..drop.action:sub(-1)] or 'Select emitter'
       elseif drop.action=='esm_tdoa1' or drop.action=='esm_tdoa2' then
         local job=e.tdoaSlots and e.tdoaSlots[tonumber(drop.action:sub(-1))]
-        text=job and (job.label..(job.kind=='PARTNER' and ' [PARTNER]' or '')) or 'Empty'
-        drop.item:setTooltipText(job and job.status or 'Select an emitter. Partners auto-accept if a TDOA slot is free.')
+        text=job and (job.label..(job.kind=='PARTNER' and (' | Shared by '..tostring(job.sharedBy or 'Unavailable')) or '')) or 'Empty'
+        drop.item:setTooltipText(job and ((job.sharedBy and 'Shared by '..job.sharedBy..' | ' or '')..job.status) or 'Select an emitter. Partners auto-accept if a TDOA slot is free.')
       end
       drop.item:setText(text..'  v'); drop.item:setEnabled(available)
     end
@@ -637,7 +656,7 @@ local function boot()
     statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or ew.linkStatus)))
     statusLabel:setTooltipText(not ready and (state.message or hsd.lastMessage or '') or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
-    contextLabel:setText((hsd.notice and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
+    contextLabel:setText((hsd.notice and hsd.notice~='' and socket.gettime()<(hsd.noticeUntil or 0)) and hsd.notice or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
       or (linkUp and state.message) or 'Connect to the server and occupy your Growler slot.'))
     if contextLabel.setTooltipText then contextLabel:setTooltipText((not ready and linkUp and state.message) or hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
@@ -775,7 +794,7 @@ local function boot()
       item._growlerDropdownAction=action
       esm.drops[#esm.drops+1]={item=item,action=action,label=label}
       item:addChangeCallback(function()
-        if not ready or paused or hsd.jetBusy or state.esmSettingsVersion~=2 or esm.popup then return end
+        if not ready or paused or hsd.jetBusy or state.esmSettingsVersion~=3 or esm.popup then return end
         esm.popup={title=label,action=action,options=options}
         renderESM()
       end)
@@ -793,7 +812,7 @@ local function boot()
     dropdown('FOCUS TRACK 1',276,'SETUP','esm_focus1',nil,true)
     dropdown('FOCUS TRACK 2',314,'SETUP','esm_focus2',nil,true)
     esmRow('SETUP',354,'ANALYSIS OBJECTIVE','esm_goal','goal',{{'Q3 LOCATION','Q3'},{'Q4 PRECISION','Q4'}})
-    dropdown('Threats',422,'SETUP','esm_plan',{{'ALL THREATS','ALL'},{'AIR DEFENCE','AIR_DEFENCE'},{'NAVAL','NAVAL'},{'CUSTOM WATCHLIST','CUSTOM'}})
+    dropdown('Threats',422,'SETUP','esm_plan',{{'ALL','ALL'},{'EWR','EWR'},{'SAM','SAM'},{'SHORAD','SHORAD'},{'SEA','SEA'},{'OTHER','OTHER'},{'CUSTOM WATCHLIST','CUSTOM'}})
     dropdown('Sector',460,'SETUP','esm_sector',{{'ALL ROUND','ALL'},{'FORWARD','FORWARD'},{'SELECTED SECTOR','SELECTED'}})
     dropdown('Sharing',498,'SETUP','esm_share',{{'OFF','OFF'},{'FLIGHT (SHARE & RECEIVE)','FLIGHT'}})
     dropdown('TDOA SLOT 1',536,'SETUP','esm_tdoa1')
@@ -978,6 +997,7 @@ local function boot()
     end)
     local settings=widget('Button','MAP SET',548,632,92,26,'MAP')
     settings:addChangeCallback(function() hsd.mapSettings=not hsd.mapSettings; renderMap() end)
+    hsd.tdoaBadge=widget('Static','TDOA 0/2',20,666,150,16,'MAP','mapown')
     hsd.detail=widget('Static','',20,632,400,16,'MAP','mapown')
     hsd.participants=widget('Static','',20,648,400,16,'MAP','mapown')
     hsd.guideButton=widget('Button','GUIDE OFF',428,632,114,26,'MAP')

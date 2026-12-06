@@ -110,6 +110,8 @@ function map.trackText(marker,compact)
   if track.source and not compact then
     text=text..string.format(' | %s %d RX%s',track.source,track.contributors or 1,track.tdoa and ' + TDOA' or '')
   end
+  if track.tdoaRole and not compact then text=text..(track.tdoa and ' | TDOA ACTIVE' or ' | TDOA WAIT') end
+  if track.sharedBy and not compact then text=text..' | Shared by '..track.sharedBy end
   if marker.bearingOnly then return text..' | BEARING ONLY | RANGE UNKNOWN' end
   local ellipse=track.ellipse
   if type(ellipse)=='table' then
@@ -482,6 +484,7 @@ function map.scene(snapshot, rangeNm, focus, expandName,animationTime,dlink,insp
     local effect=({jammed='JAM',eccm='REACQ',burnthrough='BT'})[marker.jamming.state]
     local text=map.shortName(marker.displayName,18)
     if marker.track then text=marker.track.id..' '..map.shortName(marker.displayName,12)..' Q'..tostring(marker.track.quality) end
+    if marker.track then text=text..(marker.track.tdoa and ' TD' or marker.track.tdoaRole and ' TD?' or '') end
     if declutter=='ALL' and marker.harmCode then text=text..' ['..marker.harmCode..']' end
     if effect then text=text..' '..effect end
     -- Reserve a full scaled glyph cell plus margin, rather than average

@@ -67,7 +67,7 @@ class SessionHookTests(unittest.TestCase):
         self.request(2,1,generation,1,'STATUS','','','')
         self.flush()
         status=json.loads(self.g.offers[2][5])
-        self.assertEqual(status['esmSettingsTransportVersion'],2)
+        self.assertEqual(status['esmSettingsTransportVersion'],3)
         context=status['commandContext']
         self.lua.execute('''sandbox.GROWLER_AEA_VR_API.command=function(player,action,value,unit)
           calls[#calls+1]={player=player,action=action,value=value,unit=unit}

@@ -219,7 +219,7 @@ class NativePanelLuaTests(unittest.TestCase):
                 contributors=2,source='FUSED',tdoa=True,majorM=800,minorM=100,
                 objectiveMet=False,limiting='COLLECTING'))
         settings.update(extra)
-        return dict(esmSettingsVersion=2,esmSettingsTransportVersion=2,esmTrackVersion=1,esm=settings)
+        return dict(esmSettingsVersion=3,esmSettingsTransportVersion=3,esmTrackVersion=1,esm=settings)
 
     def test_esm_mode_waits_for_confirmed_settings(self):
         self.update(status=self.esm_status())
@@ -251,6 +251,42 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findButton('CANCEL').click()")
         self.assertEqual(len(self.requests),before)
         self.assertFalse(any(r.get('action')=='esm_watch_set' for r in self.requests))
+
+    def test_hsd_tdoa_and_shared_origin_remain_visible_with_dlink_hidden(self):
+        track=dict(id='T1',quality=3,state='FRESH',age=0,source='FUSED',contributors=2,tdoa=True,
+            tdoaRole='PARTNER',sharedBy='Enfield11',ellipse=dict(majorM=800,minorM=200,headingDeg=30))
+        tactical=dict(version=2,trackVersion=1,available=True,ownship=dict(northM=0,eastM=0),
+            contacts=[dict(name='Radar',displayName='Big Bird',northM=18520,eastM=0,track=track)])
+        status=self.esm_status(tdoaUsed=1,tdoaSlots=[dict(id='T1',kind='PARTNER',label='Big Bird',
+            sharedBy='Enfield11',status='FIX IN PROGRESS')])
+        self.update(status=status,tactical=tactical)
+        self.lua.execute("window.hotkey(); findButton('DL FLIGHT').click(); findButton('DL GLOBAL').click()")
+        texts=[str(w['text']) for w in self.lua.globals().widgets.values() if w['visible']]
+        self.assertIn('TDOA 1/2',texts)
+        self.assertTrue(any('TDOA ACTIVE' in t and 'Shared by Enfield11' in t for t in texts))
+        self.assertTrue(any(t.endswith(' TD') for t in texts))
+        track['tdoa']=False
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()'); self.update(status=status,tactical=tactical)
+        texts=[str(w['text']) for w in self.lua.globals().widgets.values() if w['visible']]
+        self.assertTrue(any(t.endswith(' TD?') for t in texts))
+        self.assertTrue(any('TDOA WAIT' in t for t in texts))
+        self.lua.execute("findButton('MAP SET').click()")
+        self.assertFalse(any(w['visible'] and w['text']=='TDOA 1/2' for w in self.lua.globals().widgets.values()))
+    def test_empty_notice_does_not_hide_current_pilot_context(self):
+        self.update(ready=False,status={},message='Relay unavailable')
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status=dict(player='Bravo',unit='[EA-18G]1-2'),message='')
+        self.lua.execute('window.hotkey()')
+        context=next(w for w in self.lua.globals().widgets.values() if w['bounds'] and w['bounds']['x']==198 and w['bounds']['y']==6)
+        self.assertIn('Bravo',context['text'])
+
+    def test_esm_threat_dropdown_exposes_jammer_categories(self):
+        self.update(status=self.esm_status())
+        self.lua.execute("window.hotkey(); findButton('ESM').click(); for _,w in ipairs(widgets) do if w._growlerDropdownAction=='esm_plan' then w.click(); break end end")
+        texts={str(w['text']) for w in self.lua.globals().widgets.values() if w['visible']}
+        self.assertTrue({'ALL','EWR','SAM','SHORAD','SEA','OTHER'}.issubset(texts))
+        self.lua.execute("findButton('SEA').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_plan','SEA'))
 
     def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
         self.lua.execute('window.hotkey()')

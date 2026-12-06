@@ -1,7 +1,7 @@
 # One-client TDOA mission
 
 Use `missions/Marianas Growler Solo TDOA Test.miz` from branch `Tracks`.
-Adapter **1.14** and the current server hook, relay and native panel are required.
+Adapter **1.15** and the current server hook, relay and native panel are required.
 The mission has one human test pilot in **[EA-18G]1-1** and a stock F-16C AI
 receiver named **[EA-18G]1-4**. The second existing client slot can stay empty.
 The CJS Growler requirement for the human slot is preserved from the template.
@@ -39,7 +39,7 @@ with the repository installer:
 ```
 
 Select this separate mission in the dedicated server UI and start/reload it.
-Verify the server log reports adapter **1.14** loaded and the mission API
+Verify the server log reports adapter **1.15** loaded and the mission API
 round-trip check succeeds. On the pilot PC, run **autoinstall.bat** after pulling,
 then start DCS normally and join. Installer success alone does not establish
 which embedded Lua the running mission loaded.
@@ -62,7 +62,7 @@ Do not treat the suggested HSD guide as a formation command for this test.
 
 ## Test sequence
 
-1. Open ESM. Set **BALANCED**, **ALL THREATS**, **ALL ROUND**, **FLIGHT**.
+1. Open ESM. Set **BALANCED**, **ALL**, **ALL ROUND**, **FLIGHT**.
    Leave both TDOA slots empty initially. Expect one available partner and,
    when geometry supports it, **COOPERATIVE AOA / 2 contributors**. There
    should be **no TDOA ACTIVE** indication without manual selection.
@@ -86,6 +86,15 @@ Do not treat the suggested HSD guide as a formation command for this test.
    partners, one current contributor and no active TDOA. Previously measured
    positions remain estimates and age normally. Re-enable the partner to test
    recovery while the original requests are still within their five-minute lease.
+
+To test **incoming sharing labels with one client**, clear your own two TDOA
+slots, select a radar using the ESM STATUS track dropdown, and wait two seconds.
+Choose **Partner requests your selected track** in the F10 test menu. The AI
+requests that emitter if it has a free slot and can observe it. Your aircraft
+auto-accepts if you have space, and the borrowed slot should read **Shared by
+Springfield14** (or **Springfield14 (SIM)** when the callsign API is unavailable).
+The HSD shows the same origin. Use Print partner slot usage for a failed
+request's reason. The AI remains passive and cannot authenticate as a player.
 
 If the test takes too long, restart this test mission and repeat. For comparison,
 WIDE can build ten tracks at 0.75x; BALANCED five at 1x; FOCUS two selected

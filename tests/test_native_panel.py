@@ -100,8 +100,8 @@ class NativeRelayTests(unittest.TestCase):
 
     def test_esm_requires_capabilities_and_accepts_only_current_request(self):
         self.assertFalse(self.call(kind='set',action='esm_task',value='FOCUS')['accepted'])
-        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=2,
-            esmSettingsTransportVersion=2,esm=dict(incoming=dict(id='R7'))))
+        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=3,
+            esmSettingsTransportVersion=3,esm=dict(incoming=dict(id='R7'))))
         self.assertTrue(self.call(id=2,kind='set',action='esm_task',value='FOCUS')['accepted'])
         self.assertFalse(self.call(id=3,kind='set',action='esm_accept',value='R6')['accepted'])
         self.assertTrue(self.call(id=4,kind='set',action='esm_accept',value='R7')['accepted'])

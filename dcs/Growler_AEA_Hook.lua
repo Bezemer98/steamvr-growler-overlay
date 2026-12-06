@@ -137,7 +137,7 @@ local actionValues = {
   loadout="1xALQ99 2xALQ99 3xALQ99 2xALQ249 2xALQ249_1xALQ99", power="LOW NORM HIGH",
   band="BOTH S-BAND X-BAND", offensive_bias="AUTO FORWARD LEFT RIGHT AFT",
   defensive_sector="ANY FORWARD LEFT RIGHT AFT", messages="LOW NORM DEBUG",
-  esm_task="WIDE BALANCED FOCUS",esm_plan="ALL AIR_DEFENCE NAVAL CUSTOM",
+  esm_task="WIDE BALANCED FOCUS",esm_plan="ALL EWR SAM SHORAD SEA OTHER CUSTOM",
   esm_focus="NEXT PREVIOUS CLEAR",esm_goal="Q3 Q4",esm_watch="ADD REMOVE CLEAR",
   esm_share="OFF FLIGHT",
   esm_fix="REQUEST CANCEL",esm_sector="ALL FORWARD SELECTED",esm_heading="LEFT RIGHT TRACK",
@@ -202,7 +202,7 @@ local function dispatchRequest(client, state, fields, now)
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"esmSettingsTransportVersion":2,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    local prefix = '{"esmSettingsTransportVersion":3,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
     prefix = prefix .. '"commandContext":"' .. context .. '",'
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
       .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"

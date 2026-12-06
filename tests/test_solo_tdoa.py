@@ -57,6 +57,17 @@ class SoloReceiverTests(unittest.TestCase):
         self.assertIsNotNone(self.lua.eval('peer.esm'))
         self.lua.execute('jet.pilot=nil'); self.step(16)
         self.assertIsNone(self.lua.eval('peer.esm'))
+    def test_reverse_request_shows_shared_by_on_human_slot(self):
+        track=self.lua.eval('state.esm.tracks["Flap Lid"].id')
+        self.command('esm_focus',track)
+        self.lua.execute('GROWLER_ESM_TEST.requestSelected=true')
+        self.step(2)
+        report=json.loads(self.api.status('Alpha'))['esm']
+        self.assertEqual(report['tdoaUsed'],1)
+        self.assertEqual(report['tdoaSlots'][0]['kind'],'PARTNER')
+        self.assertEqual(report['tdoaSlots'][0]['sharedBy'],'Springfield14 (SIM)')
+        self.assertFalse(self.lua.eval('peer.xmit'))
+
     def test_feature_is_absent_without_explicit_test_configuration(self):
         self.lua.execute('GROWLER_ESM_TEST=nil'); self.step(2)
         self.assertIsNone(self.lua.eval('peer.esm'))

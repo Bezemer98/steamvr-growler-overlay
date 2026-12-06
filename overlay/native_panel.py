@@ -36,7 +36,7 @@ VALUES = {
     "messages": {"LOW", "NORM", "DEBUG"},
     "clear_targets": {""}, "reset_defaults": {""},
     "esm_task": {"WIDE", "BALANCED", "FOCUS"},
-    "esm_plan": {"ALL", "AIR_DEFENCE", "NAVAL", "CUSTOM"},
+    "esm_plan": {"ALL", "EWR", "SAM", "SHORAD", "SEA", "OTHER", "CUSTOM"},
     "esm_focus": {"NEXT", "PREVIOUS", "CLEAR"}, "esm_goal": {"Q3", "Q4"},
     "esm_watch": {"ADD", "REMOVE", "CLEAR"}, "esm_share": {"OFF", "FLIGHT"},
 
@@ -311,8 +311,8 @@ class NativePanelRelay:
                             valid = bool(incoming.get("id") == value and value.startswith("R")
                                          and value[1:].isascii() and value[1:].isdigit() and len(value) <= 12)
                         if action.startswith("esm_"):
-                            valid = bool(valid and self.status.get("esmSettingsVersion") == 2
-                                         and self.status.get("esmSettingsTransportVersion") == 2)
+                            valid = bool(valid and self.status.get("esmSettingsVersion") == 3
+                                         and self.status.get("esmSettingsTransportVersion") == 3)
                         if action == 'xmit' and value == 'ON' and self.status.get('targetingMode') != 'MANUAL':
                             valid = False
                     accepted = bool(command_ready and valid and (self.worker.submit(action, value, context)

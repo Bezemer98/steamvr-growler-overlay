@@ -1896,7 +1896,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.14"
+local VR_MISSION_VERSION = "1.15"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2534,8 +2534,7 @@ function vrEsm.weights(unit,st,ordered,now)
     local focused=false
     for _,name in pairs(cfg.focusSlots) do if name==entry.name then focused=true; priority=math.max(priority,80) end end
     local category=entry.target.uiCategory
-    local preferred=cfg.plan=="ALL" or (cfg.plan=="AIR_DEFENCE" and
-      (category=="SAM" or category=="SHORAD" or category=="EWR")) or (cfg.plan=="NAVAL" and category=="SEA")
+    local preferred=cfg.plan=="ALL" or cfg.plan==category
     if cfg.plan=="CUSTOM" then preferred=cfg.watch[entry.target.bestUnit:getTypeName()]==true end
     if preferred then priority=priority+4 end
     if cfg.sector~="ALL" and track and track.bearing then
@@ -2704,6 +2703,7 @@ function vrTracks.service(_,now)
         used=used+1; parts[#parts+1]="Slot "..slot..": "..job.kind.." / "..tostring(job.target)
       end
       parts[#parts+1]="Partner TDOA slots: "..used.." / 2"
+      if cfg.lastRequestResult then parts[#parts+1]=cfg.lastRequestResult end
       return table.concat(parts,"\n")
     end
   end
@@ -2718,6 +2718,22 @@ function vrTracks.service(_,now)
       if sampled and st.esm then st.esm.side=unit:getCoalition() end
       if not sampled and env and env.warning then env.warning("[GrowlerAEA] ESM sample failed: "..tostring(err)) end
     else st.esm=nil end
+  end
+  if type(cfg)=="table" and cfg.requestSelected then
+    cfg.requestSelected=nil
+    local owner=AEA.jammers[cfg.ownerName]
+    local peer=AEA.jammers[cfg.unitName]
+    local unit=Unit.getByName(cfg.unitName)
+    if vrEsm.testReceiver(unit) and owner and owner.esm and peer and peer.esm then
+      local name=owner.esm.settings.focus
+      local track=name and peer.esm.tracks[name]
+      local slot=not peer.esm.jobs[1] and 1 or not peer.esm.jobs[2] and 2
+      if track and slot then
+        local ok,message=vrEsm.slot(unit,peer,"esm_tdoa"..slot,track.id,now)
+        cfg.lastRequestResult=message
+        if ok then vrEsm.assist(owner,now) end
+      else cfg.lastRequestResult=track and "Partner has no free TDOA slot" or "Select a track that the partner can observe" end
+    end
   end
   vrTracks.fuse(now)
   for _,st in pairs(AEA.jammers) do
@@ -2818,7 +2834,7 @@ function vrEsm.apply(unit,st,action,value,now)
   local cfg=receiver.settings
   local selected=vrEsm.focus(receiver)
   local enums={esm_task={WIDE=true,BALANCED=true,FOCUS=true},
-    esm_plan={ALL=true,AIR_DEFENCE=true,NAVAL=true,CUSTOM=true},esm_share={OFF=true,FLIGHT=true},
+    esm_plan={ALL=true,EWR=true,SAM=true,SHORAD=true,SEA=true,OTHER=true,CUSTOM=true},esm_share={OFF=true,FLIGHT=true},
     esm_sector={ALL=true,FORWARD=true,SELECTED=true}}
   local fields={esm_task="task",esm_plan="plan",esm_share="sharing",esm_mode="fixMode",esm_assist="assist",esm_sector="sector"}
   if action=="esm_page" and ({["1"]=true,["2"]=true,["3"]=true,["4"]=true})[value] then
@@ -2903,6 +2919,24 @@ function vrEsm.apply(unit,st,action,value,now)
   else return false,"Unsupported ESM action or value" end
   return true,"ESM setting applied"
 end
+function vrEsm.sharedBy(st,job,now)
+  if job.kind~="PARTNER" then return nil end
+  local owner=AEA.jammers[job.owner]
+  if not owner or not vrEsm.sameFlight(st,owner) or not vrEsm.validRequest(owner,now,job.id) then return nil end
+  local unit=Unit.getByName(owner.unitName)
+  local ok,name=pcall(function() return unit:getCallsign() end)
+  if ok and type(name)=="number" then name=tostring(name) end
+  if not ok or (type(name)~="string" and type(name)~="number") or tostring(name)=="" then
+    ok,name=pcall(function() return unit:getPlayerName() end)
+  end
+  if not ok or type(name)~="string" or name=="" then
+    name=vrEsm.testReceiver(unit) and "Springfield14 (SIM)" or owner.unitName
+  end
+  local text=tostring(name):gsub("[%z\1-\31]","")
+  local count=math.min(24,#text)
+  while count>0 and text:byte(count+1) and text:byte(count+1)>=128 and text:byte(count+1)<192 do count=count-1 end
+  return text:sub(1,count)
+end
 function vrEsm.report(unit,st,now)
   local receiver=vrEsm.ensure(unit,st,now)
   local cfg=receiver.settings
@@ -2970,7 +3004,8 @@ function vrEsm.report(unit,st,now)
       local track=receiver.tracks[job.target]
       local item={id=track and track.id or "NONE",label=job.kind=="BUSY" and "TEST SLOT OCCUPIED" or track and tostring(track.displayName):sub(1,32) or "Awaiting observation",
         kind=job.kind,requestId=job.id,status="WAITING FOR PARTNER"}
-      if job.kind=="PARTNER" then item.status="ASSISTING "..job.owner:sub(1,24) end
+      item.sharedBy=vrEsm.sharedBy(st,job,now)
+      if job.kind=="PARTNER" then item.status="SHARED BY "..(item.sharedBy or "UNAVAILABLE") end
       for _,peer in pairs(AEA.jammers) do
         if vrEsm.sameFlight(st,peer) and vrEsm.timingPair(st,peer,job.target,now) then
           item.status="PARTNER NOT OBSERVING"
@@ -3108,7 +3143,7 @@ vrEsmMenu=function(unit,st,root)
     for _,value in ipairs(values) do add(value,parent,action,value) end
   end
   options("COLLECTION TASK","esm_task",{"WIDE","BALANCED","FOCUS"})
-  options("THREAT PLAN","esm_plan",{"ALL","AIR_DEFENCE","NAVAL","CUSTOM"})
+  options("THREAT PLAN","esm_plan",{"ALL","EWR","SAM","SHORAD","SEA","OTHER","CUSTOM"})
   local slots=sub("FOCUS / TDOA SLOTS",menu)
   for _,action in ipairs({"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2"}) do
     add(action.." SELECT",slots,action,"CURRENT")
@@ -3160,7 +3195,7 @@ local function vrStatus(playerName,slotUnit)
   if not unit then return vrJson({ready=false,message=reason or "No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
-    esmTrackVersion=1,esmSettingsVersion=2,esm=vrEsm.report(unit,st,timer.getTime()),
+    esmTrackVersion=1,esmSettingsVersion=3,esm=vrEsm.report(unit,st,timer.getTime()),
     targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
     jammingModel="RADAR_EMISSION",jammingModelVersion=1,
@@ -3296,6 +3331,11 @@ local function vrMap(playerName,page,filter,rangeNm,slotUnit)
     for _,entry in ipairs(ordered) do
       if #result.contacts>=12 then break end
       local summary=vrTracks.summary(entry.track,result.time)
+      for _,job in pairs(receiver.jobs or {}) do
+        if job.target==entry.name and (job.kind=="OWN" or job.kind=="PARTNER") then
+          summary.tdoaRole=job.kind; summary.sharedBy=vrEsm.sharedBy(st,job,result.time)
+        end
+      end
       local contact={name=entry.name,displayName=entry.track.displayName,category=entry.track.category,
         selected=entry.selected,track=summary,northM=summary.northM,eastM=summary.eastM}
       -- Centre is carried once, alongside the bounded ellipse and latest ray.
