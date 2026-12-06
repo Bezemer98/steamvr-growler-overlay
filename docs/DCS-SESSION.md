@@ -91,6 +91,15 @@ On an unsupported host expect **EW NOT AVAILABLE** and disabled controls.
 The client attempts another capability check after 30 seconds. If a SET
 reply is interrupted, inspect the refreshed STATUS before submitting again.
 
+HSD adds MAP/DLINK reads to the serialized session queue. The client services
+at most one auxiliary read per scheduling pass, then checks STATUS/SET again;
+oldest-due selection keeps TARGETS/MAP/DLINK progressing. Status remains subject
+to the existing four-second freshness limit. Increasing LAN bandwidth does not
+remove mission/RPC processing delays. Runtime logs distinguish `EW STATUS
+expired ... while transport remains connected` from a transport reconnect and
+record recovery. DCS client logs separately record EW ready/unavailable changes
+and stale local relay reply gaps. No timeout or command-retry policy is relaxed.
+
 ## Client uninstall
 
 Close DCS and any manually started relay, then run `uninstall.bat` from

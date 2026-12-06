@@ -60,6 +60,20 @@ class NativeRelayTests(unittest.TestCase):
         self.assertEqual(state['targets'][0]['name'], 'SA-10 Group')
         self.worker.submit.assert_not_called()
 
+    def test_expired_status_is_distinguished_from_link_loss_and_logged_once(self):
+        self.relay._state_time-=5
+        with self.assertLogs('overlay.native_panel',level='INFO') as captured:
+            first=self.call(id=1)
+            self.call(id=2)
+            self.relay.status_received(dict(ready=True,targetingMode='MANUAL'))
+            recovered=self.call(id=3)
+        self.assertFalse(first['ready'])
+        self.assertTrue(self.relay.connected)
+        self.assertTrue(recovered['ready'])
+        self.assertEqual(len(captured.output),2)
+        self.assertIn('transport remains connected',captured.output[0])
+        self.assertIn('without a transport reconnect',captured.output[1])
+
     def test_esm_history_selection_and_completion_only_accept_current_reported_ids(self):
         self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=4,
             esmSettingsTransportVersion=4,esm=dict(events=[[1,110,'REACQUIRED','T7','Radar',0,0,0]],

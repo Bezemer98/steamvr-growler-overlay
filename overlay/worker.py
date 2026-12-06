@@ -159,7 +159,23 @@ class NetworkWorker(QThread):
                             range_supported = state.get("transmitterRange") is True
                             self.status_received.emit(state)
                         next_status = time.monotonic() + 0.8
-                    if now >= next_targets:
+                    # A batch of TARGETS + MAP + DLINK can outlast the relay's
+                    # status freshness window even while heartbeats stay healthy.
+                    # Return to STATUS/SET scheduling after one auxiliary read;
+                    # oldest-due selection prevents one stream starving the rest.
+                    now = time.monotonic()
+                    scope = self._dlink_scope
+                    due = []
+                    if self._commands.empty():
+                        if now >= next_targets:
+                            due.append((next_targets, "TARGETS"))
+                        if self._map_enabled and not map_unsupported and now >= next_map:
+                            due.append((next_map, "MAP"))
+                        if (self._map_enabled and scope != "OFF" and dlink_supported
+                                and not dlink_unsupported and now >= next_dlink):
+                            due.append((next_dlink, "DLINK"))
+                    auxiliary = min(due)[1] if due else None
+                    if auxiliary == "TARGETS":
                         try:
                             targets = (client.request('TARGETS', 'PAGE', str(target_offset))
                                        if targets_paged else client.request("TARGETS"))
@@ -198,7 +214,7 @@ class NetworkWorker(QThread):
                             next_targets = time.monotonic() + (0.20 if following else 2.1)
                         else:
                             next_targets = time.monotonic() + 2.1
-                    if self._map_enabled and not map_unsupported and self._commands.empty() and now >= next_map:
+                    if auxiliary == "MAP":
                         page, category = self._map_request
                         try:
                             if page and (not locations_supported or locations_unsupported or (category!="ALL" and not filters_supported)):
@@ -226,9 +242,7 @@ class NetworkWorker(QThread):
                                 "message": ("Update server hook and mission adapter for tactical MAP. " if map_unsupported else
                                             "Tactical positions temporarily unavailable. ") + str(exc)})
                         next_map = time.monotonic() + (1.1 if page else tactical_interval)
-                    scope = self._dlink_scope
-                    if (self._map_enabled and scope != "OFF" and dlink_supported and not dlink_unsupported
-                            and self._commands.empty() and time.monotonic() >= next_dlink):
+                    if auxiliary == "DLINK":
                         retry_interval = tactical_interval
                         try:
                             snapshot = client.request("DLINK", scope)

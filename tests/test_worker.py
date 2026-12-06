@@ -10,6 +10,36 @@ from tests.dcs_hook_fixture import DcsHookFixture
 
 
 class WorkerBatchTests(unittest.TestCase):
+    def test_slow_hsd_queries_do_not_starve_status_or_optional_streams(self):
+        clock=[100.0]; status_times=[]; kinds=[]
+        class Worker(NetworkWorker):
+            def msleep(self, milliseconds):
+                clock[0]+=milliseconds/1000
+                if clock[0]>135: self._stopping=True
+        worker=Worker(None)
+        worker.set_map_enabled(True); worker.set_dlink_scope('FLIGHT')
+        class Remote:
+            identity='session'
+            def __init__(self, channel): pass
+            def connect(self): pass
+            def check(self): pass
+            def close(self): pass
+            def request(self,kind,action='',value='',**kwargs):
+                kinds.append(kind); clock[0]+=1.2  # Healthy heartbeat, slow serialized RPC round trips.
+                if kind=='STATUS':
+                    status_times.append(clock[0])
+                    return dict(ready=True,unit='Growler',slotId='1',missionGeneration='m',targetingMode='MANUAL',
+                        targetPagingVersion=1,targetPagingTransportVersion=1,ewDatalink=True,ewDatalinkVersion=1,
+                        tacticalIntervalMs=500,transmitterLocations=True,transmitterFilters=True,transmitterRange=True)
+                if kind=='TARGETS': return dict(version=1,offset=int(value),nextOffset=0,items=[])
+                return dict(available=True)
+        with patch('overlay.worker.DcsSessionClient',Remote),patch('overlay.worker.time.monotonic',lambda:clock[0]):
+            worker.run()
+        self.assertTrue({'STATUS','TARGETS','MAP','DLINK'}.issubset(kinds))
+        self.assertNotIn('SET',kinds)
+        self.assertGreater(len(status_times),5)
+        self.assertLess(max(b-a for a,b in zip(status_times,status_times[1:])),4.0)
+
     def run_batch(self, interval, setup_manual=False):
         hook = DcsHookFixture()
         g = hook.globals

@@ -69,6 +69,7 @@ class NativePanelRelay:
         self.status, self.targets = {}, []
         self.message = "Waiting for authenticated server connection"
         self._state_time = 0.0
+        self._status_expired = False
         self._manual_requested = False
         self._lock = threading.RLock()
         self._commands = OrderedDict()
@@ -126,6 +127,7 @@ class NativePanelRelay:
             self.connected = connected
             self.message = detail
             if not connected:
+                self._status_expired = False
                 self.esm_notifications.reset()
                 self._manual_requested = False
                 self.jet.cancel()
@@ -254,7 +256,14 @@ class NativePanelRelay:
                     detail = "GUI ready; in DCS press Ctrl+Shift+J" if report[0] else (
                         "GUI creation failed: " + report[1] if report[1] else "GUI initializing")
                     LOG.info("DCS native hook: %s", detail)
-            fresh = (self.connected and time.monotonic() - self._state_time <= 4.0
+            status_age = time.monotonic() - self._state_time
+            expired = bool(self.connected and self.status.get("ready") and status_age > 4.0)
+            if expired and not self._status_expired:
+                LOG.warning("EW STATUS expired after %.2fs while transport remains connected", status_age)
+            elif self._status_expired and self.connected and self.status.get("ready") and status_age <= 4.0:
+                LOG.info("EW STATUS freshness recovered without a transport reconnect")
+            self._status_expired = expired
+            fresh = (self.connected and status_age <= 4.0
                      and (not channel or channel.belongs_to(self.worker.match_identity, req, address)))
             ready = bool(fresh and self.status.get("ready"))
             context = self.status.get("commandContext", "") if channel else ""

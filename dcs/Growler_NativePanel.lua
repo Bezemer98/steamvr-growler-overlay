@@ -1359,6 +1359,11 @@ local function boot()
               if pending.id==data.id then hsd.pending[name]=nil end
             end
           end
+          if ready and data.ready~=true then
+            log.write('GrowlerNativePanel',log.INFO,'EW state became unavailable: relayConnected='..tostring(data.connected==true)..' page='..page)
+          elseif not ready and data.ready==true then
+            log.write('GrowlerNativePanel',log.INFO,'EW state ready: page='..page)
+          end
           ready=data.ready==true; linkUp=data.connected==true or ready
           if state.unit~=data.status.unit or data.ready~=true then hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}; hsd.jetMode=false; hsd.jetSelection={} end
           if data.jet and (not hsd.jetRequest or data.id>=hsd.jetRequest) then
@@ -1426,6 +1431,7 @@ local function boot()
       if mapMoving or dlMoving then renderMap(now) end
     end
     if now-lastReply > 2 and not hsd.relayStale then
+      log.write('GrowlerNativePanel',log.INFO,string.format('Local relay replies stale: gap=%.2fs page=%s',now-lastReply,page))
       hsd.relayStale=true
       if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
       hsd.dlink={}; hsd.dlinkInspect=nil; hsd.mapMotion=nil; hsd.dlinkMotion=nil
