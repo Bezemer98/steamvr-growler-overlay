@@ -72,6 +72,40 @@ class SoloReceiverTests(unittest.TestCase):
         self.lua.execute('GROWLER_ESM_TEST=nil'); self.step(2)
         self.assertIsNone(self.lua.eval('peer.esm'))
 
+    def test_test_configuration_and_applied_slot_state_are_visible_to_owner(self):
+        def report(): return json.loads(self.api.status('Alpha'))['esm']['testReceiver']
+        self.assertTrue(report()['enabled']); self.assertTrue(report()['live'])
+        self.lua.execute("GROWLER_ESM_TEST.busy=true; GROWLER_ESM_TEST.lastAction='Partner slots BUSY (2 of 2)'")
+        self.assertTrue(report()['pending'])
+        self.step(2)
+        self.assertTrue(report()['busy']); self.assertFalse(report()['pending']); self.assertEqual(report()['used'],2)
+        self.lua.execute('GROWLER_ESM_TEST.enabled=false'); self.step(4)
+        self.assertFalse(report()['enabled']); self.assertFalse(report()['live']); self.assertEqual(report()['used'],0)
+        self.lua.execute('GROWLER_ESM_TEST.enabled=true; GROWLER_ESM_TEST.busy=false'); self.step(6)
+        self.assertTrue(report()['live']); self.assertFalse(report()['busy'])
+        self.assertLessEqual(len(self.api.status('Alpha').encode()),3800)
+        self.lua.execute('GROWLER_ESM_TEST=nil')
+        self.assertNotIn('testReceiver',json.loads(self.api.status('Alpha'))['esm'])
+
+    def test_disabled_reverse_request_reports_reason_in_ew_status(self):
+        self.lua.execute("GROWLER_ESM_TEST.enabled=false; GROWLER_ESM_TEST.requestSelected=true")
+        self.step(2)
+        report=json.loads(self.api.status('Alpha'))['esm']['testReceiver']
+        self.assertEqual(report['lastResult'],'Partner is disabled')
+
+    def test_real_f10_helper_actions_reach_ew_status(self):
+        self.lua.execute("trigger.action.outTextForGroup=function() end; timer.scheduleFunction=function(fn) testControls=fn end")
+        self.lua.execute(Path('dcs/Growler_ESM_Test.lua').read_text())
+        self.lua.execute('testControls(nil,100)')
+        for at,label,enabled,busy in [(2,'Partner DISABLED',False,False),(4,'Partner ENABLED',True,False),
+                                     (6,'Partner slots BUSY (2 of 2)',True,True),(8,'Partner slots FREE',True,False)]:
+            self.lua.globals().menus[label]()
+            self.step(at)
+            state=json.loads(self.api.status('Alpha'))['esm']['testReceiver']
+            self.assertEqual((state['enabled'],state['busy']),(enabled,busy))
+            self.assertEqual(state['lastAction'],label)
+            self.assertFalse(state['pending'])
+
 
 class SoloMissionTests(unittest.TestCase):
     def test_generated_archive_geometry_resources_and_adapter(self):

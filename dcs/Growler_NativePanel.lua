@@ -457,6 +457,16 @@ local function boot()
     esm.focusLabel:setText(f and (f.id..' | '..f.label..' | Q'..f.quality..'  v') or 'Select track  v')
     esm.status:setText(string.format('%s | %d / %d building | %.2fx speed | %d TDOA slots / 2',
       e.task or 'BALANCED',e.activeCount or 0,e.capacity or 5,e.rate or 1,e.tdoaUsed or 0))
+    local test=e.testReceiver
+    if test then
+      esm.status:setText(string.format('SIM %s | PARTNER %d/2 slots | %s | YOU %d/2 TDOA',
+        not test.enabled and 'OFF' or test.busy and 'BUSY' or 'ON',test.used or 0,
+        test.pending and 'APPLYING' or test.live and 'RECEIVER ACTIVE' or 'RECEIVER DISABLED',e.tdoaUsed or 0))
+    end
+    esm.coopHeader:setText(test and ('SIM PARTNER '..(test.enabled and 'ENABLED' or 'DISABLED')..' | '..
+      (not test.enabled and 'RECEIVER OFF' or test.busy and 'SLOTS BUSY' or 'SLOTS FREE')..(test.pending and ' | APPLYING' or ' | APPLIED')..'\n'..
+      (test.lastResult or ('Last F10: '..tostring(test.lastAction or 'Helper ready')))) or
+      'TDOA COOPERATION\nOwn requests and accepted partner jobs share two timing slots.')
     esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v4.' or
       f and ('Q'..f.quality..' | '..f.limiting..' | '..(f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')) or 'Background bearing warnings remain available.')
     esm.details:setText(f and string.format('QUALITY          Q%d\nEST. POSITION    %s\n95%% ELLIPSE      %s\nAGE              %ds\nCONTRIBUTORS     %d\nFUSION           %s',
@@ -880,8 +890,9 @@ local function boot()
     esmButton('ALIGN SECTOR TO TRACK',20,590,306,32,'STATUS','esm_heading','TRACK')
     esmButton('RESTORE ESM DEFAULTS',334,590,306,32,'STATUS','esm_reset','',nil,'danger')
     esm.jobCards={}
+    esm.coopHeader=esmWidget('Static','',20,198,620,40,'TDOA','muted')
     for slot=1,2 do
-      local y=206+(slot-1)*176
+      local y=240+(slot-1)*158
       dropdown('TDOA SLOT '..slot,y,'TDOA','esm_tdoa'..slot)
       local card={detail=esmWidget('Static','AVAILABLE',20,y+40,620,60,'TDOA','body'),buttons={}}
       for i,kind in ipairs({'HOLD','RELEASE','AUTO'}) do

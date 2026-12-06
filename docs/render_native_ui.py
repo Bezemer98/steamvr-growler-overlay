@@ -383,6 +383,12 @@ def render_esm_settings(fixture, status, output):
     update(); render(fixture,'MAP',output/'44-hsd-increase-separation.png'); names.append('44-hsd-increase-separation.png')
     empty={**json.loads(api.status('Alpha'))['esm'],'events':[],'eventPage':1,'eventTotal':0}
     update({'esm':empty}); view('EVENTS','40-esm-events-empty.png')
+    server.lua.execute("wing.pilot=nil; GROWLER_ESM_TEST={version=1,enabled=true,busy=true,unitName=wing.name,ownerName=jet.name,lastAction='Partner slots BUSY (2 of 2)'}; sampleTracks(now+2)")
+    update(); view('TDOA','49-sim-partner-busy.png')
+    server.lua.execute("GROWLER_ESM_TEST.enabled=false; GROWLER_ESM_TEST.lastAction='Partner DISABLED'; sampleTracks(now+2)")
+    update(); view('TDOA','50-sim-partner-disabled.png')
+    server.lua.execute("GROWLER_ESM_TEST.enabled=true; GROWLER_ESM_TEST.busy=false; GROWLER_ESM_TEST.lastAction='Partner slots FREE'; sampleTracks(now+2)")
+    update(); view('TDOA','51-sim-partner-free.png')
     links='\n'.join(f'- [{name}]({name})' for name in names)
     (output/'ESM-README.md').write_text('# ESM dropdown previews\n\n'
         'Qt-generated native layout previews using actual mission reports against DCS fixtures. '
@@ -416,7 +422,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.17',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.18',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',

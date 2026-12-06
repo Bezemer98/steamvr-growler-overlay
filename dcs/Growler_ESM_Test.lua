@@ -2,6 +2,8 @@
 -- before the normal adapter. Do not include it in ordinary multiplayer missions.
 local cfg=assert(GROWLER_ESM_TEST,'Test mission configuration missing')
 assert(cfg.version==1 and type(cfg.ownerName)=='string' and type(cfg.unitName)=='string')
+cfg.helperVersion=2
+cfg.lastAction='Helper ready'
 local built={}
 local function controls(_,now)
   local owner=Unit.getByName(cfg.ownerName)
@@ -14,7 +16,10 @@ local function controls(_,now)
         trigger.action.outTextForGroup(groupId,'[ESM TEST]\n'..text,12)
       end
       local function option(label,fn)
-        missionCommands.addCommandForGroup(groupId,label,root,function() fn(); message('Wait 2 seconds, then inspect ESM STATUS / TDOA slots.') end)
+        missionCommands.addCommandForGroup(groupId,label,root,function()
+          fn(); cfg.lastAction=label; cfg.lastRequestResult=nil
+          message(label..' requested. Wait 2 seconds, then inspect ESM TDOA / SIM PARTNER feedback.')
+        end)
       end
       option('Partner ENABLED',function() cfg.enabled=true end)
       option('Partner DISABLED',function() cfg.enabled=false end)

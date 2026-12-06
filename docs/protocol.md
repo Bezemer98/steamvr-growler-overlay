@@ -225,3 +225,9 @@ They add `coordinateSource=ESM_ESTIMATE`, `trackId`, `trackQuality` and
 never the emitter's true altitude. Estimated range must also be <=100 NM.
 Unresolved/stale/replaced tracks and missing terrain conversion reject safely.
 Original eligibility, authenticated aircraft binding and transfer limits remain.
+
+Adapter 1.18 optionally adds `esm.testReceiver` only in the explicitly opted-in
+solo mission and only to its authenticated owner-slot response: enabled, busy,
+live, used, pending, bounded lastAction and optional lastResult. These describe
+requested/applied test state, not geolocation success. Capability 4 and protocol
+v1 remain unchanged. The non-player AI still cannot authenticate commands.

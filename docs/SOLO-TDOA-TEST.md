@@ -1,7 +1,7 @@
 # One-client TDOA mission
 
 Use `missions/Marianas Growler Solo TDOA Test.miz` from branch `Tracks`.
-Adapter **1.17** and the current server hook, relay and native panel are required.
+Adapter **1.18** and the current server hook, relay and native panel are required.
 The mission has one human test pilot in **[EA-18G]1-1** and a stock F-16C AI
 receiver named **[EA-18G]1-4**. The second existing client slot can stay empty.
 The CJS Growler requirement for the human slot is preserved from the template.
@@ -39,7 +39,7 @@ with the repository installer:
 ```
 
 Select this separate mission in the dedicated server UI and start/reload it.
-Verify the server log reports adapter **1.17** loaded and the mission API
+Verify the server log reports adapter **1.18** loaded and the mission API
 round-trip check succeeds. On the pilot PC, run **autoinstall.bat** after pulling,
 then start DCS normally and join. Installer success alone does not establish
 which embedded Lua the running mission loaded.
@@ -145,3 +145,25 @@ The builder preserves the template resources, embeds the current stable-name
 adapter, adds a separate test helper before the adapter trigger, and verifies
 the generated archive and mission table. F10 test controls change only the
 explicit test configuration. The normal gameplay reference remains unchanged.
+
+## F10 test feedback in EW (adapter 1.18 / helper 2)
+
+The ESM footer now reports SIM ON / OFF / BUSY, actual simulated partner slot
+usage, receiver availability and local TDOA usage on every ESM view. TDOA adds
+a SIM PARTNER header with the requested mode, APPLYING / APPLIED and the last
+F10 action or reverse-request failure reason. Allow two seconds for service
+application and the next status poll. Full-state snapshots survive reopening
+the panel; this is not a transient F10 text message.
+
+BUSY occupies the AI timing slots; it does not disable automatic cooperative
+AoA. Existing quality need not fall immediately. Allow eight seconds when
+checking that old timing/contributor evidence has expired. DISABLED stops the
+receiver. APPLIED means the test mode took effect, not that triangulation
+succeeded. Manual selection and useful geometry are still required.
+
+The current repository test mission is refreshed from the user's named
+Marianas Growler Solo TDOA T222222est.miz, preserving its routes, slots, triggers
+and six radar units. The farther battery can have poor crossing geometry at
+the start; use STATUS/HSD geometry feedback to distinguish that from full slots.
+The updater refreshes an existing recognized test helper alongside the adapter
+and preserves its configuration prefix. Ordinary missions receive no helper.

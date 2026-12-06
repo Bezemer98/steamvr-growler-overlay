@@ -24,13 +24,14 @@ function Update-GrowlerMission([string]$MissionPath, [string]$SourcePath, [strin
     $authorHeader = '-- Script by _Timberwolf_'
     $archive = [IO.Compression.ZipFile]::OpenRead($resolvedMission)
     $matches = @()
+    $helpers = @{}
     try {
         foreach ($entry in $archive.Entries) {
             if ([IO.Path]::GetExtension($entry.FullName) -ine '.lua') { continue }
             # Read archive members without extracting untrusted archive paths.
             if ($entry.Length -gt 2MB) { continue }
             $reader = New-Object IO.StreamReader($entry.Open())
-            try { $content = $reader.ReadToEnd().Replace("`r`n", "`n").TrimStart([char]0xFEFF) }
+            try { $rawContent = $reader.ReadToEnd(); $content = $rawContent.Replace("`r`n", "`n").TrimStart([char]0xFEFF) }
             finally { $reader.Dispose() }
             $original = $content.StartsWith($baseline, [StringComparison]::Ordinal)
             $integrated = [IO.Path]::GetFileName($entry.FullName) -ieq 'Growler_AEA_Script.lua' -and
@@ -39,11 +40,21 @@ function Update-GrowlerMission([string]$MissionPath, [string]$SourcePath, [strin
                 $content.Contains('local VR_MISSION_VERSION = ') -and
                 $content.Contains('GROWLER_AEA_VR_API={')
             if ($original -or $integrated) { $matches += $entry.FullName }
+            if ([IO.Path]::GetFileName($entry.FullName) -ieq 'Growler_ESM_Test.lua') {
+                $marker = '-- Opt-in, mission-only one-client test.'
+                $start = $rawContent.IndexOf($marker, [StringComparison]::Ordinal)
+                if ($start -lt 0 -or -not $content.StartsWith('GROWLER_ESM_TEST = ', [StringComparison]::Ordinal)) {
+                    throw 'Unrecognized solo ESM helper; update it in Mission Editor.'
+                }
+                $helperSource = Join-Path (Split-Path -Parent $SourcePath) 'Growler_ESM_Test.lua'
+                $helpers[$entry.FullName] = [byte[]]([Text.Encoding]::UTF8.GetBytes($rawContent.Substring(0,$start)) + [IO.File]::ReadAllBytes($helperSource))
+            }
         }
     } finally { $archive.Dispose() }
     if ($matches.Count -ne 1) {
         throw "Expected exactly one embedded copy of the supplied Growler gameplay script in '$resolvedMission'; found $($matches.Count). Use Mission Editor to update this mission."
     }
+    if ($helpers.Count -gt 1) { throw 'Multiple solo ESM helpers found; update in Mission Editor.' }
     $backupPath = $resolvedMission + '.' + $Stamp + '.bak'
     $temporaryPath = Join-Path (Split-Path -Parent $resolvedMission) ('.growler-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     Copy-Item -LiteralPath $resolvedMission -Destination $backupPath
@@ -58,6 +69,13 @@ function Update-GrowlerMission([string]$MissionPath, [string]$SourcePath, [strin
                 $bytes = [IO.File]::ReadAllBytes($SourcePath)
                 $stream.Write($bytes, 0, $bytes.Length)
             } finally { $stream.Dispose() }
+            foreach ($helperName in $helpers.Keys) {
+                $archive.GetEntry($helperName).Delete()
+                $helperEntry = $archive.CreateEntry($helperName, [IO.Compression.CompressionLevel]::Optimal)
+                $helperStream = $helperEntry.Open()
+                try { $helperBytes = $helpers[$helperName]; $helperStream.Write($helperBytes,0,$helperBytes.Length) }
+                finally { $helperStream.Dispose() }
+            }
         } finally { $archive.Dispose() }
         # The original stays intact until the replacement archive is complete.
         Copy-Item -LiteralPath $temporaryPath -Destination $resolvedMission

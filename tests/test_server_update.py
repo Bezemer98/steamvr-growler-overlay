@@ -77,7 +77,7 @@ function global:Get-ItemProperty {}
         result=self.run_update()
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('MISSION ACTION REQUIRED',result.stdout)
-        self.assertIn('Installed mission adapter source: v1.17',result.stdout)
+        self.assertIn('Installed mission adapter source: v1.18',result.stdout)
         self.assertEqual((self.profile/'Scripts/Hooks/Growler_AEA_Hook.lua').read_bytes(),
                          (self.root/'dcs/Growler_AEA_Hook.lua').read_bytes())
         backups=list((self.profile/'Scripts/GrowlerBackups').glob('*/Growler_AEA_Hook.lua'))
@@ -115,10 +115,24 @@ function global:Get-ItemProperty {}
         self.assertEqual(mission.read_bytes(),before)
         self.assertEqual((self.profile/'Scripts/Hooks/Growler_AEA_Hook.lua').read_text(),'old hook')
 
+    def test_solo_helper_is_refreshed_without_changing_configuration_or_mission(self):
+        mission=self.folder/'Solo.miz'
+        prefix=b'GROWLER_ESM_TEST = {version=1,ownerName="Custom pilot",unitName="Custom AI"}\n'
+        old=prefix+b'-- Opt-in, mission-only one-client test.\n-- previous helper'
+        with ZipFile(mission,'w') as archive:
+            archive.writestr('mission',b'preserve custom mission')
+            archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',(self.root/'dcs/Growler_AEA_Script.lua').read_bytes())
+            archive.writestr('l10n/DEFAULT/Growler_ESM_Test.lua',old)
+        result=self.run_update(mission)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        with ZipFile(mission) as archive:
+            self.assertEqual(archive.read('mission'),b'preserve custom mission')
+            self.assertEqual(archive.read('l10n/DEFAULT/Growler_ESM_Test.lua'),prefix+(self.root/'dcs/Growler_ESM_Test.lua').read_bytes())
+
     def test_integrated_script_can_be_updated_again_after_gameplay_changes(self):
         mission=self.folder/'Already updated.miz'
         current=(self.root/'dcs/Growler_AEA_Script.lua').read_bytes()
-        previous=current.replace(b'local VR_MISSION_VERSION = "1.17"',
+        previous=current.replace(b'local VR_MISSION_VERSION = "1.18"',
                                  b'local VR_MISSION_VERSION = "1.0"')
         with ZipFile(mission,'w') as archive:
             archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',previous)

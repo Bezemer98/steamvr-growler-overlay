@@ -1896,7 +1896,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.17"
+local VR_MISSION_VERSION = "1.18"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2730,7 +2730,10 @@ function vrTracks.service(_,now)
     local owner=AEA.jammers[cfg.ownerName]
     local peer=AEA.jammers[cfg.unitName]
     local unit=Unit.getByName(cfg.unitName)
-    if vrEsm.testReceiver(unit) and owner and owner.esm and peer and peer.esm then
+    if not cfg.enabled then cfg.lastRequestResult="Partner is disabled"
+    elseif not owner or not owner.esm then cfg.lastRequestResult="Pilot receiver is not active"
+    elseif owner.esm.settings.sharing~="FLIGHT" then cfg.lastRequestResult="Enable FLIGHT sharing in ESM"
+    elseif vrEsm.testReceiver(unit) and peer and peer.esm then
       local name=owner.esm.settings.focus
       local track=name and peer.esm.tracks[name]
       local slot=not peer.esm.jobs[1] and 1 or not peer.esm.jobs[2] and 2
@@ -2739,7 +2742,7 @@ function vrTracks.service(_,now)
         cfg.lastRequestResult=message
         if ok then vrEsm.assist(owner,now) end
       else cfg.lastRequestResult=track and "Partner has no free TDOA slot" or "Select a track that the partner can observe" end
-    end
+    else cfg.lastRequestResult="Simulated receiver is not available" end
   end
   vrTracks.fuse(now)
   for _,st in pairs(AEA.jammers) do
@@ -3131,6 +3134,19 @@ function vrEsm.report(unit,st,now)
     workload=receiver.workload or 0,available=0,revisit=2,alerts=cfg.alerts,sound=cfg.sound,autoRelease=cfg.autoRelease,
     eventEpoch=receiver.eventEpoch,eventLast=receiver.eventSeq,eventPage=cfg.eventsPage,eventTotal=#receiver.events,
     notification=receiver.notification,missionTime=math.floor(now),completedFix=receiver.completed[1]}
+  local test=GROWLER_ESM_TEST
+  if type(test)=="table" and test.version==1 and test.ownerName==st.unitName then
+    local peer=AEA.jammers[test.unitName]
+    local used,busy=0,0
+    for _,job in pairs(peer and peer.esm and peer.esm.jobs or {}) do
+      used=used+1; if job.kind=="BUSY" then busy=busy+1 end
+    end
+    local live=peer and vrEsm.live(peer)==true or false
+    local applied=test.enabled==true and live and (test.busy==true and busy==2 or test.busy~=true and busy==0) or
+      test.enabled~=true and not (peer and peer.esm)
+    result.testReceiver={enabled=test.enabled==true,busy=test.busy==true,live=live,used=used,pending=not applied,
+      lastAction=vrEsm.text(test.lastAction or "Helper ready",48),lastResult=test.lastRequestResult and vrEsm.text(test.lastRequestResult,72)}
+  end
   if cfg.eventsPage>0 then
     result.events={}
     for i=(cfg.eventsPage-1)*4+1,math.min(cfg.eventsPage*4,#receiver.events) do result.events[#result.events+1]=receiver.events[i] end

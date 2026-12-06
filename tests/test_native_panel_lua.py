@@ -335,6 +335,17 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_sound','ON'))
         self.assertTrue(self.lua.eval("findControl('esm_sound','OFF').enabled"))
 
+    def test_simulated_partner_controls_have_feedback_on_ew_pages(self):
+        self.lua.execute('window.hotkey()')
+        for enabled,busy,used in [(True,True,2),(False,False,0),(True,False,1)]:
+            self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+            self.update(status=self.esm_status(testReceiver=dict(enabled=enabled,busy=busy,used=used,live=enabled,
+                pending=False,lastAction='Partner slots FREE')))
+            self.lua.execute("findButton('ESM').click(); findButton('TDOA').click()")
+            texts=[str(w['text']) for w in self.lua.globals().widgets.values() if w['visible']]
+            self.assertTrue(any(('SIM PARTNER '+('ENABLED' if enabled else 'DISABLED')) in t for t in texts))
+            self.assertTrue(any(('SIM '+('OFF' if not enabled else 'BUSY' if busy else 'ON')) in t for t in texts))
+
     def test_bearing_only_jet_selection_and_hsd_switch_keep_polling_without_commands(self):
         target=dict(name='Radar',selected=False,track=dict(id='T1',quality=1,age=0,bearing=dict(deg=45)))
         self.update(status=dict(waypointEstimateVersion=1,waypointExport=True),targets=[target])
