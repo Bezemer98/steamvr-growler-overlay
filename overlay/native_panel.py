@@ -4,7 +4,7 @@ This process neither creates a window nor installs input hooks. DCS owns all
 mouse hit testing and drawing; the relay carries state and named actions only.
 """
 import argparse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import hmac
 import json
 import logging
@@ -21,6 +21,7 @@ from .hotas import Controllers, binding_path, load_binding
 from .jet_transfer import JetTransfer
 from .session_transport import SessionChannel
 from .esm_notifications import ESMNotifications
+from .local_frames import datagrams
 
 LOG = logging.getLogger(__name__)
 
@@ -73,6 +74,8 @@ class NativePanelRelay:
         self._manual_requested = False
         self._lock = threading.RLock()
         self._commands = OrderedDict()
+        self._outgoing = OrderedDict()
+        self._frames_logged = False
         self._ui_report = None
         self._map = {"available": False, "message": "Open MAP to request tactical positions"}
         self._map_time = 0.0
@@ -361,6 +364,9 @@ class NativePanelRelay:
                             {"available": False, "message": "Waiting for transmitter coordinates"},
                         "map": self._map if fresh and (not self._map.get("available") or time.monotonic()-self._map_time <= 4.0) else
                             {"available": False, "message": "Waiting for fresh tactical positions"}}
+            if req.get("local_frames") == 1:
+                response["local_frames"] = 1
+                response["ew_token"] = self.token
             if channel:
                 response["ew_token"] = self.token
                 response["ew_request"] = channel.outbound(req, address)
@@ -395,10 +401,25 @@ class NativePanelRelay:
                 break
             response = self.handle(raw, address)
             if response is not None:
+                packets=datagrams(response)
+                if len(packets)>1 and not self._frames_logged:
+                    LOG.info("Local frames v1: splitting %d-byte snapshot into %d bounded packets",len(response),len(packets))
+                    self._frames_logged=True
+                self._outgoing[address]=(time.monotonic(),deque(packets))
+                self._outgoing.move_to_end(address)
+                if len(self._outgoing)>32: self._outgoing.popitem(last=False)
+        # Pace bursts so an older socket's OS receive queue is not overwhelmed.
+        # A newer response replaces any unfinished older response for that peer.
+        for address,(created,packets) in list(self._outgoing.items()):
+            if time.monotonic()-created>1:
+                del self._outgoing[address]
+                continue
+            for _ in range(min(4,len(packets))):
                 try:
-                    self._socket.sendto(response, address)
+                    self._socket.sendto(packets.popleft(), address)
                 except OSError:
                     pass  # A closed DCS client must not stop the relay.
+            if not packets: del self._outgoing[address]
 
     def close(self):
         if self._controllers:

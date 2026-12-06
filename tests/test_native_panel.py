@@ -60,6 +60,23 @@ class NativeRelayTests(unittest.TestCase):
         self.assertEqual(state['targets'][0]['name'], 'SA-10 Group')
         self.worker.submit.assert_not_called()
 
+    def test_large_local_responses_are_paced_and_bounded(self):
+        self.relay.targets_received([dict(name='Radar '+str(i),displayName='Long label '*15) for i in range(90)])
+        raw=self.request(local_frames=1)
+        self.socket.recvfrom.side_effect=[(raw,('127.0.0.1',50000)),BlockingIOError()]
+        self.relay.poll()
+        sent=[c.args[0] for c in self.socket.sendto.call_args_list]
+        self.assertEqual(len(sent),4)
+        self.assertTrue(all(len(p)<=7000 for p in sent))
+        while self.relay._outgoing:
+            self.socket.recvfrom.side_effect=BlockingIOError()
+            self.relay.poll()
+        sent=[c.args[0] for c in self.socket.sendto.call_args_list]
+        frames=[json.loads(p) for p in sent]
+        self.assertTrue(all(p['kind']=='local_frame' for p in frames))
+        payload=''.join(p['body'] for p in sorted(frames,key=lambda p:p['part']))
+        self.assertEqual(len(json.loads(payload)['targets']),90)
+
     def test_expired_status_is_distinguished_from_link_loss_and_logged_once(self):
         self.relay._state_time-=5
         with self.assertLogs('overlay.native_panel',level='INFO') as captured:

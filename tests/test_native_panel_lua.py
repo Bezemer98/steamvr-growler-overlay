@@ -59,9 +59,11 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().rendererPath = str(Path('dcs/Growler_MapRenderer.lua').resolve()).replace('\\','/')
         self.lua.globals().mapPath = str(Path('dcs/Growler_TacticalMap.lua').resolve()).replace('\\','/')
         self.lua.globals().backgroundPath = str(Path('dcs/Growler_MapBackground.lua').resolve()).replace('\\','/')
+        self.lua.globals().framesPath = str(Path('dcs/Growler_LocalFrames.lua').resolve()).replace('\\','/')
         self.lua.execute('''
           local realLoadfile=loadfile
           loadfile=function(path,...)
+            if path:find('Growler_LocalFrames.lua',1,true) then return realLoadfile(framesPath) end
             if path:find('Growler_NativeTheme.lua',1,true) then return realLoadfile(themePath) end
             if path:find('Growler_MapRenderer.lua',1,true) then return realLoadfile(rendererPath) end
             if path:find('Growler_MapBackground.lua',1,true) then return realLoadfile(backgroundPath) end
@@ -358,6 +360,35 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(status=dict(waypointEstimateVersion=1,waypointExport=True),targets=[target])
         self.assertIs(self.lua.eval("findButton('Radar').enabled"),False)
+
+    def test_fragmented_snapshot_crosses_legacy_udp_limit_and_recovers_after_loss(self):
+        from overlay.local_frames import datagrams
+        def table(value):
+            if isinstance(value,dict): return self.lua.table_from({k:table(v) for k,v in value.items()})
+            if isinstance(value,list): return self.lua.table_from([table(v) for v in value])
+            return value
+        self.lua.globals().decodeWire=lambda raw:table(json.loads(raw))
+        self.lua.execute('net.json2lua=decodeWire; now=now+.3; hook.onSimulationFrame()')
+        def snapshot():
+            return dict(v=1,session=self.requests[-1]['session'],id=self.requests[-1]['id'],ew_token='a'*64,
+                local_frames=1,ready=True,connected=True,status=dict(ready=True,xmit=False,targetingMode='MANUAL'),
+                targets=[dict(name='Radar '+str(i),displayName='Long emitter '+str(i),selected=False) for i in range(150)],
+                map=dict(available=False),message='')
+        payload=json.dumps(snapshot(),ensure_ascii=True,separators=(',',':')).encode('ascii')
+        self.assertGreater(len(payload),8192)
+        self.lua.globals().incoming=table([payload[:8192].decode('ascii')])
+        self.lua.execute('hook.onSimulationFrame()')
+        self.assertFalse(self.lua.eval("findControl('power','HIGH').enabled"))
+        # A missing fragment must not partially apply state.
+        packets=datagrams(payload)
+        self.lua.globals().incoming=table([p.decode('ascii') for p in packets[:-1]])
+        self.lua.execute('hook.onSimulationFrame()')
+        self.assertFalse(self.lua.eval("findControl('power','HIGH').enabled"))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        packets=datagrams(json.dumps(snapshot(),separators=(',',':')).encode('ascii'))
+        self.lua.globals().incoming=table([p.decode('ascii') for p in reversed(packets)])
+        self.lua.execute('hook.onSimulationFrame()')
+        self.assertTrue(self.lua.eval("findControl('power','HIGH').enabled"))
 
     def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
         self.lua.execute('window.hotkey()')

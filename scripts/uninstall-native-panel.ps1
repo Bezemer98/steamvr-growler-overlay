@@ -100,7 +100,7 @@ if ($panel) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
     }
     foreach ($name in @('Growler_NativePanel.dlg','Growler_NativeTheme.lua','Growler_JetUpload.lua','Growler_JetExport.lua',
-        'Growler_MapRenderer.lua','Growler_MapBackground.lua','Growler_MapPixel.png','Growler_TacticalMap.lua','local.key','transport',
+        'Growler_MapRenderer.lua','Growler_LocalFrames.lua','Growler_MapBackground.lua','Growler_MapPixel.png','Growler_TacticalMap.lua','local.key','transport',
         'vendor\dcs-dtc\HornetWaypointHelpers.lua','vendor\dcs-dtc\LICENSE','vendor\dcs-dtc\NOTICE.md')) {
         $path = Join-Path $panel $name
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }

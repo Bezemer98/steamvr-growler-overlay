@@ -1,5 +1,24 @@
 # Pilot control protocol
 
+## Private loopback frames v1
+
+The native client advertises `local_frames=1` in its authenticated loopback
+requests. Replies <=7000 bytes remain single JSON datagrams. Larger snapshots
+are split into frames containing v, session, response id, ew_token,
+kind=local_frame, part, total and body. Bodies contain at most 3000 ASCII bytes;
+JSON quoting plus headers remains below 7000 bytes per datagram. The original
+snapshot limit stays 60000 bytes / 20 frames. The relay paces four packets per
+peer per 30 ms poll and replaces unfinished older replies with newer snapshots.
+Queues are bounded to 32 peers and expire after one second.
+
+The native receiver authenticates every frame, enforces current session and
+response-sequence bounds, and reassembles only one snapshot with a one-second
+lifetime. Missing/conflicting frames never partially apply state; newer replies
+supersede incomplete older replies. The complete JSON is validated by the normal
+reply handler. No SET dispatch/retry or multiplayer protocol policy changes.
+Large replies to an older native hook receive a bounded update-required notice.
+Install the matching hook, Growler_LocalFrames.lua and relay together.
+
 ## DCS session v1
 
 The `dcs-session` transport uses directed DCS RPC events with positional

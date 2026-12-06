@@ -14,7 +14,7 @@ def main():
                  "dcs/Growler_NativeTheme.lua",
                  "dcs/Growler_JetUpload.lua",
                  "dcs/Growler_JetExport.lua",
-                 "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_MapBackground.lua", "dcs/Growler_MapPixel.png",
+                 "dcs/Growler_TacticalMap.lua", "dcs/Growler_MapRenderer.lua", "dcs/Growler_LocalFrames.lua", "dcs/Growler_MapBackground.lua", "dcs/Growler_MapPixel.png",
                  "scripts/install-native-panel.ps1", "scripts/install-network-automation.ps1",
                  "scripts/growler-task.ps1", "scripts/uninstall-native-panel.ps1"):
         files.append((root / name, name))

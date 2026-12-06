@@ -6,6 +6,8 @@ local function boot()
   local DialogLoader
   local theme
   local base = lfs.writedir() .. [[Scripts\GrowlerNativePanel\]]
+  local localFrames=assert(loadfile(base..'Growler_LocalFrames.lua'))().new()
+  local framesLogged,lastDecodeWarning=false,-math.huge
   local keyFile = assert(io.open(base .. 'local.key', 'r'), 'Native panel key missing; rerun installer')
   local token = keyFile:read('*a'):gsub('%s', '')
   keyFile:close()
@@ -13,6 +15,7 @@ local function boot()
   local udp = assert(socket.udp())
   assert(udp:setpeername('127.0.0.1', 44324))
   udp:settimeout(0)
+  pcall(function() udp:setoption('recv-buffer-size',262144) end)
   local session = tostring(socket.gettime())
   local sequence, lastAccepted, lastPoll, lastReply = 0, 0, 0, 0
   local running, paused, shown, ready = false, false, false, false
@@ -101,7 +104,7 @@ local function boot()
     sequence = sequence + 1
     local request = {v=1, token=token, session=session, id=sequence,
                      kind=kind, action=action, value=value, ui_ready=uiReady, ui_error=uiError,
-                     map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy and hsd.dlinkScope or 'OFF',
+                     local_frames=1,map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy and hsd.dlinkScope or 'OFF',
                      map_page=page=='EMITTERS' and targetPage or 0,map_filter=hsd.filter,
                      map_range=hsd.emitterRange,waypoint_start=hsd.jetStart,
                      command_context=state.commandContext,ew_active=currentEndpoint()~='',
@@ -1281,6 +1284,7 @@ local function boot()
   end
 
   local function resetSession()
+    localFrames:reset()
     ew.generation=ew.generation+1
     session=tostring(socket.gettime())..':'..ew.generation
     ew.pending,ew.reply,ew.host,ew.slot=nil,nil,currentEndpoint(),nil
@@ -1333,10 +1337,25 @@ local function boot()
     if running then ensureUi(now) end
     if now-lastPoll >= 0.25 then send('poll'); lastPoll=now end
     for _=1,16 do
-      local raw = udp:receive(60001)
+      local raw = udp:receive(8192)
       if not raw then break end
-      if #raw <= 60000 then
+      if #raw <= 8192 then
         local ok, data = pcall(net.json2lua,raw)
+        if not ok and #raw>=7000 and now-lastDecodeWarning>=10 then
+          log.write('GrowlerNativePanel',log.ERROR,'Invalid large loopback JSON: bytes='..#raw..' (possible truncation; update native panel and relay together)')
+          lastDecodeWarning=now
+        end
+        if ok and type(data)=='table' and data.kind=='local_frame' then
+          local payload=localFrames:accept(data,session,token,lastAccepted,sequence,now)
+          ok=false; data=nil
+          if payload then
+            ok,data=pcall(net.json2lua,payload)
+            if ok and not framesLogged then
+              log.write('GrowlerNativePanel',log.INFO,'Local frames v1 reassembled: bytes='..#payload..' socket='..tostring(socket._VERSION))
+              framesLogged=true
+            end
+          end
+        end
         if ok and type(data)=='table' and data.v==1 and data.session==session
            and data.ew_token==token
            and type(data.id)=='number' and data.id>lastAccepted and data.id<=sequence
@@ -1431,7 +1450,7 @@ local function boot()
       if mapMoving or dlMoving then renderMap(now) end
     end
     if now-lastReply > 2 and not hsd.relayStale then
-      log.write('GrowlerNativePanel',log.INFO,string.format('Local relay replies stale: gap=%.2fs page=%s',now-lastReply,page))
+      log.write('GrowlerNativePanel',log.INFO,'Local relay replies stale: gap='..(lastReply>0 and string.format('%.2fs',now-lastReply) or 'awaiting first reply')..' page='..page)
       hsd.relayStale=true
       if hsd.jetBusy and not hsd.jetCancelPending then send('jet_cancel'); hsd.jetCancelPending=true end
       hsd.dlink={}; hsd.dlinkInspect=nil; hsd.mapMotion=nil; hsd.dlinkMotion=nil
