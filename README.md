@@ -23,6 +23,9 @@ See [installation and migration](docs/DCS-SESSION.md) and the
 The [HSD](docs/TACTICAL-MAP.md) supports emitter selection, coordinate pages
 and EW datalink. The native installer bundles the cockpit component for
 [SEND TO JET](docs/FA18-SEND-TO-JET.md). Existing F10 controls remain available.
+The separate [ESM tab](docs/ESM-SETTINGS.md) controls passive collection priorities,
+focus objectives, cooperative fixes and track retention.
+For testing with one connected pilot, use the [solo TDOA mission](docs/SOLO-TDOA-TEST.md).
 On the radar jamming branch, select individual radars within a battery;
 each offensive channel affects one radar unit. See [radar jamming](docs/RADAR-JAMMING.md)
 for the behaviour, update requirements and test procedure.

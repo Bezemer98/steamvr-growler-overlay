@@ -62,6 +62,37 @@ class SessionHookTests(unittest.TestCase):
         self.assertEqual(self.g.offers[len(self.g.offers)][5], "Aircraft context changed")
         self.assertEqual(len(self.g.calls), 3)
 
+    def test_esm_actions_are_validated_and_routed_with_current_slot_context(self):
+        generation=self.negotiate(2,'a'*32)
+        self.request(2,1,generation,1,'STATUS','','','')
+        self.flush()
+        status=json.loads(self.g.offers[2][5])
+        self.assertEqual(status['esmSettingsTransportVersion'],2)
+        context=status['commandContext']
+        self.lua.execute('''sandbox.GROWLER_AEA_VR_API.command=function(player,action,value,unit)
+          calls[#calls+1]={player=player,action=action,value=value,unit=unit}
+          return '{"ok":true}'
+        end''')
+        operations=[('esm_task','FOCUS'),('esm_plan','CUSTOM'),('esm_focus','NEXT'),('esm_goal','Q3'),
+                    ('esm_watch','ADD'),('esm_share','OFF'),('esm_focus1','CURRENT'),('esm_tdoa1','CURRENT'),
+                    ('esm_fix','REQUEST'),('esm_sector','SELECTED'),('esm_heading','TRACK'),
+                    ('esm_memory','HOLD'),('esm_accept','R7'),('esm_decline','R7'),('esm_reset','')]
+        for sequence,(action,value) in enumerate(operations,2):
+            self.g.now+=.25
+            self.request(2,1,generation,sequence,'SET',action,value,context)
+            self.flush()
+            self.assertTrue(self.g.offers[len(self.g.offers)][4])
+            call=self.g.calls[len(self.g.calls)]
+            self.assertEqual((call.player,call.unit,call.action,call.value),('Alpha','Growler-123',action,value))
+        before=len(self.g.calls)
+        for sequence,(action,value) in enumerate([('esm_share','GLOBAL'),('esm_goal','Q5'),
+                ('esm_accept','R7);error("injected")'),('esm_memory','DELETE_ALL')],20):
+            self.g.now+=.25
+            self.request(2,1,generation,sequence,'SET',action,value,context)
+            self.flush()
+            self.assertFalse(self.g.offers[len(self.g.offers)][4])
+        self.assertEqual(len(self.g.calls),before)
+
     def test_spectator_late_reply_and_recycled_player(self):
         gen = self.negotiate(2, "a" * 32)
         self.g.players[2].side = 0

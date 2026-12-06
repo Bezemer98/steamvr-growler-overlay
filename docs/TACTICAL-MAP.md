@@ -80,7 +80,9 @@ cover selection, heading-up, expansion, bearing-only, stale, dense and resized v
 
 Same-coalition live Growlers in the same parsed flight exchange original
 observations server-side. FLIGHT participation is active independently of HSD
-friendly-layer visibility. A track uses one qualified peer per service tick,
+friendly-layer visibility. Starting with adapter 1.13, ESM-tab sharing can be
+disabled. AoA sharing remains automatic with FLIGHT enabled; TDOA requires a
+manually selected target and one of the partner's two shared TDOA slots. See [ESM settings](ESM-SETTINGS.md). A track uses one qualified peer per service tick,
 requiring both aircraft to observe the same emitting radar, 15–60 NM receiver
 separation and 30–120-degree crossing geometry. The estimator receives noisy
 AoA and optional synthetic horizontal range differences for TDOA refinement.

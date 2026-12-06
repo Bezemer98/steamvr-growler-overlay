@@ -5,10 +5,10 @@ local colors={guide='0xd3a4ffff',uncertainty='0xffcc75ff',dlink='0x42e9ffff',gri
   beam_eccm='0xffcc75ff',beam_eccmdim='0x665a41ff'}
 local function rounded(n) return math.floor(n+.5) end
 
-function renderer.new(makeStatic, base)
+function renderer.new(makeStatic, base, lineLimit, labelLimit)
   local self={lines={},labels={}}
-  for i=1,320 do self.lines[i]=makeStatic() end
-  for i=1,32 do self.labels[i]=makeStatic() end
+  for i=1,lineLimit or 320 do self.lines[i]=makeStatic() end
+  for i=1,labelLimit or 32 do self.labels[i]=makeStatic() end
 
   local function hideFrom(items, first)
     for i=first,#items do

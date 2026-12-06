@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.11"
+local VR_MISSION_VERSION = "1.14"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.11 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.14 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,9 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.14** | 6 December 2026 | Add an explicitly opted-in, mission-only AI ESM receiver for the separate one-client TDOA test mission. Keep AI transmission off and authenticated player binding unchanged. Add simulated partner capacity/availability controls and a reproducible mission builder. |
+| **1.13** | 6 December 2026 | Reshape ESM into SETUP / STATUS with dropdowns and a native uncertainty plot. Enforce WIDE 10 at 0.75x, BALANCED 5 at 1x and FOCUS 2 at 2x. TDOA requires manual target selection with two shared slots per receiver; partners auto-accept when space is available. Add paged choices and settings/transport capability v2. |
+| **1.12** | 6 December 2026 | Add a separate ESM settings tab and matching F10 controls. Allocate bounded analysis effort by collection task, threat-type watchlist and sector; add independent focus/objective, FLIGHT cooperation settings and expiring request/acceptance, plus held/dropped tracks. Preserve default normal-scene timing, geometry gates and jammer behaviour. Advertise ESM settings and hook transport capability v1. |
 | **1.11** | 5 December 2026 | Bring normal single-receiver Q4 into the requested 120–180 second range with a 150-second reference dwell and modest mature bearing-precision tuning. Add a client-only toggleable HSD lateral-baseline guide for the focused fresh track. |
 | **1.10** | 4 December 2026 | Calibrate local and cooperative tracks to the user's modern ESM/HTS timing ranges. Add FLIGHT AoA sharing and bounded synthetic TDOA, with geometry, accuracy, freshness and usable-observation gates. Preserve long baselines, show source/contributors and retain informational Q5 without changing effects or handoff eligibility. |
 | **1.9** | 4 December 2026 | Add server-scheduled passive local AoA tracks and HSD estimated positions, uncertainty ellipses, bearing-only contacts, quality and aging. HSD MAP summaries use schema 2 with track schema 1. Tracking has no effect on jammer calculations or action eligibility. |

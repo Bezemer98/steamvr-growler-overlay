@@ -137,12 +137,24 @@ local actionValues = {
   loadout="1xALQ99 2xALQ99 3xALQ99 2xALQ249 2xALQ249_1xALQ99", power="LOW NORM HIGH",
   band="BOTH S-BAND X-BAND", offensive_bias="AUTO FORWARD LEFT RIGHT AFT",
   defensive_sector="ANY FORWARD LEFT RIGHT AFT", messages="LOW NORM DEBUG",
+  esm_task="WIDE BALANCED FOCUS",esm_plan="ALL AIR_DEFENCE NAVAL CUSTOM",
+  esm_focus="NEXT PREVIOUS CLEAR",esm_goal="Q3 Q4",esm_watch="ADD REMOVE CLEAR",
+  esm_share="OFF FLIGHT",
+  esm_fix="REQUEST CANCEL",esm_sector="ALL FORWARD SELECTED",esm_heading="LEFT RIGHT TRACK",
+  esm_memory="AUTO HOLD DROP",
 }
 local function validAction(action, value)
+  if action=="esm_page" then return value=="1" or value=="2" or value=="3" or value=="4" end
+  if action=="esm_focus1" or action=="esm_focus2" or action=="esm_tdoa1" or action=="esm_tdoa2" or action=="esm_focus" then
+    if value=="NONE" or value=="CURRENT" then return action~="esm_focus" end
+    if #value<=12 and value:match("^T%d+$") then return true end
+  end
+  if action=="esm_watch_set" then return #value<=160 and (value=="" or value:match("^T%d+[T%d,]*$")~=nil) end
+  if action=="esm_accept" or action=="esm_decline" then return #value<=12 and value:match("^R%d+$")~=nil end
   if action == "target" or action == "waypoint" then
     return #value > 0 and #value <= 256 and not value:find("%z")
   end
-  if action == "clear_targets" or action == "reset_defaults" then
+  if action == "clear_targets" or action == "reset_defaults" or action=="esm_reset" then
     return value == ""
   end
   local values = actionValues[action]
@@ -190,7 +202,7 @@ local function dispatchRequest(client, state, fields, now)
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    local prefix = '{"esmSettingsTransportVersion":2,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
     prefix = prefix .. '"commandContext":"' .. context .. '",'
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
       .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"

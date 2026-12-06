@@ -104,6 +104,7 @@ class RadarJammingTests(unittest.TestCase):
           function dlink() return vrDlink('Bravo','FLIGHT') end
           function mapCount() local n=0 for _ in pairs(AEA.targets) do n=n+1 end return n end
           function rebuildMenu() state.targetingRootMenu=1; rebuildManualTargetMenu(jet,state) end
+          function buildEsmMenu() vrEsmMenu(jet,state,1) end
           function missiles() return AEA.trackedMissiles end
         ''')
 

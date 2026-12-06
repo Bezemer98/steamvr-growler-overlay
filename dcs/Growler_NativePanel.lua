@@ -20,6 +20,8 @@ local function boot()
   local selectionLabel, selectionHint, emptyLabel, previousButton, nextButton
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer, mapBackground
   local hsd={declutter='NORMAL',preset='TACTICAL',dlinkScope='FLIGHT',dlink={},mapView=true,pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
+  local esm={section='SETUP',controls={},sections={}}
+  local renderESM
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
   local mapError, renderMap
@@ -136,6 +138,7 @@ local function boot()
     if name~='MAP' or not shown then
       hsd.expandMode=false; hsd.mapMotion=nil; hsd.dlinkMotion=nil
     end
+    if name~='ESM' then esm.popup=nil end
     page = name
     if mapOverlay then mapOverlay:hide() end
     if mapBackground then mapBackground:hide() end
@@ -147,10 +150,14 @@ local function boot()
       if entry.empty then visible=visible and #(hsd.filtered or targets)==0 end
       if entry.mapMarker or entry.mapDynamic then visible=false end
       if entry.mapAdjust then visible=visible and hsd.mapSettings==true and (not entry.terrainAdjust or hsd.mapView) end
+      if entry.esmSection then visible=visible and entry.esmSection==esm.section end
+      if entry.esmFocus then visible=visible and (type(state.esm)=='table' and state.esm.task=='FOCUS') end
+      if entry.esmPopup then visible=false end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
     if renderMap then renderMap() end
+    if renderESM then renderESM() end
   end
 
   local function setShown(value)
@@ -185,6 +192,7 @@ local function boot()
         if entry.skin then entry.item:setSkin(scaledSkin(entry.skin, scale)) end
       end
       if renderMap then renderMap() end
+      if renderESM then renderESM() end
     end)
     resizing = false
     if not ok then error(err) end
@@ -205,6 +213,7 @@ local function boot()
 
   local function command(action, value)
     if ready and not paused and not hsd.jetBusy then
+      if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=2 or state.esmSettingsTransportVersion~=2) then return false end
       if action=='xmit' and value=='ON' and state.targetingMode~='MANUAL' then return false end
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
@@ -416,6 +425,109 @@ local function boot()
     end
   end
 
+  renderESM=function()
+    if not esm.focusLabel then return end
+    local supported=state.esmSettingsVersion==2 and state.esmSettingsTransportVersion==2
+    local e=ready and supported and type(state.esm)=='table' and state.esm or {}
+    local f=e.focus
+    if not ready or hsd.jetBusy or page~='ESM' then esm.popup=nil end
+    local available=ready and supported and not paused and not hsd.jetBusy and not esm.popup
+    esm.focusLabel:setText(f and (f.id..' | '..f.label..' | Q'..f.quality..'  v') or 'Select track  v')
+    esm.status:setText(string.format('%s | %d / %d building | %.2fx speed | %d TDOA slots / 2',
+      e.task or 'BALANCED',e.activeCount or 0,e.capacity or 5,e.rate or 1,e.tdoaUsed or 0))
+    esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v2.' or
+      f and ('Q'..f.quality..' | '..f.limiting..' | '..(f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')) or 'Background bearing warnings remain available.')
+    esm.details:setText(f and string.format('QUALITY          Q%d\nEST. POSITION    %s\n95%% ELLIPSE      %s\nAGE              %ds\nCONTRIBUTORS     %d\nFUSION           %s',
+      f.quality,f.latitude and string.format('%.4f / %.4f',f.latitude,f.longitude) or 'RANGE UNRESOLVED',
+      f.majorM and string.format('%.2f x %.2f km (full size)',f.majorM*2/1000,(f.minorM or 0)*2/1000) or 'BEARING ONLY',
+      f.age or 0,f.contributors or 0,f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA') or 'Select a track for its estimated location, uncertainty and contributors.')
+    for _,c in ipairs(esm.controls) do
+      local enabled=available
+      if c.action=='esm_memory' then enabled=enabled and f~=nil end
+      if c.action=='esm_heading' then enabled=enabled and e.sector=='SELECTED' end
+      c.item:setEnabled(enabled)
+      local selected=c.field and e[c.field]==c.value or false
+      if c.action=='esm_memory' then selected=f~=nil and (c.value=='HOLD' and f.held or c.value=='AUTO' and not f.held) end
+      style(c.item,c.role,selected)
+    end
+    for _,drop in ipairs(esm.drops or {}) do
+      local text=drop.label
+      if drop.action=='esm_focus' then text=f and (f.id..' | '..f.label..' | Q'..f.quality) or 'Select track'
+      elseif drop.action=='esm_plan' then text=({ALL='ALL THREATS',AIR_DEFENCE='AIR DEFENCE',NAVAL='NAVAL',CUSTOM='CUSTOM WATCHLIST'})[e.plan] or 'ALL THREATS'
+      elseif drop.action=='esm_sector' then text=({ALL='ALL ROUND',FORWARD='FORWARD',SELECTED='SELECTED SECTOR'})[e.sector] or 'ALL ROUND'
+      elseif drop.action=='esm_share' then text=e.sharing=='OFF' and 'OFF' or 'FLIGHT (SHARE & RECEIVE)'
+      elseif drop.action=='esm_focus1' or drop.action=='esm_focus2' then text=e['focusLabel'..drop.action:sub(-1)] or 'Select emitter'
+      elseif drop.action=='esm_tdoa1' or drop.action=='esm_tdoa2' then
+        local job=e.tdoaSlots and e.tdoaSlots[tonumber(drop.action:sub(-1))]
+        text=job and (job.label..(job.kind=='PARTNER' and ' [PARTNER]' or '')) or 'Empty'
+        drop.item:setTooltipText(job and job.status or 'Select an emitter. Partners auto-accept if a TDOA slot is free.')
+      end
+      drop.item:setText(text..'  v'); drop.item:setEnabled(available)
+    end
+    esm.guide:setText('GUIDE '..(hsd.esmGuide and 'ON' or 'OFF'))
+    esm.guide:setEnabled(available); style(esm.guide,'button',hsd.esmGuide==true)
+    for name,item in pairs(esm.sections) do style(item,'tab',name==esm.section) end
+    for _,entry in ipairs(groups) do
+      if entry.page=='ESM' and entry.esmSection=='SETUP' and not entry.esmFocus and entry.bounds[2]>=278 then
+        entry.esmOriginalY=entry.esmOriginalY or entry.bounds[2]
+        if entry.esmOriginalY>=354 then
+          local y=entry.esmOriginalY-(e.task=='FOCUS' and 0 or 76)
+          entry.bounds[2]=y
+          local b=entry.bounds
+          entry.item:setBounds(math.floor(b[1]*currentScale+.5),math.floor(y*currentScale+.5),math.floor(b[3]*currentScale+.5),math.floor(b[4]*currentScale+.5))
+        end
+      end
+      if entry.esmEllipse then entry.item:setVisible(false) end
+      if entry.esmFocus then entry.item:setVisible(shown and page=='ESM' and esm.section=='SETUP' and e.task=='FOCUS' and not hsd.jetBusy) end
+      if entry.esmPopup then entry.item:setVisible(shown and page=='ESM' and esm.popup~=nil and not hsd.jetBusy) end
+    end
+    if esm.ellipse then
+      esm.ellipse:hide()
+      if shown and page=='ESM' and esm.section=='STATUS' and not hsd.jetBusy and not esm.popup and f and f.majorM then
+        local scene={x=400,y=275,width=230,height=180,lines={},labels={}}
+        local function line(x1,y1,x2,y2,role) scene.lines[#scene.lines+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role} end
+        line(12,90,218,90,'grid'); line(115,5,115,90,'grid'); line(115,90,115,175,'grid')
+        local theta=math.rad(f.headingDeg or 0)
+        local minor=88*math.max(.02,math.min(1,(f.minorM or f.majorM)/math.max(1,f.majorM)))
+        local function point(angle)
+          return 115+88*math.cos(angle)*math.sin(theta)+minor*math.sin(angle)*math.cos(theta),
+            90-88*math.cos(angle)*math.cos(theta)+minor*math.sin(angle)*math.sin(theta)
+        end
+        for i=0,35 do local x1,y1=point(i*math.pi/18); local x2,y2=point((i+1)*math.pi/18); line(x1,y1,x2,y2,'uncertainty') end
+        line(111,90,119,90,'uncertainty'); line(115,86,115,94,'uncertainty')
+        esm.ellipse:draw(scene,currentScale,theme)
+      end
+    end
+    if esm.popup then
+      local popup=esm.popup
+      local choices={}
+      if popup.options then choices=popup.options
+      else
+        if not popup.watch then choices[#choices+1]={'NONE / RELEASE SLOT','NONE'} end
+        local seen={}
+        for _,option in ipairs(e.options or {}) do
+          local id=popup.watch and option.family or option.id
+          if not seen[id] then
+            seen[id]=true
+            choices[#choices+1]={((popup.watch and popup.draft[id]) and '[X] ' or popup.watch and '[ ] ' or '')..option.id..' | '..option.label..' | Q'..option.quality,id}
+          end
+        end
+      end
+      popup.choices=choices
+      esm.popupTitle:setText(popup.watch and 'CUSTOM WATCHLIST (max 8 types)' or popup.title)
+      for i,item in ipairs(esm.popupItems) do
+        local choice=choices[i]
+        item:setVisible(shown and choice~=nil)
+        item:setText(choice and choice[1] or '')
+        item:setEnabled(ready and supported and not paused)
+      end
+      esm.popupPage:setText('PAGE '..tostring(e.choicesPage or 1)..' / '..math.max(1,math.ceil((e.choicesTotal or 0)/8)))
+      for _,item in ipairs({esm.popupPrev,esm.popupNext,esm.popupPage}) do item:setVisible(shown and popup.options==nil) end
+      esm.popupApply:setVisible(shown and popup.watch==true)
+      esm.popupSelect:setVisible(shown and popup.watch==true); esm.popupClear:setVisible(shown and popup.watch==true)
+    end
+  end
+
   local function render()
     if not uiReady then return end
     local transferring=hsd.jetBusy==true
@@ -579,6 +691,7 @@ local function boot()
       end
     end
     renderMap()
+    renderESM()
     if hsd.transferStatus then
       hsd.transferStatus:setText(hsd.jetCancelPending and 'Stopping transfer; wait for confirmation...' or hsd.jetMessage or 'Preparing waypoint transfer...')
       hsd.transferCancel:setEnabled(not hsd.jetCancelPending)
@@ -619,12 +732,144 @@ local function boot()
     local close=widget('Button','HIDE',594,5,46,24,nil,'mini')
     if close.setTooltipText then close:setTooltipText('Hide / Ctrl+Shift+J') end
     close:addChangeCallback(function() setShown(false) end)
-    for i,name in ipairs({'OPERATE','EMITTERS','MAP','CONFIGURE','DISPLAY'}) do
+    for i,name in ipairs({'OPERATE','EMITTERS','MAP','ESM','CONFIGURE','DISPLAY'}) do
       local selectedPage=name
-      local tab=widget('Button',name=='MAP' and 'HSD' or name,20+(i-1)*126,94,116,28,nil,'tab')
+      local tab=widget('Button',name=='MAP' and 'HSD' or name,20+(i-1)*105,94,95,28,nil,'tab')
       tab:addChangeCallback(function() setPage(selectedPage) end)
       tabs[name]=tab
     end
+
+    -- ESM widgets use the shared native skins. Section changes are local;
+    -- collection settings and track actions wait for authoritative STATUS.
+    esm.controls={}; esm.sections={}
+    local function esmWidget(kind,text,x,y,w,h,section,role)
+      local item=widget(kind,text,x,y+72,w,h,'ESM',role)
+      byWidget[item].esmSection=section
+      return item
+    end
+    local function esmButton(label,x,y,w,h,section,action,value,field,role)
+      role=role or 'button'
+      local item=esmWidget('Button',label,x,y,w,h,section,role)
+      item._growlerAction=action; item._growlerValue=value
+      item:addChangeCallback(function()
+        local current=state.esm or {}
+        local argument=value
+        if action=='esm_accept' or action=='esm_decline' then argument=current.incoming and current.incoming.id or '' end
+        command(action,argument)
+      end)
+      esm.controls[#esm.controls+1]={item=item,action=action,value=value,field=field,role=role}
+      return item
+    end
+    local function esmRow(section,y,label,action,field,values)
+      esmWidget('Static',label,20,y,620,20,section,'section')
+      local width=math.floor((620-(#values-1)*8)/#values)
+      for i,option in ipairs(values) do
+        esmButton(option[1],20+(i-1)*(width+8),y+25,width,36,section,action,option[2],field,option.role)
+      end
+    end
+    esm.drops={}
+    local function dropdown(label,y,section,action,options,focusOnly)
+      local title=esmWidget('Static',label,20,y,140,32,section,'muted')
+      local item=esmWidget('Button','Select  v',164,y,476,32,section,'button')
+      byWidget[title].esmFocus=focusOnly; byWidget[item].esmFocus=focusOnly
+      item._growlerDropdownAction=action
+      esm.drops[#esm.drops+1]={item=item,action=action,label=label}
+      item:addChangeCallback(function()
+        if not ready or paused or hsd.jetBusy or state.esmSettingsVersion~=2 or esm.popup then return end
+        esm.popup={title=label,action=action,options=options}
+        renderESM()
+      end)
+      return item
+    end
+    esmWidget('Static','ESM SETUP',20,132,400,24,nil,'compactTitle')
+    esmWidget('Static','AN/ALQ-218',464,134,176,22,nil,'muted')
+    for i,name in ipairs({'SETUP','STATUS'}) do
+      local section=name
+      local item=esmWidget('Button',name,20+(i-1)*314,164,306,28,nil,'tab')
+      item:addChangeCallback(function() esm.section=section; esm.popup=nil; setPage('ESM') end)
+      esm.sections[name]=item
+    end
+    esmRow('SETUP',206,'COLLECTION MODE','esm_task','task',{{'WIDE 10 / 0.75x','WIDE'},{'BALANCED 5 / 1x','BALANCED'},{'FOCUS 2 / 2x','FOCUS'}})
+    dropdown('FOCUS TRACK 1',276,'SETUP','esm_focus1',nil,true)
+    dropdown('FOCUS TRACK 2',314,'SETUP','esm_focus2',nil,true)
+    esmRow('SETUP',354,'ANALYSIS OBJECTIVE','esm_goal','goal',{{'Q3 LOCATION','Q3'},{'Q4 PRECISION','Q4'}})
+    dropdown('Threats',422,'SETUP','esm_plan',{{'ALL THREATS','ALL'},{'AIR DEFENCE','AIR_DEFENCE'},{'NAVAL','NAVAL'},{'CUSTOM WATCHLIST','CUSTOM'}})
+    dropdown('Sector',460,'SETUP','esm_sector',{{'ALL ROUND','ALL'},{'FORWARD','FORWARD'},{'SELECTED SECTOR','SELECTED'}})
+    dropdown('Sharing',498,'SETUP','esm_share',{{'OFF','OFF'},{'FLIGHT (SHARE & RECEIVE)','FLIGHT'}})
+    dropdown('TDOA SLOT 1',536,'SETUP','esm_tdoa1')
+    dropdown('TDOA SLOT 2',574,'SETUP','esm_tdoa2')
+    esm.focusLabel=dropdown('FOCUSED TRACK',206,'STATUS','esm_focus')
+    esm.details=esmWidget('Static','No track selected',20,250,370,210,'STATUS','body')
+    esmRow('STATUS',470,'TRACK MEMORY','esm_memory',nil,{{'AUTO','AUTO'},{'HOLD SELECTED','HOLD'},{'DROP TRACK','DROP',role='danger'}})
+    esm.guide=esmWidget('Button','GUIDE OFF',20,548,200,32,'STATUS','button')
+    esm.guide:addChangeCallback(function() hsd.esmGuide=not hsd.esmGuide; renderMap(); renderESM() end)
+    esmButton('-30 DEG',230,548,200,32,'STATUS','esm_heading','LEFT')
+    esmButton('+30 DEG',440,548,200,32,'STATUS','esm_heading','RIGHT')
+    esmButton('ALIGN SECTOR TO TRACK',20,590,306,32,'STATUS','esm_heading','TRACK')
+    esmButton('RESTORE ESM DEFAULTS',334,590,306,32,'STATUS','esm_reset','',nil,'danger')
+    esm.status=esmWidget('Static','',20,632,620,18,nil,'muted')
+    esm.limiting=esmWidget('Static','',20,652,620,18,nil,'muted')
+    -- Bounded native-widget dropdown surface. It consumes underlying mouse
+    -- clicks and participates in the same scaling/transfer lifecycle.
+    local function popupWidget(kind,label,x,y,w,h,role)
+      local item=esmWidget(kind,label,x,y,w,h,nil,role)
+      byWidget[item].esmPopup=true; item._esmLayer=true; item:setVisible(false)
+      return item
+    end
+    esm.ellipse=assert(loadfile(base..'Growler_MapRenderer.lua'))().new(function()
+      local item=esmWidget('Static','',400,275,1,1,'STATUS','muted')
+      item._mapLayer=true; byWidget[item].esmEllipse=true; byWidget[item].skin=nil
+      item:setVisible(false)
+      return item
+    end,base,42,0)
+    esm.popupSurface=popupWidget('Button','',20,198,620,472,'button')
+    esm.popupTitle=popupWidget('Static','',28,206,604,30,'section')
+    esm.popupItems={}
+    for i=1,9 do
+      local index=i
+      local item=popupWidget('Button','',28,244+(i-1)*36,604,32,'button')
+      item:addChangeCallback(function()
+        local popup=esm.popup
+        local choice=popup and popup.choices[index]
+        if not choice or not ready or paused then return end
+        if popup.watch then
+          if popup.draft[choice[2]] then popup.draft[choice[2]]=nil
+          else
+            local count=0; for _ in pairs(popup.draft) do count=count+1 end
+            if count<8 then popup.draft[choice[2]]=true end
+          end
+        elseif choice[2]=='CUSTOM' and popup.action=='esm_plan' then
+          local draft={}; for _,id in ipairs((state.esm or {}).watchIds or {}) do draft[id]=true end
+          esm.popup={watch=true,title='CUSTOM WATCHLIST',action='esm_watch_set',draft=draft}
+        else command(popup.action,choice[2]); esm.popup=nil end
+        renderESM()
+      end)
+      esm.popupItems[i]=item
+    end
+    esm.popupPrev=popupWidget('Button','PREVIOUS',28,574,140,32,'button')
+    esm.popupNext=popupWidget('Button','NEXT',492,574,140,32,'button')
+    esm.popupPage=popupWidget('Static','',176,574,308,32,'muted')
+    esm.popupPrev:addChangeCallback(function() command('esm_page',tostring(math.max(1,((state.esm or {}).choicesPage or 1)-1))) end)
+    esm.popupNext:addChangeCallback(function() command('esm_page',tostring(math.min(math.max(1,math.ceil(((state.esm or {}).choicesTotal or 0)/8)),((state.esm or {}).choicesPage or 1)+1))) end)
+    esm.popupApply=popupWidget('Button','APPLY',336,620,144,32,'primary')
+    esm.popupApply:addChangeCallback(function()
+      if not esm.popup or not esm.popup.watch then return end
+      local ids={}; for id in pairs(esm.popup.draft) do ids[#ids+1]=id end; table.sort(ids)
+      command('esm_watch_set',table.concat(ids,',')); esm.popup=nil; renderESM()
+    end)
+    esm.popupSelect=popupWidget('Button','SELECT PAGE',28,620,144,32,'button')
+    esm.popupClear=popupWidget('Button','CLEAR ALL',182,620,144,32,'button')
+    esm.popupSelect:addChangeCallback(function()
+      if not esm.popup or not esm.popup.watch then return end
+      local count=0; for _ in pairs(esm.popup.draft) do count=count+1 end
+      for _,choice in ipairs(esm.popup.choices) do
+        if not esm.popup.draft[choice[2]] and count<8 then esm.popup.draft[choice[2]]=true; count=count+1 end
+      end
+      renderESM()
+    end)
+    esm.popupClear:addChangeCallback(function() if esm.popup and esm.popup.watch then esm.popup.draft={}; renderESM() end end)
+    local cancel=popupWidget('Button','CANCEL',488,620,144,32,'button')
+    cancel:addChangeCallback(function() esm.popup=nil; renderESM() end)
 
     row('OPERATE',206,'TRANSMISSION','xmit','xmit',{
       {'TRANSMIT','ON',role='primary'},{'STOP TRANSMISSION','OFF',role='danger'}})

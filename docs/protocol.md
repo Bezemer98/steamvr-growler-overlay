@@ -127,3 +127,48 @@ timestamps are rejected. Raw observations and timing measurements stay inside
 the mission sandbox. No RPC operation or allowlist change is needed. The HSD
 DL layer switch controls display visibility. ESM FLIGHT participation remains
 active with the panel hidden. Q5 remains informational for this delivery.
+
+## ESM settings (adapter 1.13)
+
+STATUS advertises `esmSettingsVersion=2`; the server hook adds
+`esmSettingsTransportVersion=2`. Native controls and relay submissions require
+both. Session protocol v1 and track schema 1 are unchanged.
+
+`esm` includes task, plan, goal, sharing, sector/heading, watchlist labels and
+representative track IDs, collection capacity/rate/active count, workload,
+selected detail and available partners. `focus` adds estimated coordinates and
+ellipse heading. `focusSlots` has two local opaque track IDs or NONE.
+`tdoaSlots` has exactly two entries with ID, label, kind (EMPTY/OWN/PARTNER),
+request ID and status. `tdoaUsed` counts own and partner jobs against the same
+limit of two. Automatic AoA sharing does not imply timing participation.
+
+`options` returns at most eight current track choices, with ID, bounded label,
+quality, radar-type family representative and watch state. `choicesPage` and
+`choicesTotal` describe up to four pages, keeping STATUS below 3800 bytes.
+
+| SET action | Values |
+| --- | --- |
+| `esm_task` | WIDE, BALANCED, FOCUS |
+| `esm_plan` | ALL, AIR_DEFENCE, NAVAL, CUSTOM |
+| `esm_focus` | Local track ID, NEXT, PREVIOUS, CLEAR |
+| `esm_focus1`, `esm_focus2` | Local track ID, CURRENT, NONE |
+| `esm_tdoa1`, `esm_tdoa2` | Local track ID, CURRENT, NONE |
+| `esm_page` | 1–4 |
+| `esm_goal` | Q3, Q4 |
+| `esm_watch_set` | Up to eight distinct radar-type representative track IDs separated by commas; empty clears. Atomic update also selects CUSTOM. |
+| `esm_watch` | ADD, REMOVE, CLEAR (F10 shortcuts) |
+| `esm_share` | OFF, FLIGHT |
+| `esm_fix` | REQUEST selected detail track in a free TDOA slot, CANCEL all local TDOA jobs |
+| `esm_accept`, `esm_decline` | Current request ID (F10 shortcuts); acceptance still enforces the two-slot limit |
+| `esm_sector` | ALL, FORWARD, SELECTED |
+| `esm_heading` | LEFT, RIGHT, TRACK |
+| `esm_memory` | AUTO, HOLD, DROP |
+| `esm_reset` | Empty |
+
+The mission validates local track IDs, duplicate selections, freshness, request
+identity/lifetime, actor identity and partner capacity. Requests expire after
+300 mission seconds. Accepted partner jobs consume one slot. Full receivers
+never evict an existing job to accept a request. Timing still requires qualified
+geometry, current observations and correlation with the same DCS emitter.
+SET context/replay/single-flight/no-retry rules remain in force. Dropdown and
+watchlist edits cannot submit arbitrary Lua or change jammer picks.

@@ -1,0 +1,96 @@
+"""Opt-in AI receiver stays passive and never becomes an authenticated pilot."""
+import importlib.util
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+from lupa.lua51 import LuaRuntime
+import test_radar_jamming as fixture
+
+spec=importlib.util.spec_from_file_location('solo_builder',Path('scripts/build-solo-tdoa-mission.py'))
+builder=importlib.util.module_from_spec(spec); spec.loader.exec_module(builder)
+
+
+class SoloReceiverTests(unittest.TestCase):
+    def setUp(self):
+        test=fixture.RadarJammingTests(); test.setUp()
+        self.lua=test.lua; self.api=self.lua.globals().GROWLER_AEA_VR_API
+        self.lua.execute('''wing.pilot=nil; state.xmit=false; jet.z=-20000; wing.z=20000
+          GROWLER_ESM_TEST={version=1,enabled=true,busy=false,unitName=wing.name,ownerName=jet.name}
+          sampleTracks(100)''')
+    def command(self,action,value):
+        result=json.loads(self.api.command('Alpha',action,value))
+        self.assertTrue(result['ok'],result)
+    def step(self,t):
+        self.lua.execute(f'jet.x={t*220}; wing.x={t*220}; sampleTracks({100+t})')
+    def test_ai_auto_accepts_two_slots_and_produces_timing_with_one_human(self):
+        for index,name in enumerate(['Flap Lid','Clam Shell'],1):
+            track=self.lua.eval('state.esm.tracks['+json.dumps(name)+'].id')
+            self.command('esm_tdoa'+str(index),track)
+        for t in range(2,35,2): self.step(t)
+        self.assertIsNone(self.lua.eval('wing:getPlayerName()'))
+        self.assertFalse(self.lua.eval('peer.xmit'))
+        self.assertEqual(self.lua.eval('peer.esm.jobs[1].kind'),'PARTNER')
+        self.assertEqual(self.lua.eval('peer.esm.jobs[2].kind'),'PARTNER')
+        contacts=json.loads(self.api.map('Alpha'))['contacts']
+        for name in ['Flap Lid','Clam Shell']:
+            track=next(c['track'] for c in contacts if c['name']==name)
+            self.assertTrue(track['tdoa']); self.assertEqual(track['contributors'],2)
+        self.assertEqual(len(self.lua.globals().calls),0)
+        reply=json.loads(self.api.command('SIMULATED ESM RECEIVER','xmit','ON','[EA-18G]1-2'))
+        self.assertFalse(reply['ok'])
+    def test_busy_disable_and_owner_disconnect_cleanup(self):
+        self.lua.execute('GROWLER_ESM_TEST.busy=true')
+        self.command('esm_tdoa1',self.lua.eval('state.esm.tracks["Flap Lid"].id'))
+        self.step(2)
+        self.assertEqual(self.lua.eval('peer.esm.jobs[1].kind'),'BUSY')
+        self.assertIn('2 / 2',self.lua.globals().GROWLER_ESM_TEST.status())
+        self.lua.execute('GROWLER_ESM_TEST.busy=false'); self.step(4)
+        self.assertEqual(self.lua.eval('peer.esm.jobs[1].kind'),'PARTNER')
+        self.lua.execute('GROWLER_ESM_TEST.enabled=false'); self.step(12)
+        self.assertIsNone(self.lua.eval('peer.esm'))
+        self.assertEqual(json.loads(self.api.status('Alpha'))['esm']['available'],0)
+        self.lua.execute('GROWLER_ESM_TEST.enabled=true'); self.step(14)
+        self.assertIsNotNone(self.lua.eval('peer.esm'))
+        self.lua.execute('jet.pilot=nil'); self.step(16)
+        self.assertIsNone(self.lua.eval('peer.esm'))
+    def test_feature_is_absent_without_explicit_test_configuration(self):
+        self.lua.execute('GROWLER_ESM_TEST=nil'); self.step(2)
+        self.assertIsNone(self.lua.eval('peer.esm'))
+
+
+class SoloMissionTests(unittest.TestCase):
+    def test_generated_archive_geometry_resources_and_adapter(self):
+        template=Path('missions/Marianas Growler HSD Test.miz')
+        original=template.read_bytes()
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+            output=Path(temp)/'solo.miz'
+            config=builder.build(template,output)
+            self.assertEqual(template.read_bytes(),original)
+            with ZipFile(output) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual(archive.read('l10n/DEFAULT/Growler_AEA_Script.lua'),Path('dcs/Growler_AEA_Script.lua').read_bytes())
+                lua=LuaRuntime(); lua.execute(archive.read('mission').decode())
+                mission=builder.base.read_table(lua.globals().mission)
+                units={}
+                for country in mission['coalition']['blue']['country'].values():
+                    for group in country.get('plane',{}).get('group',{}).values():
+                        for unit in group['units'].values(): units[unit['name']]=unit
+                owner,peer=units[config['ownerName']],units[config['unitName']]
+                self.assertEqual((owner['skill'],peer['skill']),('Client','High'))
+                self.assertAlmostEqual(math.hypot(peer['x']-owner['x'],peer['y']-owner['y']),40000)
+                self.assertEqual(owner['alt'],peer['alt'])
+                self.assertEqual(peer['type'],'F-16C_50')
+                action=mission['trig']['actions'][1]
+                self.assertLess(action.index('ResKey_GrowlerSoloESMTest'),action.index('ResKey_Action_10'))
+                lua.execute(archive.read('l10n/DEFAULT/mapResource').decode())
+                self.assertEqual(lua.globals().mapResource['ResKey_GrowlerSoloESMTest'],'Growler_ESM_Test.lua')
+                helper=archive.read('l10n/DEFAULT/Growler_ESM_Test.lua').decode()
+                self.assertIn('GROWLER_ESM_TEST =',helper)
+            with self.assertRaises(ValueError): builder.build(template,output)
+
+
+if __name__=='__main__': unittest.main()

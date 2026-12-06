@@ -193,11 +193,11 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().is_ready = ready
         self.lua.globals().is_accepted = accepted
         self.lua.globals().testMessage = message
-        self.lua.globals().extraState = self.lua.table_from(status or {})
         def table(value):
             if isinstance(value,dict): return self.lua.table_from({k:table(v) for k,v in value.items()})
             if isinstance(value,list): return self.lua.table_from([table(v) for v in value])
             return value
+        self.lua.globals().extraState = table(status or {})
         self.lua.globals().testLocations=table(locations or {})
         self.lua.globals().testMap=table(tactical or {'available':False,'message':'Map positions unavailable'})
         self.lua.globals().testJet=table(jet or {})
@@ -211,6 +211,46 @@ class NativePanelLuaTests(unittest.TestCase):
           for key,value in pairs(extraState) do response.status[key]=value end
           incoming={'reply'}; hook.onSimulationFrame()
         ''')
+
+    def esm_status(self, **extra):
+        settings=dict(task='BALANCED',plan='ALL',goal='Q4',sharing='FLIGHT',fixMode='AUTO',assist='ASK',
+            sector='ALL',heading=0,watch=[],trackCount=3,workload=38,revisit=2,available=1,
+            focus=dict(id='T1',label='Big Bird',quality=3,age=0,held=False,watched=False,
+                contributors=2,source='FUSED',tdoa=True,majorM=800,minorM=100,
+                objectiveMet=False,limiting='COLLECTING'))
+        settings.update(extra)
+        return dict(esmSettingsVersion=2,esmSettingsTransportVersion=2,esmTrackVersion=1,esm=settings)
+
+    def test_esm_mode_waits_for_confirmed_settings(self):
+        self.update(status=self.esm_status())
+        self.lua.execute("window.hotkey(); findButton('ESM').click(); findButton('WIDE 10 / 0.75x').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_task','WIDE'))
+        self.assertEqual(self.lua.eval("findButton('WIDE 10 / 0.75x').skin.skinData.states.released[1].bkg.center_top"),'0x344654ff')
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status=self.esm_status(task='WIDE'))
+        self.assertEqual(self.lua.eval("findButton('WIDE 10 / 0.75x').skin.skinData.states.released[1].bkg.center_top"),'0x50dfb0ff')
+
+    def test_esm_dropdown_selects_opaque_id_and_guide_stays_local(self):
+        self.update(status=self.esm_status(task='FOCUS',options=[dict(id='T1',family='T1',label='Big Bird',quality=3)]))
+        self.lua.execute("window.hotkey(); findButton('ESM').click()")
+        self.lua.execute("for _,w in ipairs(widgets) do if w._growlerDropdownAction=='esm_focus1' then w.click(); break end end")
+        self.assertFalse(self.lua.eval("findButton('WIDE 10 / 0.75x').enabled"))
+        self.lua.execute("findButton('T1 | Big Bird | Q3').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('esm_focus1','T1'))
+        before=len(self.requests)
+        self.lua.execute("findButton('STATUS').click(); findButton('GUIDE OFF').click()")
+        self.assertEqual(len(self.requests),before)
+
+    def test_esm_compatibility_and_watchlist_cancel(self):
+        self.lua.execute("window.hotkey(); findButton('ESM').click()")
+        self.assertFalse(self.lua.eval("findButton('WIDE 10 / 0.75x').enabled"))
+        self.update(status=self.esm_status(options=[dict(id='T1',family='T1',label='Big Bird',quality=3)]))
+        self.lua.execute("for _,w in ipairs(widgets) do if w._growlerDropdownAction=='esm_plan' then w.click(); break end end")
+        self.lua.execute("findButton('CUSTOM WATCHLIST').click(); findButton('[ ] T1 | Big Bird | Q3').click()")
+        before=len(self.requests)
+        self.lua.execute("findButton('CANCEL').click()")
+        self.assertEqual(len(self.requests),before)
+        self.assertFalse(any(r.get('action')=='esm_watch_set' for r in self.requests))
 
     def test_dlink_scope_and_inspection_do_not_send_target_commands(self):
         self.lua.execute('window.hotkey()')
@@ -344,9 +384,9 @@ class NativePanelLuaTests(unittest.TestCase):
         offered = {}
         for _,widget in self.lua.globals().widgets.items():
             action, value = widget['_growlerAction'],widget['_growlerValue']
-            if action is not None:
+            if action is not None and not action.startswith('esm_'):
                 offered.setdefault(action,set()).add(value)
-        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers"})
+        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers" and not k.startswith("esm_")})
 
     def test_manual_workflow_navigates_but_waits_for_server_state(self):
         self.update(status={'targetingMode':'AUTO'})

@@ -98,6 +98,16 @@ class NativeRelayTests(unittest.TestCase):
             self.assertFalse(self.call(id=i, kind='set', action=action, value=value)['accepted'])
         self.worker.submit.assert_not_called()
 
+    def test_esm_requires_capabilities_and_accepts_only_current_request(self):
+        self.assertFalse(self.call(kind='set',action='esm_task',value='FOCUS')['accepted'])
+        self.relay.status_received(dict(ready=True,targetingMode='MANUAL',esmSettingsVersion=2,
+            esmSettingsTransportVersion=2,esm=dict(incoming=dict(id='R7'))))
+        self.assertTrue(self.call(id=2,kind='set',action='esm_task',value='FOCUS')['accepted'])
+        self.assertFalse(self.call(id=3,kind='set',action='esm_accept',value='R6')['accepted'])
+        self.assertTrue(self.call(id=4,kind='set',action='esm_accept',value='R7')['accepted'])
+        self.assertFalse(self.call(id=5,kind='set',action='esm_share',value='GLOBAL')['accepted'])
+        self.assertEqual(self.worker.submit.call_count,2)
+
     def test_only_known_manual_targets_can_be_toggled(self):
         self.assertTrue(self.call(kind='set', action='target', value='SA-10 Group')['accepted'])
         self.relay.status_received({'ready': True, 'targetingMode': 'AUTO'})

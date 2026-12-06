@@ -35,6 +35,14 @@ VALUES = {
     "defensive_sector": {"ANY", "FORWARD", "LEFT", "RIGHT", "AFT"},
     "messages": {"LOW", "NORM", "DEBUG"},
     "clear_targets": {""}, "reset_defaults": {""},
+    "esm_task": {"WIDE", "BALANCED", "FOCUS"},
+    "esm_plan": {"ALL", "AIR_DEFENCE", "NAVAL", "CUSTOM"},
+    "esm_focus": {"NEXT", "PREVIOUS", "CLEAR"}, "esm_goal": {"Q3", "Q4"},
+    "esm_watch": {"ADD", "REMOVE", "CLEAR"}, "esm_share": {"OFF", "FLIGHT"},
+
+    "esm_fix": {"REQUEST", "CANCEL"}, "esm_sector": {"ALL", "FORWARD", "SELECTED"},
+    "esm_heading": {"LEFT", "RIGHT", "TRACK"}, "esm_memory": {"AUTO", "HOLD", "DROP"},
+    "esm_reset": {""}, "esm_page": {"1", "2", "3", "4"},
 }
 
 
@@ -286,6 +294,25 @@ class NativePanelRelay:
                         valid = value in VALUES.get(action, set()) or (
                             action == "target" and self.status.get("targetingMode") == "MANUAL"
                             and any(t.get("name") == value for t in self.targets))
+                        if action in {"esm_focus", "esm_focus1", "esm_focus2", "esm_tdoa1", "esm_tdoa2"}:
+                            esm = self.status.get("esm", {})
+                            choices = esm.get("options", []) if isinstance(esm, dict) else []
+                            valid = valid or any(t.get("id") == value for t in choices)
+                            if action != "esm_focus" and value in {"NONE", "CURRENT"}:
+                                valid = True
+                        if action == "esm_watch_set":
+                            parts = value.split(",") if value else []
+                            valid = len(value) <= 160 and len(parts) <= 8 and all(
+                                p.startswith("T") and p[1:].isascii() and p[1:].isdigit() for p in parts)
+                        if action in {"esm_accept", "esm_decline"}:
+                            esm = self.status.get("esm")
+                            incoming = esm.get("incoming") if isinstance(esm, dict) else None
+                            incoming = incoming if isinstance(incoming, dict) else {}
+                            valid = bool(incoming.get("id") == value and value.startswith("R")
+                                         and value[1:].isascii() and value[1:].isdigit() and len(value) <= 12)
+                        if action.startswith("esm_"):
+                            valid = bool(valid and self.status.get("esmSettingsVersion") == 2
+                                         and self.status.get("esmSettingsTransportVersion") == 2)
                         if action == 'xmit' and value == 'ON' and self.status.get('targetingMode') != 'MANUAL':
                             valid = False
                     accepted = bool(command_ready and valid and (self.worker.submit(action, value, context)

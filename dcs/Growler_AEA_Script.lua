@@ -668,7 +668,7 @@ local function rwrLineForUnit(st,ownPt,u)
   local brg=bearingDeg(ownPt,tgtPt)
   local show="UKN"
   if rngNm<=id*altMult then show=name end
-  return string.format("[AEA] RWR: %s %03d° %.0fnm",show,math.floor(brg+0.5),rngNm),rngNm
+  return string.format("[AEA] RWR: %s %03dÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â° %.0fnm",show,math.floor(brg+0.5),rngNm),rngNm
 end
 
 local function runRWR(now,unit,st)
@@ -901,8 +901,8 @@ local function jammedSamLine(now,jammerUnit,t,ts)
   elseif ts and ts.state=="RELEASING" then state="RESTORE PENDING"
   elseif ts and ts.state=="WINDOW" then state=string.format("REACQ %.0fs",math.max(0,ts.windowUntil-now)) end
   if state=="" and rngNm<=burnThroughNmForTier(t.tier or 1) then state="BURNTHROUGH" end
-  if state~="" then return string.format("%s %03d° %.0fnm %s",name,math.floor(brg+0.5),rngNm,state) end
-  return string.format("%s %03d° %.0fnm",name,math.floor(brg+0.5),rngNm)
+  if state~="" then return string.format("%s %03dÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â° %.0fnm %s",name,math.floor(brg+0.5),rngNm,state) end
+  return string.format("%s %03dÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â° %.0fnm",name,math.floor(brg+0.5),rngNm)
 end
 
 -- Terrain line-of-sight between jammer and emitter antenna.
@@ -1211,7 +1211,7 @@ local function missileLaunchWarningRelevant(weapon,weaponCoal)
           local jp=u:getPoint()
           local rng=mToNm(dist2D(jp,wp))
           if rng<=MISSILE_WARNING_RANGE_NM then
-            msgToUnit(u,string.format("[AEA] MSL LAUNCH - %03d° - %.0f NM",bearingDeg(jp,wp),rng),4)
+            msgToUnit(u,string.format("[AEA] MSL LAUNCH - %03dÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â° - %.0f NM",bearingDeg(jp,wp),rng),4)
           end
         end
       end
@@ -1599,6 +1599,7 @@ end
 -- AEA MENU
 --   XMIT | TARGETING | JAMMER PRESET | RWR / HTS | ADVANCED
 -- =========================================================
+local vrEsmMenu
 local function buildMenusForUnit(unit,st)
   local gid=unit:getGroup():getID()
   local sub=function(title,parent) return missionCommands.addSubMenuForGroup(gid,title,parent) end
@@ -1606,6 +1607,7 @@ local function buildMenusForUnit(unit,st)
 
   local root=sub("AEA MENU")
   st.rootMenu=root
+  if vrEsmMenu then vrEsmMenu(unit,st,root) end
 
   -- ================= XMIT =================
   local xmit=sub("XMIT",root)
@@ -1894,7 +1896,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.11"
+local VR_MISSION_VERSION = "1.14"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2315,7 +2317,7 @@ end
 function vrTracks.refit(track,now)
   while #(track.differences or {})>0 and now-track.differences[1].time>30 do table.remove(track.differences,1) end
   track.estimate=vrTracks.fit(track.looks,track.differences)
-  track.fitTime=now; track.needsFit=false
+  track.fitTime=track.refitPreserveTime or now; track.refitPreserveTime=nil; track.needsFit=false
   if track.estimate and ((track.localSeconds or 0)>=vrTracks.tuning.localTimes[2] or
       ((track.cooperativeSeconds or 0)>=vrTracks.tuning.cooperativeTimes[2] and now-(track.cooperativeAt or -100)<=6)) then
     track.positionReady=true
@@ -2339,12 +2341,13 @@ function vrTracks.observe(track,observation,deferFit)
   if previous and previous.epoch==observation.epoch and previous.time>=observation.time then return end
   if previous and previous.epoch~=observation.epoch then previous=nil; track.lastLooks[sensor]=nil end
   if observation.time-(track.lastObserved or observation.time)>15 then
-    track.localSeconds=0; track.cooperativeSeconds=0
+    track.localSeconds=0; track.localWallSeconds=0; track.cooperativeSeconds=0
   end
   if observation.source~="REMOTE" then
     track.bearing=observation; track.localObservation=observation
     local delta=previous and observation.time-previous.time or 0
-    track.localSeconds=(track.localSeconds or 0)+(delta<=6 and delta or 0)
+    track.localWallSeconds=(track.localWallSeconds or 0)+(delta<=6 and delta or 0)
+    track.localSeconds=(track.localSeconds or 0)+(delta<=6 and delta or 0)*(observation.effort or 1)
   elseif not track.bearing then track.bearing=observation end
   track.sensors[sensor]=observation
   track.lastObserved=math.max(track.lastObserved or observation.time,observation.time)
@@ -2363,8 +2366,9 @@ function vrTracks.observe(track,observation,deferFit)
   local last=track.lastLooks[sensor]
   if #looks==0 then last=nil end
   -- Repeated stationary samples update freshness, never independent geometry.
-  if not last or (observation.time-last.time>=vrTracks.tuning.lookInterval and
-      (observation.n-last.n)^2+(observation.e-last.e)^2>=vrTracks.tuning.baselineM^2) then
+  if (observation.effort or 1)>0 and (not last or (observation.time-last.time>=vrTracks.tuning.lookInterval and
+      (observation.n-last.n)^2+(observation.e-last.e)^2>=vrTracks.tuning.baselineM^2)) then
+    track.refitPreserveTime=nil
     looks[#looks+1]=observation
     track.lastLooks[sensor]=observation
     if #looks>vrTracks.maxLooks then
@@ -2382,25 +2386,206 @@ function vrTracks.observe(track,observation,deferFit)
     if not deferFit then vrTracks.refit(track,observation.time) end
   end
 end
-function vrTracks.receiver(unit,st,now)
-  local identity=tostring(unit:getID()).."/"..tostring(unit:getPlayerName()).."/"..tostring(unit:getCoalition())
+-- ESM processing controls belong to the current receiver identity, independently
+-- of jammer picks, transmission and the HSD's friendly display layers.
+local vrEsm={nextRequest=0}
+-- Explicit mission-only test fixture. It never grants player command access
+-- to an AI aircraft; vrFindPlayer continues to require the actual occupant.
+function vrEsm.testReceiver(unit)
+  local cfg=GROWLER_ESM_TEST
+  if type(cfg)~="table" or cfg.version~=1 or cfg.enabled~=true or type(cfg.unitName)~="string" or type(cfg.ownerName)~="string" or
+      cfg.unitName:sub(1,#NAME_PREFIX)~=NAME_PREFIX or cfg.ownerName:sub(1,#NAME_PREFIX)~=NAME_PREFIX or
+      not safeExists(unit) or unit:getName()~=cfg.unitName or
+      (unit:getPlayerName()~=nil and unit:getPlayerName()~="") or cfg.unitName==cfg.ownerName then return false end
+  local owner=Unit.getByName(cfg.ownerName)
+  return safeExists(owner) and owner:isActive() and owner:getLife()>0 and
+    type(owner:getPlayerName())=="string" and owner:getPlayerName()~="" and
+    owner:getCoalition()==unit:getCoalition() and vrTracks.flight(cfg.ownerName) and
+    vrTracks.flight(cfg.ownerName)==vrTracks.flight(cfg.unitName)
+end
+function vrEsm.pilot(unit)
+  local pilot=unit:getPlayerName()
+  if type(pilot)=="string" and pilot~="" then return pilot end
+  if vrEsm.testReceiver(unit) then return "SIMULATED ESM RECEIVER" end
+end
+function vrEsm.defaults()
+  return {task="BALANCED",plan="ALL",watch={},goal=4,sharing="FLIGHT",fixMode="AUTO",
+    assist="AUTO",sector="ALL",heading=0,focusSlots={},choicesPage=1}
+end
+function vrEsm.ensure(unit,st,now)
+  local identity=tostring(unit:getID()).."/"..tostring(vrEsm.pilot(unit)).."/"..tostring(unit:getCoalition())
   if not st.esm or st.esm.identity~=identity or now<st.esm.time then
-    st.esm={identity=identity,time=now,tracks={},bias=math.rad(vrTracks.tuning.biasDeg)*vrTracks.noise()}
+    st.esm={identity=identity,time=now,tracks={},bias=math.rad(vrTracks.tuning.biasDeg)*vrTracks.noise(),
+      settings=vrEsm.defaults(),side=unit:getCoalition(),declined={},jobs={}}
   end
+  st.esm.settings=st.esm.settings or vrEsm.defaults()
+  st.esm.declined=st.esm.declined or {}
+  return st.esm
+end
+function vrEsm.live(st)
+  local u=st and Unit.getByName(st.unitName)
+  if not safeExists(u) then return false end
+  local ok,value=pcall(function()
+    local pilot=vrEsm.pilot(u)
+    return u:isActive() and u:getLife()>0 and type(pilot)=="string" and pilot~="" and
+      st.esm and st.esm.identity==tostring(u:getID()).."/"..pilot.."/"..tostring(u:getCoalition())
+  end)
+  return ok and value
+end
+function vrEsm.sameFlight(a,b)
+  return a~=b and vrEsm.live(a) and vrEsm.live(b) and a.esm.side==b.esm.side and
+    vrTracks.flight(a.unitName) and vrTracks.flight(a.unitName)==vrTracks.flight(b.unitName)
+end
+function vrEsm.validRequest(owner,now,id)
+  if not owner or not owner.esm or not vrEsm.live(owner) or owner.esm.settings.sharing~="FLIGHT" then return nil end
+  for _,r in pairs(owner.esm.jobs or {}) do
+    local track=owner.esm.tracks[r.target]
+    local sameObject,liveObject=pcall(function()
+      return track and Unit.getByName(r.target)==r.object and tostring(r.object:getID())==r.unitId
+    end)
+    if sameObject and liveObject and r.kind=="OWN" and (not id or r.id==id) and now>=r.at and now-r.at<=300 and
+        r.identity==owner.esm.identity and track and track.id==r.trackId and
+        track.object==r.object and track.unitId==r.unitId then return r end
+  end
+end
+function vrEsm.incoming(st,now)
+  local list={}
+  if not st.esm or st.esm.settings.sharing~="FLIGHT" then return list end
+  for _,owner in pairs(AEA.jammers) do
+    if vrEsm.sameFlight(st,owner) then
+      for _,job in pairs(owner.esm.jobs or {}) do
+        local r=vrEsm.validRequest(owner,now,job.id)
+        if r and not st.esm.declined[r.id] then list[#list+1]={owner=owner,request=r} end
+      end
+    end
+  end
+  table.sort(list,function(a,b) return a.request.at==b.request.at and a.request.id<b.request.id or a.request.at<b.request.at end)
+  return list
+end
+function vrEsm.accepted(st,now)
+  for _,job in pairs(st.esm and st.esm.jobs or {}) do
+    local owner=job.kind=="PARTNER" and AEA.jammers[job.owner]
+    local r=owner and vrEsm.validRequest(owner,now,job.id)
+    if r and vrEsm.sameFlight(st,owner) then return {owner=owner,request=r} end
+  end
+end
+function vrEsm.assist(st,now)
+  local receiver=st.esm
+  receiver.jobs=receiver.jobs or {}
+  local testUnit=Unit.getByName(st.unitName)
+  if vrEsm.testReceiver(testUnit) and GROWLER_ESM_TEST.busy==true then
+    receiver.jobs={
+      [1]={kind="BUSY",id="TEST1",target="TEST RESERVED 1"},
+      [2]={kind="BUSY",id="TEST2",target="TEST RESERVED 2"}}
+    return
+  end
+  for slot,job in pairs(receiver.jobs) do
+    local valid=job.kind=="OWN" and vrEsm.validRequest(st,now,job.id)
+    if job.kind=="PARTNER" then
+      local owner=AEA.jammers[job.owner]
+      valid=owner and vrEsm.sameFlight(st,owner) and vrEsm.validRequest(owner,now,job.id)
+    end
+    if receiver.settings.sharing~="FLIGHT" or not valid then receiver.jobs[slot]=nil end
+  end
+  for id,ownerName in pairs(receiver.declined) do
+    if not vrEsm.validRequest(AEA.jammers[ownerName],now,id) then receiver.declined[id]=nil end
+  end
+  for _,entry in ipairs(vrEsm.incoming(st,now)) do
+    local present=false
+    for _,job in pairs(receiver.jobs) do
+      if job.id==entry.request.id or job.target==entry.request.target then present=true end
+    end
+    local slot=not receiver.jobs[1] and 1 or not receiver.jobs[2] and 2
+    if not present and slot then
+      local r=entry.request
+      receiver.jobs[slot]={kind="PARTNER",id=r.id,target=r.target,owner=entry.owner.unitName,
+        object=r.object,unitId=r.unitId,at=r.at}
+    end
+  end
+end
+function vrEsm.timingPair(st,peer,target,now)
+  for _,pair in ipairs({{st,peer},{peer,st}}) do
+    for _,job in pairs(pair[1].esm.jobs or {}) do
+      local r=vrEsm.validRequest(pair[1],now,job.id)
+      if r and r.target==target then
+        for _,accepted in pairs(pair[2].esm.jobs or {}) do
+          if accepted.kind=="PARTNER" and accepted.id==r.id and accepted.owner==pair[1].unitName then return true end
+          local mutual=accepted.kind=="OWN" and vrEsm.validRequest(pair[2],now,accepted.id)
+          if mutual and mutual.target==target and mutual.unitId==r.unitId and mutual.object==r.object then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+function vrEsm.focus(receiver)
+  return receiver.settings.focus and receiver.tracks[receiver.settings.focus]
+end
+function vrEsm.weights(unit,st,ordered,now)
+  local receiver,cfg=st.esm,st.esm.settings
+  local limit=cfg.task=="WIDE" and 10 or cfg.task=="FOCUS" and 2 or 5
+  local rate=cfg.task=="WIDE" and .75 or cfg.task=="FOCUS" and 2 or 1
+  local heading=0
+  pcall(function() local p=unit:getPosition(); heading=math.atan2(p.x.z,p.x.x) end)
+  for _,entry in ipairs(ordered) do
+    local track=receiver.tracks[entry.name]
+    local priority=0
+    for _,job in pairs(receiver.jobs or {}) do if job.target==entry.name then priority=100 end end
+    local focused=false
+    for _,name in pairs(cfg.focusSlots) do if name==entry.name then focused=true; priority=math.max(priority,80) end end
+    local category=entry.target.uiCategory
+    local preferred=cfg.plan=="ALL" or (cfg.plan=="AIR_DEFENCE" and
+      (category=="SAM" or category=="SHORAD" or category=="EWR")) or (cfg.plan=="NAVAL" and category=="SEA")
+    if cfg.plan=="CUSTOM" then preferred=cfg.watch[entry.target.bestUnit:getTypeName()]==true end
+    if preferred then priority=priority+4 end
+    if cfg.sector~="ALL" and track and track.bearing then
+      local direction=cfg.sector=="FORWARD" and heading or math.rad(cfg.heading)
+      if math.abs(vrTracks.wrap(track.bearing.angle-direction))<=math.rad(45) then priority=priority+2 end
+    end
+    entry.priority=priority
+    entry.selectable=cfg.task~="FOCUS" or focused or priority>=100
+  end
+  table.sort(ordered,function(a,b)
+    if a.priority~=b.priority then return a.priority>b.priority end
+    if a.target.minRangeNm~=b.target.minRangeNm then return a.target.minRangeNm<b.target.minRangeNm end
+    return a.name<b.name
+  end)
+  local active=0
+  for _,entry in ipairs(ordered) do
+    entry.effort=0
+    if active<limit and entry.selectable then active=active+1; entry.effort=rate end
+  end
+  receiver.activeCount=active; receiver.capacity=limit; receiver.rate=rate
+  receiver.workload=math.ceil(active/limit*100); receiver.contactCount=#ordered
+end
+function vrEsm.pairAllowed(st,peer,targetName,now)
+  return st.esm.settings.sharing=="FLIGHT" and peer.esm.settings.sharing=="FLIGHT"
+end
+function vrTracks.receiver(unit,st,now)
+  vrEsm.ensure(unit,st,now)
+  vrEsm.assist(st,now)
   local receiver=st.esm
   receiver.time=now
   local own=unit:getPoint()
   local eligible=vrUiTargets(unit,st)
   local ordered={}
   for name,target in pairs(eligible) do ordered[#ordered+1]={name=name,target=target} end
+  local assisted=vrEsm.accepted(st,now)
+  local requested=vrEsm.validRequest(st,now)
+  local priority=assisted and assisted.request.target or requested and requested.target or receiver.settings.focus
   table.sort(ordered,function(a,b)
+    if (a.name==priority)~=(b.name==priority) then return a.name==priority end
     local ap,bp=(st.manualTargets or {})[a.name],(st.manualTargets or {})[b.name]
     if (ap==true)~=(bp==true) then return ap==true end
     if a.target.minRangeNm~=b.target.minRangeNm then return a.target.minRangeNm<b.target.minRangeNm end
     return a.name<b.name
   end)
+  -- The original balanced profile keeps its calibration for up to eight
+  -- simultaneous tracks. Priorities share that bounded processing budget.
+  while #ordered>vrTracks.maxTracks do table.remove(ordered) end
+  vrEsm.weights(unit,st,ordered,now)
   for name,track in pairs(receiver.tracks) do
-    if now-track.lastObserved>600 then receiver.tracks[name]=nil end
+    if now-track.lastObserved>600 and not track.held then receiver.tracks[name]=nil end
   end
   local size=0
   for _ in pairs(receiver.tracks) do size=size+1 end
@@ -2419,7 +2604,7 @@ function vrTracks.receiver(unit,st,now)
         if size>=vrTracks.maxTracks then
           local oldest,oldTime=nil,now
           for name,candidate in pairs(receiver.tracks) do
-            if not (st.manualTargets or {})[name] and candidate.lastObserved<oldTime then
+            if not candidate.held and name~=receiver.settings.focus and not (st.manualTargets or {})[name] and candidate.lastObserved<oldTime then
               oldest=name; oldTime=candidate.lastObserved
             end
           end
@@ -2428,15 +2613,17 @@ function vrTracks.receiver(unit,st,now)
         end
         vrTracks.nextId=vrTracks.nextId+1
         track={id="T"..vrTracks.nextId,unitId=id,object=emitter,firstSeen=now,
-          displayName=entry.target.uiDisplayName,category=entry.target.uiCategory,
+          displayName=entry.target.uiDisplayName,category=entry.target.uiCategory,typeName=emitter:getTypeName(),
           bias=math.rad(vrTracks.tuning.biasDeg)*vrTracks.noise(),looks={}}
         receiver.tracks[entry.name]=track; size=size+1
       end
       local target=emitter:getPoint()
+      track.effort=entry.effort
+      track.revisit=entry.effort>0 and 2 or 0
       local noise,sigma=vrTracks.measurementSigma(track)
       local angle=math.atan2(target.z-own.z,target.x-own.x)+receiver.bias+track.bias+math.rad(noise)*vrTracks.noise()
       vrTracks.observe(track,{n=own.x,e=own.z,angle=vrTracks.wrap(angle),sigma=math.rad(sigma),
-        time=now,sensor=st.unitName,epoch=receiver.identity},true)
+        time=now,sensor=st.unitName,epoch=receiver.identity,effort=entry.effort},true)
     end)
   end
 end
@@ -2457,8 +2644,8 @@ function vrTracks.fuse(now)
           for targetName,track in pairs(receiver.tracks) do
             local other=remote.tracks[targetName]
             local a,b=track.localObservation,other and other.localObservation
-            if a and b and a.time==now and b.time==now and track.cooperativeAt~=now and
-                track.unitId==other.unitId and track.object==other.object then
+            if a and b and a.time==now and b.time==now and (track.effort or 0)>0 and (other.effort or 0)>0 and track.cooperativeAt~=now and
+                track.unitId==other.unitId and track.object==other.object and vrEsm.pairAllowed(st,peer,targetName,now) then
               local separation=math.sqrt((a.n-b.n)^2+(a.e-b.e)^2)
               local crossing=math.abs(math.deg(vrTracks.wrap(a.angle-b.angle)))
               if separation>=15*1852 and separation<=60*1852 and crossing>=30 and crossing<=120 then
@@ -2467,9 +2654,9 @@ function vrTracks.fuse(now)
                 observation.source="REMOTE"
                 vrTracks.observe(track,observation,true)
                 local delta=track.cooperativeAt and now-track.cooperativeAt or 0
-                track.cooperativeSeconds=(track.cooperativeSeconds or 0)+(delta<=6 and delta or 0)
+                track.cooperativeSeconds=(track.cooperativeSeconds or 0)+(delta<=6 and delta or 0)*math.min(track.effort or 1,other.effort or 1)
                 track.cooperativeAt=now
-                if vrTracks.tuning.tdoa then
+                if vrTracks.tuning.tdoa and vrEsm.timingPair(st,peer,targetName,now) then
                   -- Synthetic correlated emission timing. Only noisy range
                   -- difference and receiver states enter the estimator.
                   local ok,truth=pcall(function() return track.object:getPoint() end)
@@ -2485,6 +2672,7 @@ function vrTracks.fuse(now)
                     track.differences=track.differences or {}
                     while #track.differences>0 and now-track.differences[1].time>30 do table.remove(track.differences,1) end
                     if math.abs(difference)<=separation+3*vrTracks.tuning.tdoaSigmaM then
+                      track.tdoaAt=now
                       track.differences[#track.differences+1]={a=a,b=b,difference=difference,
                         sigma=vrTracks.tuning.tdoaSigmaM,time=now}
                       if #track.differences>8 then table.remove(track.differences,1) end
@@ -2501,11 +2689,29 @@ function vrTracks.fuse(now)
   end
 end
 function vrTracks.service(_,now)
+  local cfg=GROWLER_ESM_TEST
+  if type(cfg)=="table" and cfg.version==1 and type(cfg.unitName)=="string" and type(cfg.ownerName)=="string" then
+    local unit=Unit.getByName(cfg.unitName)
+    if vrEsm.testReceiver(unit) then
+      local st=ensureJammerState(unit)
+      st.xmit=false; st.manualTargets={}; st.manualOrder={}
+    end
+    cfg.status=function()
+      local st=AEA.jammers[cfg.unitName]
+      local parts={"SIMULATED receiver "..tostring(cfg.unitName),cfg.enabled and "ENABLED" or "DISABLED"}
+      local used=0
+      for slot,job in pairs(st and st.esm and st.esm.jobs or {}) do
+        used=used+1; parts[#parts+1]="Slot "..slot..": "..job.kind.." / "..tostring(job.target)
+      end
+      parts[#parts+1]="Partner TDOA slots: "..used.." / 2"
+      return table.concat(parts,"\n")
+    end
+  end
   for name,st in pairs(AEA.jammers) do
     local unit=Unit.getByName(name)
     local ok,live=pcall(function()
       return safeExists(unit) and unit:isActive() and unit:getLife()>0 and
-        type(unit:getPlayerName())=="string" and unit:getPlayerName()~="" and name:sub(1,#NAME_PREFIX)==NAME_PREFIX
+        type(vrEsm.pilot(unit))=="string" and vrEsm.pilot(unit)~="" and name:sub(1,#NAME_PREFIX)==NAME_PREFIX
     end)
     if ok and live then
       local sampled,err=pcall(vrTracks.receiver,unit,st,now)
@@ -2530,7 +2736,7 @@ function vrTracks.summary(track,now)
   local times=cooperative and vrTracks.tuning.cooperativeTimes or vrTracks.tuning.localTimes
   local result={id=track.id,quality=elapsed>=times[1] and 1 or 0,age=math.floor(age),
     source=cooperative and "FUSED" or "LOCAL",contributors=contributors,
-    tdoa=cooperative and track.estimate and (track.estimate.tdoaCount or 0)>0 or false,
+    tdoa=cooperative and track.tdoaAt and now-track.tdoaAt<=2 and track.estimate and (track.estimate.tdoaCount or 0)>0 or false,
     state=age>180 and "DORMANT" or age>15 and "STALE" or "FRESH",
     looks=#track.looks,bearing={northM=math.floor(track.bearing.n+.5),eastM=math.floor(track.bearing.e+.5),
       deg=math.floor((math.deg(track.bearing.angle)%360)*100+.5)/100}}
@@ -2552,7 +2758,7 @@ function vrTracks.summary(track,now)
       if progress>=times[2] and major<=10000 then result.quality=2 end
       if progress>=times[3] and major<=3000 and fit.looks>=3 then result.quality=3 end
       if progress>=times[4] and major<=500 and fit.geometry>=vrTracks.tuning.precisionGeometryDeg and fit.looks>=6 then result.quality=4 end
-      if progress>=times[5] and major<100 and fit.looks>=12 and (cooperative or fit.geometry>=60) and age<=6 then result.quality=5 end
+      if (cooperative and progress or track.localWallSeconds or progress)>=times[5] and major<100 and fit.looks>=12 and (cooperative or fit.geometry>=60) and age<=6 then result.quality=5 end
       if elapsed>60 then result.quality=math.min(result.quality,2) end
       if elapsed>180 then result.quality=1 end
     end
@@ -2565,6 +2771,220 @@ function vrTracks.summary(track,now)
 end
 if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrTracks.service,nil,timer.getTime()+2) end
 
+function vrEsm.list(receiver)
+  local list={}
+  for name,track in pairs(receiver.tracks) do list[#list+1]={name=name,track=track} end
+  table.sort(list,function(a,b) return a.track.id<b.track.id end)
+  return list
+end
+function vrEsm.trackId(receiver,id)
+  for name,track in pairs(receiver.tracks) do if track.id==id then return name,track end end
+end
+function vrEsm.slot(unit,st,action,value,now)
+  local receiver=vrEsm.ensure(unit,st,now)
+  local cfg=receiver.settings
+  local slot=tonumber(action:sub(-1))
+  local isTiming=action:sub(1,8)=="esm_tdoa"
+  local name,track
+  if value=="CURRENT" then name=cfg.focus; track=name and receiver.tracks[name]
+  elseif value~="NONE" then name,track=vrEsm.trackId(receiver,value) end
+  if value~="NONE" and not track then return false,"ESM track changed; refresh selection" end
+  if not isTiming then
+    if name and cfg.focusSlots[3-slot]==name then return false,"Track already selected in other focus slot" end
+    cfg.focusSlots[slot]=name
+    if name then cfg.focus=name end
+    return true,"Focus slot updated"
+  end
+  if name then
+    if cfg.sharing~="FLIGHT" then return false,"Enable FLIGHT sharing first" end
+    if now-track.lastObserved>15 then return false,"TDOA requires a fresh emitter observation" end
+    local other=receiver.jobs[3-slot]
+    if other and other.target==name then return false,"Emitter already occupies a TDOA slot" end
+  end
+  local old=receiver.jobs[slot]
+  if old and old.kind=="PARTNER" then receiver.declined[old.id]=old.owner end
+  receiver.jobs[slot]=nil
+  if name then
+    vrEsm.nextRequest=vrEsm.nextRequest+1
+    receiver.jobs[slot]={kind="OWN",id="R"..vrEsm.nextRequest,identity=receiver.identity,
+      target=name,trackId=track.id,unitId=track.unitId,object=track.object,at=now}
+  end
+  local previous=old and receiver.tracks[old.target]
+  if previous then previous.differences={}; previous.tdoaAt=nil; previous.refitPreserveTime=previous.fitTime; previous.needsFit=true end
+  return true,"TDOA slot updated"
+end
+function vrEsm.apply(unit,st,action,value,now)
+  local receiver=vrEsm.ensure(unit,st,now)
+  local cfg=receiver.settings
+  local selected=vrEsm.focus(receiver)
+  local enums={esm_task={WIDE=true,BALANCED=true,FOCUS=true},
+    esm_plan={ALL=true,AIR_DEFENCE=true,NAVAL=true,CUSTOM=true},esm_share={OFF=true,FLIGHT=true},
+    esm_sector={ALL=true,FORWARD=true,SELECTED=true}}
+  local fields={esm_task="task",esm_plan="plan",esm_share="sharing",esm_mode="fixMode",esm_assist="assist",esm_sector="sector"}
+  if action=="esm_page" and ({["1"]=true,["2"]=true,["3"]=true,["4"]=true})[value] then
+    cfg.choicesPage=tonumber(value)
+  elseif action=="esm_focus1" or action=="esm_focus2" or action=="esm_tdoa1" or action=="esm_tdoa2" then
+    return vrEsm.slot(unit,st,action,value,now)
+  elseif action=="esm_focus" and value:match("^T%d+$") then
+    local name=vrEsm.trackId(receiver,value)
+    if not name then return false,"ESM track changed" end
+    cfg.focus=name
+  elseif action=="esm_watch_set" then
+    local watch,count,ids={},0,{}
+    for id in value:gmatch("[^,]+") do
+      local name,track=vrEsm.trackId(receiver,id)
+      if not track or watch[track.typeName] then return false,"Invalid watchlist selection" end
+      watch[track.typeName]=true; count=count+1; ids[#ids+1]=id
+    end
+    if table.concat(ids,",")~=value or count>8 or #value>160 then return false,"Watchlist limit is eight types" end
+    cfg.watch=watch; cfg.plan="CUSTOM"
+  elseif enums[action] and enums[action][value] then
+    cfg[fields[action]]=value
+    if action=="esm_task" then receiver.activeCount=0; receiver.workload=0 end
+    if action=="esm_share" and value=="OFF" then
+      receiver.jobs={}; receiver.accepted=nil
+      for _,track in pairs(receiver.tracks) do track.cooperativeAt=nil; track.cooperativeSeconds=0; track.tdoaAt=nil; track.differences={}; track.refitPreserveTime=track.fitTime; track.needsFit=true end
+    elseif action=="esm_assist" then receiver.accepted=nil end
+  elseif action=="esm_focus" and (value=="NEXT" or value=="PREVIOUS" or value=="CLEAR") then
+    if value=="CLEAR" then cfg.focus=nil
+    else
+      local list=vrEsm.list(receiver)
+      if #list==0 then return false,"No ESM tracks available" end
+      local index=value=="NEXT" and 0 or 1
+      for i,entry in ipairs(list) do if entry.name==cfg.focus then index=i; break end end
+      index=(index+(value=="NEXT" and 1 or -1)-1)%#list+1
+      cfg.focus=list[index].name
+    end
+  elseif action=="esm_goal" and (value=="Q3" or value=="Q4") then cfg.goal=value=="Q3" and 3 or 4
+  elseif action=="esm_heading" and (value=="LEFT" or value=="RIGHT" or value=="TRACK") then
+    if value=="TRACK" then
+      if not selected or not selected.bearing then return false,"Select an observed ESM track first" end
+      cfg.heading=math.floor(math.deg(selected.bearing.angle)+.5)%360
+    else cfg.heading=(cfg.heading+(value=="LEFT" and -30 or 30))%360 end
+  elseif action=="esm_watch" and (value=="ADD" or value=="REMOVE" or value=="CLEAR") then
+    if value=="CLEAR" then cfg.watch={}
+    else
+      if not selected or not selected.typeName then return false,"Select an observed ESM track first" end
+      local count=0; for _ in pairs(cfg.watch) do count=count+1 end
+      if value=="ADD" then
+        if not cfg.watch[selected.typeName] and count>=8 then return false,"Custom watchlist is full (8 types)" end
+        cfg.watch[selected.typeName]=true
+      else cfg.watch[selected.typeName]=nil end
+    end
+  elseif action=="esm_memory" and (value=="AUTO" or value=="HOLD" or value=="DROP") then
+    if not selected then return false,"Select an ESM track first" end
+    if value=="DROP" then
+      receiver.tracks[cfg.focus]=nil; cfg.focus=nil
+      if receiver.request and receiver.request.trackId==selected.id then receiver.request=nil end
+    else selected.held=value=="HOLD" end
+  elseif action=="esm_fix" and (value=="REQUEST" or value=="CANCEL") then
+    if value=="CANCEL" then
+      for slot in pairs(receiver.jobs) do vrEsm.slot(unit,st,"esm_tdoa"..slot,"NONE",now) end
+    else
+      local slot=not receiver.jobs[1] and 1 or not receiver.jobs[2] and 2
+      if not slot then return false,"Both TDOA slots are occupied" end
+      return vrEsm.slot(unit,st,"esm_tdoa"..slot,"CURRENT",now)
+    end
+  elseif (action=="esm_accept" or action=="esm_decline") and value:match("^R%d+$") and #value<=12 then
+    local found
+    for _,entry in ipairs(vrEsm.incoming(st,now)) do if entry.request.id==value then found=entry end end
+    if not found then return false,"Request expired or unavailable" end
+    if action=="esm_decline" then
+      receiver.declined[value]=found.owner.unitName
+      for slot,job in pairs(receiver.jobs) do if job.id==value then receiver.jobs[slot]=nil end end
+    else
+      vrEsm.assist(st,now)
+      local joined=false
+      for _,job in pairs(receiver.jobs) do if job.id==value then joined=true end end
+      if not joined then return false,"Both TDOA slots are occupied" end
+    end
+  elseif action=="esm_reset" and value=="" then
+    receiver.settings=vrEsm.defaults(); receiver.jobs={}; receiver.accepted=nil; receiver.declined={}
+  else return false,"Unsupported ESM action or value" end
+  return true,"ESM setting applied"
+end
+function vrEsm.report(unit,st,now)
+  local receiver=vrEsm.ensure(unit,st,now)
+  local cfg=receiver.settings
+  local result={task=cfg.task,plan=cfg.plan,goal="Q"..cfg.goal,sharing=cfg.sharing,fixMode=cfg.fixMode,
+    assist=cfg.assist,sector=cfg.sector,heading=cfg.heading,watch={},trackCount=0,
+    workload=receiver.workload or 0,available=0,revisit=2}
+  for family in pairs(cfg.watch) do
+    result.watch[#result.watch+1]=tostring(vrHarmDesignations[vrHarmIds[family]] or family):sub(1,32)
+  end
+  table.sort(result.watch)
+  for _ in pairs(receiver.tracks) do result.trackCount=result.trackCount+1 end
+  for _,peer in pairs(AEA.jammers) do
+    if vrEsm.sameFlight(st,peer) and peer.esm.settings.sharing=="FLIGHT" then result.available=result.available+1 end
+  end
+  local selected=vrEsm.focus(receiver)
+  if selected then
+    local summary=vrTracks.summary(selected,now)
+    result.focus={id=selected.id,label=tostring(selected.displayName):sub(1,40),quality=summary.quality,
+      age=summary.age,held=selected.held==true,watched=cfg.watch[selected.typeName]==true,
+      contributors=summary.contributors,source=summary.source,tdoa=summary.tdoa,geometry=summary.geometry or 0,
+      objectiveMet=summary.quality>=cfg.goal}
+    result.revisit=selected.revisit or 2
+    if summary.ellipse then
+      result.focus.majorM=summary.ellipse.majorM; result.focus.minorM=summary.ellipse.minorM; result.focus.headingDeg=summary.ellipse.headingDeg
+      if summary.northM and summary.eastM then
+        local ok,lat,lon=pcall(function() return coord.LOtoLL({x=summary.northM,y=0,z=summary.eastM}) end)
+        if ok and type(lat)=="number" and type(lon)=="number" then result.focus.latitude=lat; result.focus.longitude=lon end
+      end
+    end
+    local reason="COLLECTING"
+    if summary.age>15 then reason="EMITTER SILENT"
+    elseif summary.quality>=cfg.goal then reason="MAINTAINING TRACK"
+    elseif not selected.estimate or (summary.geometry or 0)<vrTracks.tuning.precisionGeometryDeg then reason="POOR CROSSING ANGLE"
+    elseif summary.quality>=3 and (summary.ellipse.majorM or 0)>500 then reason="LOCATION UNCERTAINTY" end
+    result.focus.limiting=reason
+  end
+  result.options={}; result.watchIds={}; result.focusSlots={}; result.tdoaSlots={}; result.tdoaUsed=0
+  result.activeCount=receiver.activeCount or 0; result.capacity=cfg.task=="WIDE" and 10 or cfg.task=="FOCUS" and 2 or 5
+  result.rate=cfg.task=="WIDE" and .75 or cfg.task=="FOCUS" and 2 or 1
+  local choices=vrEsm.list(receiver)
+  local families={}
+  for _,entry in ipairs(choices) do
+    local kind=entry.track.typeName
+    if not families[kind] then
+      families[kind]=entry.track.id
+      if cfg.watch[kind] then result.watchIds[#result.watchIds+1]=entry.track.id end
+    end
+  end
+  cfg.choicesPage=math.max(1,math.min(cfg.choicesPage,math.max(1,math.ceil(#choices/8))))
+  result.choicesPage=cfg.choicesPage; result.choicesTotal=#choices
+  for index,entry in ipairs(choices) do
+    if index>(cfg.choicesPage-1)*8 and index<=cfg.choicesPage*8 then
+    result.options[#result.options+1]={id=entry.track.id,label=tostring(entry.track.displayName):sub(1,32),
+      quality=vrTracks.summary(entry.track,now).quality,family=families[entry.track.typeName],typeName=tostring(entry.track.typeName):sub(1,64),
+      watched=cfg.watch[entry.track.typeName]==true}
+    end
+  end
+  for slot=1,2 do
+    local t=cfg.focusSlots[slot] and receiver.tracks[cfg.focusSlots[slot]]
+    result.focusSlots[slot]=t and t.id or "NONE"
+    result["focusLabel"..slot]=t and (t.id.." | "..tostring(t.displayName):sub(1,32)) or "Select emitter"
+    local job=receiver.jobs[slot]
+    if job then
+      result.tdoaUsed=result.tdoaUsed+1
+      local track=receiver.tracks[job.target]
+      local item={id=track and track.id or "NONE",label=job.kind=="BUSY" and "TEST SLOT OCCUPIED" or track and tostring(track.displayName):sub(1,32) or "Awaiting observation",
+        kind=job.kind,requestId=job.id,status="WAITING FOR PARTNER"}
+      if job.kind=="PARTNER" then item.status="ASSISTING "..job.owner:sub(1,24) end
+      for _,peer in pairs(AEA.jammers) do
+        if vrEsm.sameFlight(st,peer) and vrEsm.timingPair(st,peer,job.target,now) then
+          item.status="PARTNER NOT OBSERVING"
+          local other=peer.esm.tracks[job.target]
+          if track and other and now-track.lastObserved<=2 and now-other.lastObserved<=2 then
+            item.status=track.cooperativeAt and now-track.cooperativeAt<=2 and "FIX IN PROGRESS" or "POOR CROSSING ANGLE"
+          end
+        end
+      end
+      result.tdoaSlots[slot]=item
+    else result.tdoaSlots[slot]={id="NONE",label="Empty",kind="EMPTY",status="AVAILABLE"} end
+  end
+  return result
+end
 
 local function vrCommand(playerName,action,value,slotUnit)
   local unit,st=vrFindPlayer(playerName,slotUnit)
@@ -2573,7 +2993,10 @@ local function vrCommand(playerName,action,value,slotUnit)
   value=tostring(value or "")
   local now=timer.getTime()
 
-  if action=="waypoint" then
+  if action:sub(1,4)=="esm_" then
+    local ok,message=vrEsm.apply(unit,st,action,value,now)
+    return vrResult(ok,message)
+  elseif action=="waypoint" then
     -- Read-only snapshot, reusing all existing emitter eligibility checks.
     local gm=vrUiTargets(unit,st)[value]
     if not gm then return vrResult(false,"Emitter is no longer eligible") end
@@ -2667,6 +3090,65 @@ local function vrCommand(playerName,action,value,slotUnit)
   return vrResult(true,"Applied")
 end
 
+vrEsmMenu=function(unit,st,root)
+  local gid=unit:getGroup():getID()
+  local function sub(label,parent) return missionCommands.addSubMenuForGroup(gid,label,parent) end
+  local menu=sub("ESM SETUP",root)
+  local function add(label,parent,action,value)
+    missionCommands.addCommandForGroup(gid,label,parent,function()
+      local player=unit:getPlayerName()
+      local current,settings=vrFindPlayer(player,st.unitName)
+      if not current then return end
+      local applied,message=vrEsm.apply(current,settings,action,value,timer.getTime())
+      msgToUnit(current,"[ESM] "..message,5)
+    end)
+  end
+  local function options(label,action,values)
+    local parent=sub(label,menu)
+    for _,value in ipairs(values) do add(value,parent,action,value) end
+  end
+  options("COLLECTION TASK","esm_task",{"WIDE","BALANCED","FOCUS"})
+  options("THREAT PLAN","esm_plan",{"ALL","AIR_DEFENCE","NAVAL","CUSTOM"})
+  local slots=sub("FOCUS / TDOA SLOTS",menu)
+  for _,action in ipairs({"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2"}) do
+    add(action.." SELECT",slots,action,"CURRENT")
+    add(action.." CLEAR",slots,action,"NONE")
+  end
+  local focus=sub("FOCUS / WATCHLIST",menu)
+  for _,value in ipairs({"NEXT","PREVIOUS","CLEAR"}) do add(value.." TRACK",focus,"esm_focus",value) end
+  for _,value in ipairs({"Q3","Q4"}) do add(value.." OBJECTIVE",focus,"esm_goal",value) end
+  for _,value in ipairs({"ADD","REMOVE","CLEAR"}) do add(value.." WATCH TYPE",focus,"esm_watch",value) end
+  local coop=sub("COOPERATION",menu)
+  for _,value in ipairs({"OFF","FLIGHT"}) do add("SHARING "..value,coop,"esm_share",value) end
+  for _,value in ipairs({"REQUEST","CANCEL"}) do add(value.." FIX",coop,"esm_fix",value) end
+  for _,action in ipairs({"esm_accept","esm_decline"}) do
+    local replyAction=action
+    missionCommands.addCommandForGroup(gid,action=="esm_accept" and "ACCEPT REQUEST" or "DECLINE REQUEST",coop,function()
+      local current,settings=vrFindPlayer(unit:getPlayerName(),st.unitName)
+      if not current then return end
+      local incoming=vrEsm.incoming(settings,timer.getTime())[1]
+      if not incoming then msgToUnit(current,"[ESM] No pending request",5); return end
+      local ok,message=vrEsm.apply(current,settings,replyAction,incoming.request.id,timer.getTime())
+      msgToUnit(current,"[ESM] "..message,5)
+    end)
+  end
+  local sector=sub("SECTOR PRIORITY",menu)
+  for _,value in ipairs({"ALL","FORWARD","SELECTED"}) do add(value,sector,"esm_sector",value) end
+  for _,value in ipairs({"LEFT","RIGHT","TRACK"}) do add("HEADING "..value,sector,"esm_heading",value) end
+  local memory=sub("TRACK MEMORY",focus)
+  for _,value in ipairs({"AUTO","HOLD","DROP"}) do add(value,memory,"esm_memory",value) end
+  add("RESTORE ESM DEFAULTS",menu,"esm_reset","")
+  missionCommands.addCommandForGroup(gid,"ESM STATUS",menu,function()
+    local current,settings=vrFindPlayer(unit:getPlayerName(),st.unitName)
+    if not current then return end
+    local report=vrEsm.report(current,settings,timer.getTime())
+    local focus=report.focus
+    msgToUnit(current,"[ESM] "..report.task.." / "..report.plan.." / "..report.sharing.."\n"..
+      (focus and focus.id.." "..focus.label.." Q"..focus.quality.." / "..focus.limiting or "No focus track")..
+      "\n"..report.available.." available partners | "..report.workload.."% workload | "..report.revisit.."s revisit",10)
+  end)
+end
+
 local function vrTargetRecord(target,targetMap)
   local entry=targetMap[target.targetName]
   return {name=target.targetName,rangeNm=target.rangeNm,selected=target.selected,
@@ -2678,7 +3160,7 @@ local function vrStatus(playerName,slotUnit)
   if not unit then return vrJson({ready=false,message=reason or "No active Growler slot",missionVersion=VR_MISSION_VERSION}) end
   computeAllocation(st)
   local status={
-    esmTrackVersion=1,
+    esmTrackVersion=1,esmSettingsVersion=2,esm=vrEsm.report(unit,st,timer.getTime()),
     targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
     jammingModel="RADAR_EMISSION",jammingModelVersion=1,
@@ -2725,6 +3207,9 @@ local function vrStatus(playerName,slotUnit)
   -- Very long names still must not prevent authoritative controls from refreshing.
   if #vrJson(status)>3800 then
     status.targets={}; status.targetLabels={}; status.omittedTargets=status.targetTotal
+  end
+  while #vrJson(status)>3800 and #status.esm.options>0 do
+    table.remove(status.esm.options); status.esm.optionsOmitted=(status.esm.optionsOmitted or 0)+1
   end
   return vrJson(status)
 end
@@ -2797,7 +3282,7 @@ local function vrMap(playerName,page,filter,rangeNm,slotUnit)
     local ordered={}
     if receiver and receiver.identity==identity then
       for name,track in pairs(receiver.tracks) do
-        if result.time-track.lastObserved<=600 then
+        if result.time-track.lastObserved<=600 or track.held then
           ordered[#ordered+1]={name=name,track=track,selected=(st.manualTargets or {})[name]==true}
         end
       end

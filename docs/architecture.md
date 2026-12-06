@@ -28,6 +28,11 @@ The tracker has no input to the effect backend. Adapter 1.10 shares original
 observations between current same-coalition flight members and refines eligible
 two-receiver fits with synthetic TDOA. Source, geometry, usable observation
 duration and covariance govern quality. See [HSD tracks](TACTICAL-MAP.md#passive-local-tracks).
+Adapter 1.13 provides per-receiver ESM settings and a separate native ESM tab.
+Collection modes enforce fixed track capacities and analysis rates, while raw
+detection remains on the two-second sensor service. Cooperative requests and
+accepted participation share two TDOA slots per aircraft and are bound to live receiver/emitter identities. The
+server remains authoritative. See [ESM controls](ESM-SETTINGS.md).
 
 ## Gameplay compatibility
 

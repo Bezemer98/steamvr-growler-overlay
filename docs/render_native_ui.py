@@ -6,6 +6,7 @@ Run from the project root with PySide6 and lupa available.
 """
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def render(fixture, page, output):
             continue
         # The full-panel transfer surface intentionally sits behind its text.
         transfer_background=transfer and widget['kind']=='Button' and widget['text']==''
-        if not widget['_mapLayer'] and not transfer_background:
+        if not widget['_mapLayer'] and not widget['_esmLayer'] and not transfer_background:
             for previous in visible:
                 assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
             visible.append(rect)
@@ -280,6 +281,61 @@ def render_guide_views(fixture,status,output):
     print(f'PASS: eleven flight guide previews saved to {output}')
 
 
+def render_esm_settings(fixture, status, output):
+    """Native popup layouts with actual mission reports and simulated DCS."""
+    spec=importlib.util.spec_from_file_location('esm_fixture',Path('tests/test_radar_jamming.py'))
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    server=module.RadarJammingTests(); server.setUp()
+    fixture.lua.execute("window:setSize(660,720)")
+    server.lua.execute("state.xmit=false; peer.xmit=false; jet.z=-20000; wing.z=20000; sampleTracks(100)")
+    api=server.lua.globals().GROWLER_AEA_VR_API
+    target=server.lua.eval('state.esm.tracks["Flap Lid"].id')
+    other=server.lua.eval('state.esm.tracks["Clam Shell"].id')
+    def command(action,value):
+        reply=json.loads(api.command('Alpha',action,value)); assert reply['ok'],reply
+    command('esm_focus',target)
+    command('esm_focus1',target); command('esm_focus2',other)
+    command('esm_tdoa1',target); command('esm_tdoa2',other)
+    server.lua.execute('for t=2,90,2 do jet.x=t*220; wing.x=t*220; sampleTracks(100+t) end')
+    def update(overrides=None):
+        current={**status,**json.loads(api.status('Alpha')),'esmSettingsTransportVersion':2}
+        if overrides: current.update(overrides)
+        fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        fixture.update(status=current,targets=[],message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map('Alpha')))
+    def view(section,name):
+        fixture.lua.execute("findButton('ESM').click()")
+        fixture.lua.execute(f"findButton('{section}').click()")
+        save(name)
+    def open_drop(action):
+        fixture.lua.execute(f"for _,w in ipairs(widgets) do if w._growlerDropdownAction=='{action}' then w.click(); break end end")
+    names=[]
+    def save(name):
+        render(fixture,'ESM',output/name); names.append(name)
+    update(); view('SETUP','16-esm-setup.png'); view('STATUS','17-esm-status.png')
+    command('esm_task','FOCUS'); server.lua.execute('sampleTracks(192)'); update(); view('SETUP','18-esm-focus.png')
+    open_drop('esm_focus1'); save('19-esm-track-dropdown.png')
+    fixture.lua.execute("findButton('CANCEL').click()")
+    open_drop('esm_plan'); fixture.lua.execute("findButton('CUSTOM WATCHLIST').click()")
+    save('20-esm-watchlist-modal.png')
+    fixture.lua.execute("findButton('CANCEL').click()")
+    fixture.lua.execute('window:setSize(396,720)'); save('21-esm-small.png')
+    fixture.lua.execute('window:setSize(990,1080)'); save('22-esm-large.png')
+    fixture.lua.execute('window:setSize(660,720)')
+    command('esm_memory','HOLD'); server.lua.execute('a.radar=false; b.radar=false; c.radar=false; sampleTracks(232)')
+    update(); view('STATUS','23-esm-held-silent.png')
+    update({'esmSettingsVersion':0,'esm':{}}); view('SETUP','24-esm-update-required.png')
+    fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
+    fixture.update(ready=False,status={},targets=[],message='Relay unavailable')
+    view('SETUP','25-esm-offline.png')
+    links='\n'.join(f'- [{name}]({name})' for name in names)
+    (output/'ESM-README.md').write_text('# ESM dropdown previews\n\n'
+        'Qt-generated native layout previews using actual mission reports against DCS fixtures. '
+        'These are not live DCS or headset captures. Dropdowns use bounded native-button popup surfaces.\n\n'
+        +links+'\n\nRegenerate with `python docs/render_native_ui.py --esm-settings '
+        '--output-dir screenshots/esm-dropdowns`.\n',encoding='utf-8')
+    print('PASS: ten ESM dropdown layouts rendered with bounds/overlap checks.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
@@ -287,6 +343,7 @@ def main():
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')
+    track_views.add_argument('--esm-settings',action='store_true',help='Render the separate ESM settings tab')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -303,7 +360,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.11',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.14',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',
@@ -319,6 +376,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.esm_settings:
+        render_esm_settings(fixture,status,output)
+        return
     if args.esm_guide:
         render_guide_views(fixture,status,output)
         return
@@ -432,7 +492,9 @@ def main():
         'MAP unavailable line is a fixture limitation, not live terrain evidence.\n\n'
         '![Overview](overview.png)\n\n'+links+'\n\n'
         'Regenerate from the repository root with `python docs/render_native_ui.py` '
-        '(requires PySide6 and lupa). Use `--output-dir` to choose another folder.\n',encoding='utf-8')
+        '(requires PySide6 and lupa). Use `--output-dir` to choose another folder. '
+        'The [ESM tab previews](ESM-README.md) include all three sections and request/retention states.\n',encoding='utf-8')
+    render_esm_settings(fixture,status,output)
     print(f'PASS: fifteen UI views and overview saved to {output}; minimum-size and offline previews fit.')
 
 

@@ -233,6 +233,7 @@ class CooperativeESMTests(unittest.TestCase):
         self.lua=fixture.lua
         self.tracker=self.lua.globals().tracker
         self.lua.execute('state.xmit=false; peer.xmit=false; jet.z=-20000; wing.z=20000')
+        self.lua.execute("sampleTracks(100); state.esm.settings.focus='Flap Lid'; command('esm_fix','REQUEST')")
 
     def step(self, elapsed):
         self.lua.execute(f'jet.x={elapsed*220}; wing.x={elapsed*220}; sampleTracks({100+elapsed})')

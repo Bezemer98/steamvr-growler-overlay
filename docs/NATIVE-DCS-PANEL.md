@@ -50,7 +50,7 @@ See [DCS session installation](DCS-SESSION.md).
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
-**HSD**, **OPERATE**, **EMITTERS**, **CONFIGURE** and **DISPLAY**. Highlighted controls
+**HSD**, **OPERATE**, **EMITTERS**, **ESM**, **CONFIGURE** and **DISPLAY**. Highlighted controls
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
@@ -79,6 +79,11 @@ TRANSFER** stays available; the warning remains until the relay confirms the
 transfer has stopped or finished. Closing and reopening the panel retains the
 warning while entry is running. This warning does not lock cockpit input.
 Resetting jammer settings requires a second click within five seconds.
+The [ESM settings tab](ESM-SETTINGS.md) has SETUP and STATUS
+views with paged dropdown selectors. Its focus selection is separate from jammer picks. ESM FLIGHT sharing
+controls actual observation exchange; the HSD DL selector controls display.
+Update the server hook, embedded mission adapter and clients together for ESM
+settings. Unsupported servers show an update message with disabled controls.
 See [UI layout previews](UI-REDESIGN.md).
 On the radar jamming branch, EMITTERS and HSD select individual radar units;
 one offensive channel is used per radar. Adapter 1.8 rows show the emitter name
