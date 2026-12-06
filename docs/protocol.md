@@ -212,3 +212,16 @@ server, stripped of control characters and bounded to 24 UTF-8 bytes without
 cutting a character. They never serve as command identities. Version 4 is
 required for current ESM controls on both producer and transport;
 session protocol v1 and numeric track schema 1 remain unchanged.
+
+## EMITTERS track correlation (adapter 1.17)
+
+TARGETS records additionally include `track` from the same receiver summary as
+ESM/HSD: ID, quality, age, bearing, estimated grid position, ellipse, optional
+latitude/longitude and estimated range. Existing target paging remains version 1.
+STATUS advertises `waypointEstimateVersion=1`. Waypoint SET replies now use only
+fresh (age <=15s), located Q2+ ESM estimates matching the live emitter identity.
+They add `coordinateSource=ESM_ESTIMATE`, `trackId`, `trackQuality` and
+`observationAge`. Elevation is terrain sampled at the estimated coordinate,
+never the emitter's true altitude. Estimated range must also be <=100 NM.
+Unresolved/stale/replaced tracks and missing terrain conversion reject safely.
+Original eligibility, authenticated aircraft binding and transfer limits remain.

@@ -1896,7 +1896,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.16"
+local VR_MISSION_VERSION = "1.17"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -3235,8 +3235,22 @@ local function vrCommand(playerName,action,value,slotUnit)
     -- Read-only snapshot, reusing all existing emitter eligibility checks.
     local gm=vrUiTargets(unit,st)[value]
     if not gm then return vrResult(false,"Emitter is no longer eligible") end
-    local ok,point=pcall(function() return gm.bestUnit:getPoint() end)
-    if not ok or type(point)~="table" then return vrResult(false,"Emitter position unavailable") end
+    local receiver=vrEsm.ensure(unit,st,now)
+    local track=receiver.tracks[value]
+    if not track or track.object~=gm.bestUnit or track.unitId~=tostring(gm.bestUnit:getID()) then
+      return vrResult(false,"No correlated ESM track; collect a location first")
+    end
+    local estimate=vrTracks.summary(track,now)
+    if not estimate.northM or not estimate.ellipse or estimate.age>15 or estimate.quality<2 then
+      return vrResult(false,"ESM location unresolved or stale; refresh the track before transfer")
+    end
+    local point={x=estimate.northM,z=estimate.eastM}
+    local terrain,height=pcall(function() return land.getHeight({x=point.x,y=point.z}) end)
+    if not terrain or not vrTracks.finite(height) then return vrResult(false,"Estimated-location terrain elevation unavailable") end
+    point.y=math.max(0,height)
+    local own=unit:getPoint()
+    local estimatedRange=math.sqrt((own.x-point.x)^2+(own.z-point.z)^2)/1852
+    if estimatedRange>100 then return vrResult(false,"Estimated location exceeds the 100 NM transfer limit") end
     local converted,lat,lon=pcall(function() return coord.LOtoLL(point) end)
     local idOk,unitId=pcall(function() return unit:getID() end)
     -- DCS can return Unit.getID() as a numeric string. Keep the identity check,
@@ -3249,7 +3263,8 @@ local function vrCommand(playerName,action,value,slotUnit)
       return vrResult(false,"Waypoint coordinate conversion unavailable")
     end
     return vrJson({ok=true,name=value,displayName=gm.uiDisplayName,latitude=lat,longitude=lon,
-      elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=gm.minRangeNm,
+      elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=estimatedRange,
+      coordinateSource="ESM_ESTIMATE",trackId=estimate.id,trackQuality=estimate.quality,observationAge=estimate.age,
       missionVersion=VR_MISSION_VERSION})
   elseif action=="xmit" and value=="ON" then
     if st.lockoutUntil and now<st.lockoutUntil then return vrResult(false,"Jammer cooling down") end
@@ -3424,10 +3439,22 @@ vrEsmMenu=function(unit,st,root)
   end)
 end
 
-local function vrTargetRecord(target,targetMap)
+local function vrTargetRecord(target,targetMap,st,unit)
   local entry=targetMap[target.targetName]
-  return {name=target.targetName,rangeNm=target.rangeNm,selected=target.selected,
+  local record={name=target.targetName,rangeNm=target.rangeNm,selected=target.selected,
     category=entry.uiCategory,harmCodes=entry.uiHarmCodes,displayName=entry.uiDisplayName,parentGroup=entry.parentGroup}
+  local track=st.esm and st.esm.tracks[target.targetName]
+  if track and track.object==entry.bestUnit and track.unitId==tostring(entry.bestUnit:getID()) then
+    record.track=vrTracks.summary(track,timer.getTime())
+    local t=record.track
+    if t.northM then
+      local ok,lat,lon=pcall(function() return coord.LOtoLL({x=t.northM,y=0,z=t.eastM}) end)
+      if ok then t.latitude=lat; t.longitude=lon end
+      local own=unit:getPoint()
+      t.rangeNm=math.sqrt((own.x-t.northM)^2+(own.z-t.eastM)^2)/1852
+    end
+  end
+  return record
 end
 
 local function vrStatus(playerName,slotUnit)
@@ -3442,7 +3469,7 @@ local function vrStatus(playerName,slotUnit)
     ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
     coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
-    transmitterRange=true,waypointExport=true,emitterMaxRangeNm=100,
+    transmitterRange=true,waypointExport=true,waypointEstimateVersion=1,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,
     loadoutAuto=st.loadoutAuto==true,loadoutMessage=st.loadoutMessage,loadoutSource=st.loadoutSource,
@@ -3470,7 +3497,7 @@ local function vrStatus(playerName,slotUnit)
     status.targetTotal=#targetList
     status.omittedTargets=#targetList
     for _,target in ipairs(targetList) do
-      status.targets[#status.targets+1]=vrTargetRecord(target,targetMap)
+      status.targets[#status.targets+1]=vrTargetRecord(target,targetMap,st,unit)
       status.omittedTargets=#targetList-#status.targets
       if #vrJson(status)>3800 then
         status.targets[#status.targets]=nil
@@ -3495,6 +3522,7 @@ end
 local function vrTargets(playerName,slotUnit,offset)
   local unit,st=vrFindPlayer(playerName,slotUnit)
   if not unit then return vrJson({}) end
+  vrEsm.ensure(unit,st,timer.getTime())
   local targetMap=vrUiTargets(unit,st)
   local targetList=sortedTargetsForMenu(targetMap,st)
   local page={version=1,offset=offset or 1,nextOffset=0,total=#targetList,omitted=0,items={}}
@@ -3502,7 +3530,7 @@ local function vrTargets(playerName,slotUnit,offset)
     return vrJson({unsupported=true})
   end
   for index=offset or 1,#targetList do
-    local record=vrTargetRecord(targetList[index],targetMap)
+    local record=vrTargetRecord(targetList[index],targetMap,st,unit)
     page.items[#page.items+1]=record
     if #vrJson(page)>3800 then
       page.items[#page.items]=nil

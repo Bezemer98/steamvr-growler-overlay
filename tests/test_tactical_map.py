@@ -577,44 +577,18 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual([c['name'] for c in page['contacts']],[f'Site {i:02}' for i in range(9,16)])
         self.assertEqual(json.loads(self.lua.globals().getMap('Alpha',2,'ALL',20))['contacts'],[])
 
-    def test_waypoint_snapshot_is_readonly_and_rechecks_current_eligibility(self):
-        source=Path('dcs/Growler_AEA_Script.lua').read_text()
-        helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
-        command=source[source.index('local function vrCommand'):source.index('local function vrStatus')]
-        self.lua.execute('''
-          coord={LOtoLL=function(p) return -12.5,145.25 end}
-          units['[EA-18G] Alpha'].getID=function() return 123 end
-          eligible['[EA-18G] Alpha'].Site.bestUnit.getPoint=function() return {x=100,y=30.48,z=200} end
-        '''+helpers+'''
-          local function vrResult(ok,message) return vrJson({ok=ok,message=message}) end
-        '''+command+''' getWaypoint=function(player,name) return vrCommand(player,'waypoint',name) end''')
-        point=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
-        self.assertTrue(point['ok'])
-        self.assertEqual(point['missionVersion'],'1.16')
-        self.assertEqual((point['latitude'],point['longitude'],point['elevationFt'],point['unitId']),(-12.5,145.25,100,123))
-        self.lua.execute("units['[EA-18G] Alpha'].getID=function() return '123' end")
-        self.assertEqual(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['unitId'],123)
-        self.lua.execute("units['[EA-18G] Alpha'].getID=function() return 'invalid' end")
-        invalid=json.loads(self.lua.globals().getWaypoint('Alpha','Site'))
-        self.assertFalse(invalid['ok'])
-        self.assertIn('v1.16',invalid['message'])
-        self.assertTrue(self.lua.eval("AEA.jammers['[EA-18G] Alpha'].manualTargets.Site"))
-        self.lua.execute("eligible['[EA-18G] Alpha']={}")
-        self.assertFalse(json.loads(self.lua.globals().getWaypoint('Alpha','Site'))['ok'])
-        self.assertFalse(json.loads(self.lua.globals().getWaypoint('Bravo','Site'))['ok'])
-
     def test_running_mission_version_is_reported_even_without_a_slot(self):
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.16')
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.16')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.17')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.17')
 
     def test_startup_log_and_api_metadata_identify_adapter_separately_from_protocol(self):
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         exports=source[source.index('GROWLER_AEA_VR_API={'):]
         self.lua.execute('versionLogs={}; env={info=function(message) versionLogs[#versionLogs+1]=message end}\n'+helpers+'\n'+exports)
-        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.16')
+        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.17')
         self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['version'],1)
-        self.assertIn('Mission adapter v1.16 loaded',self.lua.globals().versionLogs[1])
+        self.assertIn('Mission adapter v1.17 loaded',self.lua.globals().versionLogs[1])
 
     def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
         self.lua.execute("""

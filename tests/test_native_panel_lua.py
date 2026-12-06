@@ -203,7 +203,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.globals().testJet=table(jet or {})
         self.lua.globals().testDlink=table(dlink or {})
         self.lua.globals().testTargets = self.lua.table_from([
-            self.lua.table_from(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
+            table(target) for target in (targets if targets is not None else [{'name':'SA-10 Group','selected':False}])])
         self.lua.execute('''
           response={v=1,ew_token=string.rep('a',64),session=session,id=reply_id,ready=is_ready,
                     status={xmit=false,targetingMode='MANUAL'},
@@ -793,19 +793,19 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertFalse(any(w['text'] in ['STICKY','CLEAR MARKERS','RWR / HTS FEED'] for _,w in self.lua.globals().widgets.items()))
 
     def test_emitters_coordinates_use_paged_positions_and_request_updates(self):
-        self.update(targets=[{'name':'Site','selected':False}],status={'unit':'A','transmitterLocations':True},
+        self.update(targets=[{'name':'Site','selected':False,'track':dict(id='T8',quality=3,northM=100,eastM=200,latitude=41.25,longitude=32.5,age=2)}],status={'unit':'A','transmitterLocations':True},
                     locations={'available':True,'page':1,'unit':'A','contacts':[{'name':'Site','northM':111000,'eastM':222000}]})
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); now=now+.3; hook.onSimulationFrame()")
         self.assertTrue(self.requests[-1]['map_visible'])
         self.assertEqual(self.requests[-1]['map_page'],1)
-        self.assertTrue(any('N 41'+chr(176)+"00.000'" in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any('T8 Q3' in str(w['text']) and 'EST 41.25000 / 32.50000' in str(w['text']) for w in self.lua.globals().widgets.values()))
 
     def test_emitters_show_harm_ids_after_name_and_commands_keep_original_name(self):
         self.update(targets=[{'name':'SA-10 Battery','selected':False,'rangeNm':23.4,'harmCodes':'103/104/110'},
                              {'name':'Unknown transmitter','selected':False,'harmCodes':''}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
         row=self.lua.eval("findButton('SA-10 Battery')")
-        self.assertIn('SA-10 Battery [103/104/110]  |  23.4 nm',row['text'])
+        self.assertIn('SA-10 Battery [103/104/110]',row['text'])
         self.assertIn('Unknown transmitter [---]',self.lua.eval("findButton('Unknown transmitter').text"))
         self.lua.execute("findButton('SA-10 Battery').click()")
         self.assertEqual(self.requests[-1]['action'],'target')
@@ -1039,13 +1039,13 @@ class NativePanelLuaTests(unittest.TestCase):
         reports=self.lua.table_from(['Site 045'+chr(176)+' 14nm JAMMED 8s',
              'Burn 180'+chr(176)+' 20nm BURNTHROUGH','Eccm 270'+chr(176)+' 31nm REACQ 3s'])
         self.update(tactical={'available':True,'ownship':own,'contacts':[contact]},
-                    targets=[{'name':'Site','selected':True,'rangeNm':14.1}],
+                    targets=[{'name':'Site','selected':True,'rangeNm':14.1,'track':dict(id='T1',quality=1,bearing=dict(deg=45),age=0)}],
                     status={'xmit':True,'transmitterLocations':True,'jammedSams':reports},
                     locations={'available':True,'page':1,'filter':'ALL','ownship':own,'contacts':[contact]})
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
         row=self.lua.eval("findButton('Site').text")
         self.assertIn('BRG 045'+chr(176),row)
-        self.assertIn('100 FT MSL',row)
+        self.assertIn('BEARING ONLY',row)
         texts=[str(w['text']) for _,w in self.lua.globals().widgets.items() if w['visible']]
         self.assertIn('JAMMED | 045'+chr(176)+' | 14 NM',texts)
         self.assertIn('ECCM / REACQ | 270'+chr(176)+' | 31 NM',texts)

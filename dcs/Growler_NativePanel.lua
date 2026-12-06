@@ -654,12 +654,18 @@ local function boot()
       local code=target and type(target.harmCodes)=='string' and target.harmCodes:match('^%d[%d/]*$') and target.harmCodes or '---'
       local designation=target and tostring(target.displayName or target.name)
       local picked=target and (hsd.jetMode and hsd.jetSelection[target.name] or not hsd.jetMode and target.selected)
+      local track=target and target.track
+      local located=track and track.northM and track.latitude and track.longitude
       local text=target and ((picked and (hsd.jetMode and 'TO JET  |  ' or 'SELECTED  |  ') or '')..tactical.shortName(designation,32)..' ['..code..']'
         ..(target.rangeNm and string.format('  |  %.1f nm',target.rangeNm) or '')
         ..'  |  BRG '..tactical.bearingText(tactical.bearing(positionOwn,positions[target.name]))) or ''
       if target then
-        text=text..'\n'..(positions[target.name] and mapRenderer.emitterLocation(positions[target.name]) or
-          (state.transmitterLocations and 'Coordinates updating...' or 'Coordinates require updated server hook and mission adapter'))
+        text=(picked and (hsd.jetMode and 'TO JET | ' or 'SELECTED | ') or '')..
+          (track and (track.id..' Q'..track.quality..' | ') or 'UNASSOCIATED | ')..tactical.shortName(designation,24)..' ['..code..']'..
+          (located and string.format(' | EST %.1f NM',track.rangeNm or 0) or '')
+        text=text..' | BRG '..tactical.bearingText(track and track.bearing and track.bearing.deg)
+        text=text..'\n'..(located and string.format('EST %.5f / %.5f | AGE %ds',track.latitude,track.longitude,track.age or 0) or 'BEARING ONLY - LOCATION UNRESOLVED')
+        if located and track.ellipse then text=text..string.format(' | 95%% %.1f x %.1f km',track.ellipse.majorM*2/1000,track.ellipse.minorM*2/1000) end
       end
       button._growlerEmitterTarget=target and target.name or nil
       button:setText(text)
@@ -668,7 +674,8 @@ local function boot()
         (code=='---' and 'HARM ID unavailable for this emitter; update the server if all IDs are missing.' or
           (state.targetScope=='RADAR' and 'HARM / ALIC ID of this radar. One offensive channel per radar.' or
             'Legacy group target. Update the server mission for individual radar picks.'))) or '') end
-      button:setEnabled(ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name])
+      button:setEnabled(ready and not paused and not hsd.jetBusy and (hsd.jetMode or state.targetingMode == 'MANUAL') and target ~= nil and not hsd.pending[target.name]
+        and (not hsd.jetMode or state.waypointEstimateVersion~=1 or (located and (track.age or 999)<=15 and track.quality>=2)))
       button:setVisible(shown and page=='EMITTERS' and target~=nil)
       style(button,'button',picked==true)
     end

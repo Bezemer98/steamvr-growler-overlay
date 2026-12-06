@@ -3,8 +3,8 @@
 Implemented 1 November 2026; live Hornet/VR acceptance remains outstanding.
 Jamming controls and picks stay in the native VR panel.
 On the radar jamming branch, emitter picks and waypoint snapshots identify a
-specific radar unit within a battery. The destination contains that radar's
-position. The one-waypoint limit, slots 51–58, reserved slot 59, cancellation
+specific radar unit within a battery. The destination contains that radar's current ESM estimated
+position (adapter 1.17). Bearing-only or stale tracks cannot be transferred. The one-waypoint limit, slots 51–58, reserved slot 59, cancellation
 and transfer warning are unchanged. See [radar jamming](RADAR-JAMMING.md).
 
 ## Workflow
@@ -49,7 +49,7 @@ The full result/mapping is also available in the status-line tooltip.
 Emitter names such as **Big Bird**, **Clam Shell** and **Flap Lid** travel in the
 transfer record and appear in the progress/result mapping, for example
 **WPT 51 Big Bird**. Repeated emitter names retain separate internal unit
-identities. The chosen radar's coordinates are used for the single transfer.
+identities. The chosen radar's fresh ESM estimated coordinates are used for the single transfer.
 
 The stock Hornet cockpit-entry method does **not** provide waypoint-name entry.
 DCS-DTC's [Hornet waypoint model](https://github.com/the-paid-actor/dcs-dtc/blob/main/dcs-dtc/New/Presets/V2/Aircrafts/FA18/Systems/WaypointSystem.cs)

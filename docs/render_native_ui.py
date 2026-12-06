@@ -301,7 +301,7 @@ def render_esm_settings(fixture, status, output):
         current={**status,**json.loads(api.status(pilot)),'esmSettingsTransportVersion':4}
         if overrides: current.update(overrides)
         fixture.lua.execute('now=now+.3; hook.onSimulationFrame()')
-        fixture.update(status=current,targets=[],message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map(pilot)))
+        fixture.update(status=current,targets=json.loads(api.targets(pilot)),message='',jet=dict(available=True,busy=False,message=''),tactical=json.loads(api.map(pilot)))
     def view(section,name):
         fixture.lua.execute("findButton('ESM').click()")
         fixture.lua.execute(f"findButton('{section}').click()")
@@ -311,7 +311,11 @@ def render_esm_settings(fixture, status, output):
     names=[]
     def save(name):
         render(fixture,'ESM',output/name); names.append(name)
-    update(); view('SETUP','16-esm-setup.png'); view('STATUS','17-esm-status.png')
+    update(); render(fixture,'EMITTERS',output/'45-emitter-tracks.png'); names.append('45-emitter-tracks.png')
+    fixture.lua.execute("findButton('SEND TO JET').click()")
+    render(fixture,'EMITTERS',output/'46-emitter-estimate-transfer.png'); names.append('46-emitter-estimate-transfer.png')
+    fixture.lua.execute("findButton('Cancel jet').click()")
+    view('SETUP','16-esm-setup.png'); view('STATUS','17-esm-status.png')
     command('esm_task','FOCUS'); server.lua.execute('sampleTracks(192)'); update(); view('SETUP','18-esm-focus.png')
     open_drop('esm_focus1'); save('19-esm-track-dropdown.png')
     fixture.lua.execute("findButton('CANCEL').click()")
@@ -403,7 +407,7 @@ def main():
                 band='BOTH',offensiveBias='AUTO',defensiveSector='ANY',rwr=True,
                 rwrMode='NORMAL',displayMode='COMPACT',messages='NORM',f10Available=True,f10Markers=True,
                 transmitterLocations=True,transmitterFilters=True,transmitterRange=True,
-                waypointExport=True,missionVersion='1.16',targetScope='RADAR')
+                waypointExport=True,missionVersion='1.17',targetScope='RADAR')
     status['jammedSams']=fixture.lua.table_from(['SA10-1 031\u00b0 23nm JAMMED 8s','SA10-4 032\u00b0 24nm REACQ 3s'])
     base_reports=status['jammedSams']
     tactical={'version':1,'available':True,'unit':'[EA-18G] Growler',

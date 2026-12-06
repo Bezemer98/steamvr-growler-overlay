@@ -1,7 +1,7 @@
 # One-client TDOA mission
 
 Use `missions/Marianas Growler Solo TDOA Test.miz` from branch `Tracks`.
-Adapter **1.16** and the current server hook, relay and native panel are required.
+Adapter **1.17** and the current server hook, relay and native panel are required.
 The mission has one human test pilot in **[EA-18G]1-1** and a stock F-16C AI
 receiver named **[EA-18G]1-4**. The second existing client slot can stay empty.
 The CJS Growler requirement for the human slot is preserved from the template.
@@ -39,7 +39,7 @@ with the repository installer:
 ```
 
 Select this separate mission in the dedicated server UI and start/reload it.
-Verify the server log reports adapter **1.16** loaded and the mission API
+Verify the server log reports adapter **1.17** loaded and the mission API
 round-trip check succeeds. On the pilot PC, run **autoinstall.bat** after pulling,
 then start DCS normally and join. Installer success alone does not establish
 which embedded Lua the running mission loaded.

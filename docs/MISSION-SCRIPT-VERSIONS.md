@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.16"
+local VR_MISSION_VERSION = "1.17"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.16 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.17 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.17** | 6 December 2026 | Correlate EMITTERS with ESM/HSD track IDs, quality, uncertainty and estimated coordinates. SEND TO JET exports only fresh ESM estimates, with terrain elevation at that estimate; reject unresolved, stale or replaced tracks. |
 | **1.16** | 6 December 2026 | Add bounded observation-event history, stable fix-ready notices and optional client chimes; capture per-request objectives with HOLD, manual/automatic release and completed-fix snapshots; extend the guide with measured partner geometry and stable steering. Require ESM settings/transport capability v4. Leave track quality thresholds, jamming and cockpit transfer unchanged. |
 | **1.15** | 6 December 2026 | Identify accepted TDOA slots by requester callsign, expose active/waiting TDOA and slot usage on HSD, and align ESM threat priorities with jammer emitter categories. Add optional sharing metadata to track schema 1 and require ESM settings/transport capability v3. |
 | **1.14** | 6 December 2026 | Add an explicitly opted-in, mission-only AI ESM receiver for the separate one-client TDOA test mission. Keep AI transmission off and authenticated player binding unchanged. Add simulated partner capacity/availability controls and a reproducible mission builder. |

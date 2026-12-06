@@ -234,8 +234,7 @@ class RadarJammingTests(unittest.TestCase):
         contacts={c['name'] for c in json.loads(self.lua.globals().snapshot())['contacts']}
         self.assertIn('Flap Lid', contacts)
         point=json.loads(self.lua.globals().command('waypoint','Flap Lid'))
-        self.assertTrue(point['ok'])
-        self.assertEqual(point['latitude'], 30)
+        self.assertFalse(point['ok'])  # A bearing-only detection cannot export truth coordinates.
         self.assertTrue(json.loads(self.lua.globals().command('f10_markers','ON'))['ok'])
         self.assertEqual(self.value('#errors'), 0)
         self.assertTrue(any('Flap Lid' in mark['text'] for mark in self.lua.globals().marks.values()))
@@ -334,7 +333,7 @@ class RadarJammingTests(unittest.TestCase):
         contacts={c['name']:c for c in json.loads(self.lua.globals().snapshot())['contacts']}
         self.assertEqual(contacts['SA10-4']['displayName'],'Big Bird')
         waypoint=json.loads(self.lua.globals().command('waypoint','SA10-4'))
-        self.assertEqual((waypoint['name'],waypoint['displayName']),('SA10-4','Big Bird'))
+        self.assertFalse(waypoint['ok'])  # Emitter labels do not imply a geolocation fix.
         self.assertEqual(json.loads(self.lua.globals().dlink())['targets'][0]['displayName'],'Big Bird')
         self.lua.globals().command('f10_markers','ON')
         self.assertTrue(any(mark['text']=='[AEA] Big Bird' for mark in self.lua.globals().marks.values()))

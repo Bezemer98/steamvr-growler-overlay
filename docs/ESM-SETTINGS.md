@@ -153,3 +153,11 @@ remain pending. No installer or running mission is updated by source changes.
 Track settings have no effect on jammer probability, heat, power, missile logic
 or SEND TO JET transfer eligibility. Receiver-band priority and sensitivity
 controls remain future work.
+
+## EMITTERS correlation (adapter 1.17)
+
+EMITTERS shows the same track ID, Q level, estimated coordinates, observation
+age and full 95% ellipse as ESM/HSD. Bearing-only tracks show unresolved location.
+SEND TO JET uses a fresh snapshot of that estimate, with terrain elevation at
+the estimate. Q2 is sufficient; a fresh uncertain coordinate remains uncertain
+after transfer. No perfect radar position is substituted.
