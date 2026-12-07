@@ -96,6 +96,39 @@ class SessionHookTests(unittest.TestCase):
             self.assertFalse(self.g.offers[len(self.g.offers)][4])
         self.assertEqual(len(self.g.calls),before)
 
+    def test_pod_commands_follow_authenticated_slot_and_reject_malformed_values(self):
+        generation = self.negotiate(2, 'a' * 32)
+        self.request(2, 1, generation, 1, 'STATUS', '', '', '')
+        self.flush()
+        status = json.loads(self.g.offers[2][5])
+        self.assertEqual(status['jammingTransportVersion'], 1)
+        context = status['commandContext']
+        self.lua.execute('''sandbox.GROWLER_AEA_VR_API.command=function(player,action,value,unit)
+          calls[#calls+1]={player=player,action=action,value=value,unit=unit}
+          return '{"ok":true}'
+        end''')
+        for sequence, (action, value) in enumerate([
+                ('pod_mode', 'P3:DECEPTION'), ('pod_role', 'P3:PROTECT'),
+                ('pod_band', 'P6:VHF_UHF'), ('pod_power', 'P9:HIGH'),
+                ('pod_type', 'P1:ALQ99_HIGH')], 2):
+            self.g.now += .25
+            self.request(2, 1, generation, sequence, 'SET', action, value, context)
+            self.flush()
+            self.assertTrue(self.g.offers[len(self.g.offers)][4])
+            call = self.g.calls[len(self.g.calls)]
+            self.assertEqual((call.player, call.unit, call.action, call.value),
+                             ('Alpha', 'Growler-123', action, value))
+        before = len(self.g.calls)
+        for sequence, (action, value) in enumerate([
+                ('pod_mode', 'P3:BARRAGE;error("bad")'), ('pod_role', 'P3:GUARD'),
+                ('pod_band', 'P33:X'), ('pod_power', 'P0:HIGH'),
+                ('pod_type', 'P1:ALQ249_MID'), ('pod_unknown', 'P3:LOW')], 10):
+            self.g.now += .25
+            self.request(2, 1, generation, sequence, 'SET', action, value, context)
+            self.flush()
+            self.assertFalse(self.g.offers[len(self.g.offers)][4])
+        self.assertEqual(len(self.g.calls), before)
+
     def test_spectator_late_reply_and_recycled_player(self):
         gen = self.negotiate(2, "a" * 32)
         self.g.players[2].side = 0

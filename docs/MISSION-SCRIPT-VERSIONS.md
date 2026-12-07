@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.18"
+local VR_MISSION_VERSION = "1.19"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.18 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.19 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.19** | 7 December 2026 | New-jamming development: per-pod band, mode, role and power; Q3 barrage and analysed Q4 deception; bounded allocation and thermal state; guarded 10 NM missile response. Require jamming/transport capability v1 for pod controls. Uses inferred simulation profiles and unit emission control; live DCS and headset acceptance pending. See [new jamming](NEW-JAMMING.md). |
 | **1.18** | 6 December 2026 | Send simulated-partner ENABLED/DISABLED, BUSY/FREE, actual slot usage, pending/applied state and F10 action results to ESM. Refresh embedded test helpers through the server updater while preserving mission-specific configuration. |
 | **1.17** | 6 December 2026 | Correlate EMITTERS with ESM/HSD track IDs, quality, uncertainty and estimated coordinates. SEND TO JET exports only fresh ESM estimates, with terrain elevation at that estimate; reject unresolved, stale or replaced tracks. |
 | **1.16** | 6 December 2026 | Add bounded observation-event history, stable fix-ready notices and optional client chimes; capture per-request objectives with HOLD, manual/automatic release and completed-fix snapshots; extend the guide with measured partner geometry and stable steering. Require ESM settings/transport capability v4. Leave track quality thresholds, jamming and cockpit transfer unchanged. |

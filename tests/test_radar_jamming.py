@@ -90,6 +90,15 @@ class RadarJammingTests(unittest.TestCase):
             st.targetingMode='MANUAL'; st.dir='FORWARD'; st.band='BOTH'
           end
           function pick(st,name) return manualAddTarget(st,name) end
+          -- These effect-backend tests inject a qualified track interface.
+          -- test_new_jamming.py restores the real ESM eligibility path.
+          realJamSummary=vrJam.summary
+          vrJam.summary=function(st,name,time)
+            local u=units[name]
+            return {quality=3,age=0,state='FRESH',northM=u.x,eastM=u.z},
+              {id='TEST:'..name,lastObserved=time,object=u,unitId=tostring(u.id)}
+          end
+          attack=vrJam; heat=updateHeat; refresh=refreshJammerLoadout
           function run(st,u) runJamming(now,u or jet,st or state) end
           function service(t) now=t; serviceTargets(t) end
           function target(name) return AEA.targets[name] end
@@ -106,6 +115,7 @@ class RadarJammingTests(unittest.TestCase):
           function mapCount() local n=0 for _ in pairs(AEA.targets) do n=n+1 end return n end
           function rebuildMenu() state.targetingRootMenu=1; rebuildManualTargetMenu(jet,state) end
           function buildEsmMenu() vrEsmMenu(jet,state,1) end
+          function buildAllMenus() buildMenusForUnit(jet,state); state.menusBuilt=true end
           function missiles() return AEA.trackedMissiles end
         ''')
 
@@ -134,7 +144,7 @@ class RadarJammingTests(unittest.TestCase):
         self.assertEqual(self.value("target('Clam Shell').state"), 'JAMMED')
 
     def test_band_match_is_evaluated_per_radar(self):
-        self.execute("pick(state,'Flap Lid'); pick(state,'Clam Shell'); state.band='X-BAND'; roll=.7; run()")
+        self.execute("b.kind='S-300PS 64H6E sr'; pick(state,'Flap Lid'); pick(state,'Clam Shell'); state.jammingPods[2].band='VHF_UHF'; run()")
         self.assertFalse(self.value('a.radar'))
         self.assertTrue(self.value('b.radar'))
 
@@ -145,10 +155,10 @@ class RadarJammingTests(unittest.TestCase):
         self.execute("service(200); run()")
         self.assertFalse(self.value('a.radar'))
 
-    def test_one_channel_selects_one_radar_and_rejects_battery_name(self):
-        self.execute("state.loadout='1xALQ99'; assert(pick(state,'Flap Lid')); assert(not pick(state,'Clam Shell')); run()")
+    def test_one_barrage_pod_has_two_channels_and_rejects_battery_name(self):
+        self.execute("state.loadout='1xALQ99'; assert(pick(state,'Flap Lid')); assert(pick(state,'Clam Shell')); assert(not pick(state,'Control radar')); run()")
         self.assertFalse(self.value('a.radar'))
-        self.assertTrue(self.value('b.radar'))
+        self.assertFalse(self.value('b.radar'))
         self.assertFalse(json.loads(self.lua.globals().command('target','SA10 battery'))['ok'])
 
     def test_removing_one_pick_retains_other_radars_and_their_order(self):
@@ -247,9 +257,9 @@ class RadarJammingTests(unittest.TestCase):
         self.assertEqual(data['targets'][0]['northM'], 32*1852)
         self.assertIn('Clam Shell', data['targets'][0]['displayName'])
 
-    def test_ewr_and_ship_supported_at_unit_granularity(self):
-        self.execute("ewr=unit('EWR',31,group('EWR site'),'55G6 EWR','EWR'); ship=unit('Ship',32,group('Fleet',3),'Type_052B','NONE'); pick(state,'EWR'); pick(state,'Ship'); run()")
-        self.assertFalse(self.value('ewr.radar or ship.radar'))
+    def test_ewr_supported_but_composite_ship_effects_are_blocked(self):
+        self.execute("ewr=unit('EWR',31,group('EWR site'),'55G6 EWR','EWR'); ship=unit('Ship',32,group('Fleet',3),'Type_052B','NONE'); attack.ensure(state); state.jammingPods[2].band='VHF_UHF'; pick(state,'EWR'); pick(state,'Ship'); run()")
+        self.assertFalse(self.value('ewr.radar')); self.assertTrue(self.value('ship.radar'))
         self.assertTrue(self.value('a.radar and b.radar'))
 
     def test_pilot_replacement_resets_transmit_and_selections(self):

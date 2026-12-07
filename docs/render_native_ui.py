@@ -398,6 +398,69 @@ def render_esm_settings(fixture, status, output):
     print('PASS: ESM/HSD TDOA layouts rendered with bounds/overlap checks.')
 
 
+def render_jamming_views(fixture, status, output):
+    """Exercise the actual pod controls with bounded fictional server reports."""
+    import copy
+    base={**status,**fixture.jamming_status(), 'missionVersion':'1.19',
+          'loadout':'2xALQ249_1xALQ99','offPods':2,'defPods':1,'preset':'BALANCED','heat':42,
+          'loadoutMessage':'Installed CJS pods: 2x ALQ-249 MID + 1x ALQ-99 LOW'}
+    base['jammedSams']=[]
+    base['jammingPods'][0]['used']=0
+    base['jammingPods'][2].update(type='ALQ249_MID',capacity=2)
+    names=[]
+
+    def snapshot(filename, report=None, page='OPERATE', select=None, ready=True, width=660, message=''):
+        fixture.lua.execute(f'window:setSize({width},{round(width*720/660)}); now=now+.3; hook.onSimulationFrame()')
+        fixture.update(ready=ready,status=report or base,targets=[],message=message)
+        fixture.lua.execute(f"findButton('{page}').click()")
+        if select:
+            fixture.lua.execute(f"findButton('{select}').click()")
+        render(fixture,page,output/filename)
+        names.append(filename)
+
+    snapshot('01-barrage-midband.png')
+    deception=copy.deepcopy(base)
+    deception['jammingPods'][0].update(mode='DECEPTION',used=2,state='ANALYSING',analysis=65)
+    snapshot('02-deception-analysis.png',deception)
+    protect=copy.deepcopy(base)
+    protect.update(loadout='3xALQ99',loadoutMessage='Installed CJS pods: 2x ALQ-99 HIGH + 1x ALQ-99 LOW')
+    protect['jammingPods'][0].update(type='ALQ99_HIGH')
+    protect['jammingPods'][2].update(type='ALQ99_HIGH',capacity=1,state='READY',analysis=100)
+    snapshot('03-protect-highband.png',protect,select='P9 | ALQ-99 HIGH')
+    snapshot('04-barrage-lowband.png',select='P6 | ALQ-99 LOW')
+    manual=copy.deepcopy(base)
+    manual.update(loadoutSource='MANUAL',loadoutAuto=False,
+                  loadoutMessage='No CJS telemetry: select simulated pods manually.')
+    snapshot('05-configure-manual.png',manual,page='CONFIGURE',select='P6 | ALQ-99 LOW')
+    snapshot('06-configure-detected.png',base,page='CONFIGURE',select='P3 | ALQ-249 MID')
+    empty=copy.deepcopy(base)
+    empty.update(jammingPods=[],loadout='NONE',offPods=0,defPods=0,xmit=False,heat=0,
+                 loadoutMessage='No CJS jammer pods installed.')
+    snapshot('07-no-pods.png',empty)
+    snapshot('08-stale-disabled.png',base,ready=False,message='EW state unavailable; refresh required')
+    incompatible=copy.deepcopy(base)
+    incompatible['jammingTransportVersion']=0
+    snapshot('09-update-required.png',incompatible)
+    snapshot('10-small-barrage.png',base,select='P3 | ALQ-249 MID',width=396)
+    snapshot('11-small-deception.png',deception,select='P3 | ALQ-249 MID',width=396)
+    snapshot('12-small-configure.png',manual,page='CONFIGURE',select='P6 | ALQ-99 LOW',width=396)
+    omitted=copy.deepcopy(base)
+    omitted['jamReportsOmitted']=4
+    snapshot('13-omitted-reports.png',omitted,select='P3 | ALQ-249 MID')
+    missing_detail={**base,**fixture.esm_status(detailOmitted=True)}
+    missing_detail['esm'].pop('focus',None)
+    snapshot('14-esm-detail-capacity.png',missing_detail,page='ESM')
+    links='\n'.join(f'- [{name}]({name})' for name in names)
+    (output/'README.md').write_text('# Per-pod jamming previews\n\n'
+        'Generated from the current Lua widget tree and native skins using fictional, bounded server snapshots. '
+        'These are Qt layout previews, not live DCS or headset captures. '
+        'Normal views are 660 × 720; small views are 396 × 432 after proportional resizing. '
+        'Pod state, channel use, analysis and heat remain server-authoritative.\n\n'
+        +links+'\n\nRegenerate from the repository root with '
+        '`python docs/render_native_ui.py --jamming --output-dir screenshots/new-jamming`.\n',encoding='utf-8')
+    print('PASS: pod-control layouts rendered with bounds/overlap checks.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
@@ -406,6 +469,7 @@ def main():
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')
     track_views.add_argument('--esm-settings',action='store_true',help='Render the separate ESM settings tab')
+    track_views.add_argument('--jamming',action='store_true',help='Render per-pod jamming controls and disabled states')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -438,6 +502,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.jamming:
+        render_jamming_views(fixture,status,output)
+        return
     if args.esm_settings:
         render_esm_settings(fixture,status,output)
         return

@@ -190,6 +190,32 @@ class ESMWorkflowTests(unittest.TestCase):
             seen.update(t['id'] for t in report['options'])
         self.assertEqual(len(seen),32)
 
+    def test_pod_status_stays_bounded_with_long_selections_and_completed_esm_jobs(self):
+        self.focus()
+        self.cmd('esm_tdoa1', self.tid())
+        self.cmd('esm_tdoa2', self.tid('Clam Shell'))
+        for at in range(110, 118, 2):
+            self.quality(4, at)
+        self.lua.execute('''
+          state.manualTargets={}; state.manualOrder={}; state.jammedSams={}
+          for i=1,6 do
+            local name=string.rep('Long radar ',23)..i
+            state.manualTargets[name]=true; state.manualOrder[i]=name
+            state.jammedSams[i]=name..' 090 30nm JAMMED 30s'
+          end
+        ''')
+        expected = list(self.lua.eval('state.manualOrder').values())
+        raw = self.api.status('Alpha')
+        status = json.loads(raw)
+        self.assertLessEqual(len(raw.encode()), 3800)
+        self.assertEqual(status['selectedTargets'], expected)
+        self.assertEqual(len(status['jammingPods']), 3)
+        self.assertEqual(status['esm']['tdoaUsed'], 2)
+        self.assertEqual(len(status['esm']['tdoaSlots']), 2)
+        self.assertGreater(status['jamReportsOmitted'], 0)
+        # Trimming presentation never mutates authoritative runtime reports.
+        self.assertEqual(self.lua.eval('#state.jammedSams'), 6)
+
     def test_cooperative_steering_increases_separation_and_is_exported_to_hsd(self):
         import math
         self.focus()

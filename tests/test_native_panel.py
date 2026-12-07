@@ -149,6 +149,35 @@ class NativeRelayTests(unittest.TestCase):
         self.assertFalse(self.call(id=5,kind='set',action='esm_share',value='GLOBAL')['accepted'])
         self.assertEqual(self.worker.submit.call_count,2)
 
+    def test_pod_settings_require_matching_capabilities_and_current_pod(self):
+        status = dict(ready=True, targetingMode='MANUAL', commandContext='current',
+                      loadoutSource='MANUAL', jammingVersion=1, jammingTransportVersion=1,
+                      jammingPods=[dict(id='P3', type='ALQ99_HIGH', mode='BARRAGE'),
+                                   dict(id='P9', type='ALQ249_MID', mode='DECEPTION', role='PROTECT')])
+        self.assertFalse(self.call(kind='set', action='pod_mode', value='P3:DECEPTION')['accepted'])
+        self.relay.status_received(status)
+        cases = [('pod_mode', 'P3:DECEPTION', True), ('pod_band', 'P3:X', True),
+                 ('pod_band', 'P3:VHF_UHF', False), ('pod_band', 'P9:KU', False),
+                 ('pod_power', 'P3:HIGH', True), ('pod_power', 'P9:HIGH', False),
+                 ('pod_role', 'P3:PROTECT', False), ('pod_role', 'P9:PROTECT', True),
+                 ('pod_type', 'P3:ALQ99_LOW', True), ('pod_type', 'P9:ALQ99_LOW', False),
+                 ('pod_mode', 'P6:DECEPTION', False), ('pod_band', 'P3:X:KU', False),
+                 ('pod_mode', 'P3:INVALID', False), ('pod_mode', 'P9:BARRAGE', False)]
+        for sequence, (action, value, expected) in enumerate(cases, 2):
+            self.assertEqual(self.call(id=sequence, kind='set', action=action, value=value)['accepted'],
+                             expected, (action, value))
+        self.worker.submit.assert_any_call('pod_mode', 'P3:DECEPTION')
+        self.relay.status_received(dict(status, loadoutSource='LIVE'))
+        self.assertFalse(self.call(id=20, kind='set', action='pod_type', value='P3:ALQ99_LOW')['accepted'])
+        # A rearm or a hook/adapter mismatch invalidates the previously displayed controls.
+        self.relay.status_received(dict(status, jammingPods=[]))
+        self.assertFalse(self.call(id=21, kind='set', action='pod_power', value='P3:LOW')['accepted'])
+        self.relay.status_received(dict(status, jammingTransportVersion=0))
+        self.assertFalse(self.call(id=22, kind='set', action='pod_mode', value='P3:BARRAGE')['accepted'])
+        self.relay.status_received(status)
+        self.relay._state_time -= 5
+        self.assertFalse(self.call(id=23, kind='set', action='pod_mode', value='P3:BARRAGE')['accepted'])
+
     def test_only_known_manual_targets_can_be_toggled(self):
         self.assertTrue(self.call(kind='set', action='target', value='SA-10 Group')['accepted'])
         self.relay.status_received({'ready': True, 'targetingMode': 'AUTO'})

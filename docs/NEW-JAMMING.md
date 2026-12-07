@@ -1,0 +1,104 @@
+# Per-pod barrage and deception
+
+Development branch: `new-jamming`. This implements the requested jamming pass
+on the existing native EW panel and ESM tracker. The current brief is
+`Jamming update.txt`; the owner resolved its Q2/Q3 conflict on 7 December 2026:
+**barrage requires Q3**. Deception requires Q4 and usable analysis time. The older
+`NEW-JAMMING-IMPLEMENTATION-PLAN.md` and progress ledger are historical context,
+not the current implementation checklist.
+
+## Pod controls
+
+Use OPERATE to select a pod, then its mode, role, supported band and barrage
+power. Select radar targets through the existing EMITTERS/HSD workflow. The
+server allocates that selection across compatible ATTACK pods. Two barrage
+targets on one pod share its power. Unsupported bands are disabled.
+
+| Simulated pod | Bands | Barrage / deception channels |
+| --- | --- | --- |
+| ALQ-99 LOW | VHF/UHF, L/S | 2 / 1 |
+| ALQ-99 HIGH | C, X, Ku/High | 2 / 1 |
+| ALQ-249 MID | L/S, C, X | 2 / 2 |
+
+These are deliberately coarse public-data-informed gameplay profiles. They do
+not model classified bandwidth or real jammer performance. See
+[profile coverage and references](JAMMING-PROFILES.md). Unknown radar types and
+unresolved composite functions must not inherit unrestricted jamming effects.
+
+Barrage uses track quality, range, geometry, power, pod type and target
+resistance. Q4 reaches its maximum quality factor; Q5 further improves deception.
+Deception uses sustained fresh
+emitting observations to analyse the selected radar; waiting on a silent radar
+does not complete analysis. LOW/NORMAL/HIGH have no effect on deception.
+Changing incompatible configuration or receiver/target identity invalidates
+readiness. Pod state reports blocked quality/band, analysis and channel usage.
+
+Presets populate explicit pod roles. PROTECT reserves deception channels for
+defence and automatically analyses eligible threats independently of manual
+ATTACK selections. Defensive response needs a positively attributable hostile radar-guided
+missile aimed at the Growler or its existing flight group, inside 10 NM of the
+protected aircraft. Ambiguous guidance attribution remains unprotected. This
+retains the current protection scope; it does not add a new coalition-wide bubble.
+The current ESM inventory is ground/naval radar based. This first guard path
+does not provide universal aircraft/seeker protection: a missile without a
+supported, analysed radar track cannot qualify, including unmodelled air threats.
+
+Barrage retains LOW 60%, NORMAL 85%, HIGH 100% thermal thresholds. Deception
+uses fixed heating independent of the stored power choice. Overheated pods
+have a 120-second cooling interval; available pods can continue operating.
+Live no-pod telemetry removes capacity. Manual fallback is for unavailable
+telemetry, rather than a way to restore jettisoned pods.
+
+## DCS limits and calibration
+
+Successful attack attempts call `Unit:enableEmission(false)` for a supported
+radar unit. JAMMED requires emission-off readback; accepted commands alone are
+not proof that DCS stopped guidance. DCS still decides the battery's behaviour.
+This simulates disruption; it cannot change native receiver noise, implement
+physical range/velocity gate pull-off, or jam communications/data links.
+Defensive attribution uses the shot event's initiator and the weapon's current
+target where available; neither supplies a universal guiding-radar identity.
+See the DCS community API references for [shot events](https://wiki.hoggitworld.com/view/DCS_event_shot),
+[weapon targets](https://wiki.hoggitworld.com/view/DCS_func_getTarget) and
+[guidance types](https://wiki.hoggitworld.com/view/DCS_Class_Weapon).
+
+The ALQ-249 deception design target is strong suppression of supported SA-10
+radars between 60 and 18 NM under valid band, aspect, LOS and Q4 analysis
+conditions. It is a gameplay calibration target. A whole site can contain
+multiple radar units/bands and needs enough compatible channels. Actual DCS
+acquisition, launches and guidance must be measured independently of emission
+readback. Unknown and modded emitter types require explicit profile review.
+
+The existing emission backend retains one owner per radar. Shared selections
+cannot release another pilot's hold; overlapping holds do not stack. A future
+multi-owner lease model is separate work. Use exclusive emission ownership
+with mission/IADS scripts until coexistence is validated.
+
+## Validation and deployment
+
+Source work uses Lua 5.1 fixtures and the normal Python suite. Generated
+[EW panel previews](../screenshots/new-jamming/README.md) are Qt layout evidence,
+not live DCS screenshots or headset tests. See the
+[preview record](evidence/new-jamming-preview-2026-12-07.md).
+
+This task does not install files, edit missions, restart DCS or distribute a test
+build. Before testing, commit/push the intended branch, then check local changes
+on every PC and pull with `git pull --ff-only`. Record the same revision on each
+machine. With a coordinated closed-DCS test window, run the existing server and
+client installers against an explicit test mission/profile. Verify mission
+adapter 1.19 and matching hook capabilities in the running mission's logs/STATUS.
+Use the installer's previous mission/hook backups for rollback and reload to
+verify the restored version.
+
+Live acceptance remains pending:
+
+- Server PC: older/modern radar comparisons; SA-10 60/40/25/18 NM; LOS and
+  directional gates; silent/stale tracks; independent radar readback versus
+  actual acquisition, launches and guidance; rearm, jettison and overheat cleanup.
+- VR PC and 4G PC together: separate and shared targets, disconnect/reconnect,
+  slot/coalition/mission changes, stale replies and F10/native consistency.
+  Record LAN or actual external access accurately.
+- VR PC headset: readability, pod control hit-testing, resize behaviour and
+  performance, with captures where available.
+- Defensive trial: attributed radar-guided versus IR/unknown/friendly missiles,
+  10 NM boundary, flight-member targeting and simultaneous channel saturation.

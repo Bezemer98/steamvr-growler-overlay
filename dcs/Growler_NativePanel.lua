@@ -24,6 +24,8 @@ local function boot()
   local tactical, mapOverlay, mapRangeLabel, mapFitButton, mapRenderer, mapBackground
   local hsd={declutter='NORMAL',preset='TACTICAL',dlinkScope='FLIGHT',dlink={},mapView=true,pending={},rangeIndex=4,filter='ALL',filterButtons={},jamCards={},emitterRange=100,jetSelection={},jetStart=51}
   local esm={section='SETUP',controls={},sections={}}
+  local jamming={controls={},selectors={},selected=nil}
+  esm.jamming=jamming
   local renderESM
   local mapData={available=false,message='Open MAP to request tactical positions'}
   local mapButtons, mapMarkers = {}, {}
@@ -156,11 +158,14 @@ local function boot()
       if entry.esmSection then visible=visible and entry.esmSection==esm.section end
       if entry.esmFocus then visible=visible and (type(state.esm)=='table' and state.esm.task=='FOCUS') end
       if entry.esmPopup then visible=false end
+      if entry.jammingNew then visible=visible and state.jammingVersion~=nil end
+      if entry.jammingLegacy then visible=visible and state.jammingVersion==nil end
       entry.item:setVisible(visible)
     end
     for name,tab in pairs(tabs) do style(tab,'tab',page==name) end
     if renderMap then renderMap() end
     if renderESM then renderESM() end
+    if jamming.render then jamming.render() end
   end
 
   local function setShown(value)
@@ -217,6 +222,10 @@ local function boot()
   local function command(action, value)
     if ready and not paused and not hsd.jetBusy then
       if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=4 or state.esmSettingsTransportVersion~=4) then return false end
+      if action:sub(1,4)=='esm_' and (state.esm or {}).detailOmitted then return false end
+      if action:sub(1,4)=='pod_' and (state.jammingVersion~=1 or state.jammingTransportVersion~=1) then return false end
+      if action=='preset' and state.jammingVersion~=nil and (state.jammingVersion~=1 or state.jammingTransportVersion~=1) then return false end
+      if action=='xmit' and value=='ON' and not jamming.canTransmit() then return false end
       if action=='xmit' and value=='ON' and state.targetingMode~='MANUAL' then return false end
       if action=='xmit' and value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then return false end
       if action=='reset_defaults' then
@@ -268,6 +277,96 @@ local function boot()
       button:setEnabled(false)
       controls[#controls+1] = {item=button, label=option[1], field=field, value=value,action=action,role=role}
     end
+  end
+
+  jamming.bands={ALQ99_LOW={'VHF_UHF','L_S'},ALQ99_HIGH={'C','X','KU'},ALQ249_MID={'L_S','C','X'}}
+  jamming.names={ALQ99_LOW='ALQ-99 LOW',ALQ99_HIGH='ALQ-99 HIGH',ALQ249_MID='ALQ-249 MID'}
+  jamming.bandNames={VHF_UHF='VHF / UHF',L_S='L / S',C='C',X='X',KU='Ku / HIGH'}
+  function jamming.canTransmit()
+    return state.jammingVersion==nil or (state.jammingVersion==1 and state.jammingTransportVersion==1 and #(state.jammingPods or {})>0)
+  end
+  function jamming.legacyStart() return #groups+1 end
+  function jamming.legacyEnd(first) for i=first,#groups do groups[i].jammingLegacy=true end end
+  function jamming.selectedPod()
+    local pods=type(state.jammingPods)=='table' and state.jammingPods or {}
+    for i,pod in ipairs(pods) do if i<=3 and pod.id==jamming.selected then return pod end end
+    jamming.selected=pods[1] and pods[1].id or nil
+    return pods[1]
+  end
+  function jamming.allowed(pod,action,value)
+    if not pod then return false end
+    if action=='pod_power' then return pod.mode=='BARRAGE' end
+    if action=='pod_role' and value=='PROTECT' then return pod.mode=='DECEPTION' end
+    if action=='pod_mode' and value=='BARRAGE' then return pod.role~='PROTECT' end
+    if action=='pod_type' then
+      return state.loadoutSource=='MANUAL' and (pod.type=='ALQ99_LOW' or pod.type=='ALQ99_HIGH')
+    end
+    if action=='pod_band' then
+      for _,band in ipairs(jamming.bands[pod.type] or {}) do if band==value then return true end end
+      return false
+    end
+    return jamming.bands[pod.type]~=nil
+  end
+  function jamming.select(index)
+    local pods=type(state.jammingPods)=='table' and state.jammingPods or {}
+    if ready and not paused and state.jammingVersion==1 and state.jammingTransportVersion==1 and pods[index] then
+      jamming.selected=pods[index].id; jamming.render()
+    end
+  end
+  jamming.render=function()
+    if not jamming.detail then return end
+    local active=state.jammingVersion~=nil
+    local compatible=state.jammingVersion==1 and state.jammingTransportVersion==1
+    local pod=jamming.selectedPod()
+    for _,entry in ipairs(groups) do
+      if entry.jammingNew or entry.jammingLegacy then
+        entry.item:setVisible(shown and not hsd.jetBusy and entry.page==page and (entry.jammingNew and active or entry.jammingLegacy and not active))
+      end
+    end
+    for _,entry in ipairs(jamming.selectors) do
+      local pods=type(state.jammingPods)=='table' and state.jammingPods or {}
+      local candidate=pods[entry.index]
+      entry.item:setText(candidate and (candidate.id..' | '..(jamming.names[candidate.type] or 'UNKNOWN POD')) or 'NO POD')
+      entry.item:setEnabled(ready and compatible and not paused and candidate~=nil)
+      entry.item._growlerPod=candidate and candidate.id or nil
+      style(entry.item,'button',candidate~=nil and candidate.id==jamming.selected)
+      entry.item:setTooltipText(candidate and (candidate.id..' | '..(jamming.names[candidate.type] or 'UNKNOWN POD')..' | '..tostring(candidate.state or 'STANDBY')) or 'No pod installed at this position')
+    end
+    local editable=ready and compatible and not paused and not hsd.jetBusy and pod~=nil
+    for _,entry in ipairs(jamming.controls) do
+      local enabled=editable and jamming.allowed(pod,entry.action,entry.value)
+      entry.item:setEnabled(enabled==true)
+      entry.item._growlerValue=pod and (pod.id..':'..entry.value) or ''
+      style(entry.item,entry.role,pod~=nil and pod[entry.field]==entry.value)
+      if entry.action=='pod_band' then
+        local bands=pod and jamming.bands[pod.type] or {}
+        local index
+        for i,band in ipairs(bands) do if band==entry.value then index=i end end
+        entry.item:setVisible(shown and not hsd.jetBusy and page=='OPERATE' and active and index~=nil)
+        if index then
+          local width=math.floor((620-(#bands-1)*8)/#bands)
+          local bounds=byWidget[entry.item].bounds
+          bounds[1]=20+(index-1)*(width+8); bounds[3]=width
+          entry.item:setBounds(math.floor(bounds[1]*currentScale+0.5),math.floor(bounds[2]*currentScale+0.5),
+            math.floor(bounds[3]*currentScale+0.5),math.floor(bounds[4]*currentScale+0.5))
+        end
+      end
+    end
+    local reason=not compatible and 'UPDATE SERVER AND CLIENT FOR POD CONTROLS' or not pod and 'NO JAMMER PODS AVAILABLE' or
+      ((jamming.names[pod.type] or 'UNKNOWN POD')..' | '..tostring(pod.state or 'STANDBY'):gsub('_',' '))
+    jamming.detail:setText(reason)
+    local omitted=tonumber(state.jamReportsOmitted) or 0
+    jamming.detail:setTooltipText((pod and string.format('%s | %s | %s | %s | %s',pod.id,pod.type,tostring(pod.role),tostring(pod.mode),tostring(pod.state)) or reason)..
+      (omitted>0 and (' | '..omitted..' additional radar reports exceed reply capacity') or ''))
+    jamming.summary:setText(pod and string.format('%s/%s CHANNELS | ANALYSIS %.0f%% | HEAT %.0f%%',
+      tostring(pod.used or 0),tostring(pod.capacity or 0),tonumber(pod.analysis) or 0,tonumber(pod.heat) or 0)..
+      (omitted>0 and (' | '..omitted..' REPORTS OMITTED') or '') or 'CHANNELS -- | ANALYSIS -- | HEAT --')
+    jamming.powerLabel:setText(pod and pod.mode=='DECEPTION' and 'POWER / DECEPTION USES FIXED OUTPUT' or 'BARRAGE POWER')
+    jamming.bandLabel:setText(pod and jamming.bands[pod.type] and 'SUPPORTED BAND' or 'BAND / NO SUPPORTED POD')
+    jamming.typeLabel:setText(pod and ('SIMULATED POD TYPE | '..pod.id) or 'SIMULATED POD TYPE')
+    jamming.hint:setText('BARRAGE Q'..tostring(state.barrageMinQuality or 3)..'+ | DECEPTION Q4 + ANALYSIS | SELECT TARGETS ON EMITTERS / HSD')
+    jamming.configHint:setText(state.loadoutSource=='MANUAL' and 'Manual simulation: choose installed pods above, then their low/high type here.' or
+      'Detected pod types follow the installed CJS loadout. Select a pod on OPERATE to inspect it.')
   end
 
   renderMap=function(frameTime)
@@ -455,8 +554,8 @@ local function boot()
     local supported=state.esmSettingsVersion==4 and state.esmSettingsTransportVersion==4
     local e=ready and supported and type(state.esm)=='table' and state.esm or {}
     local f=e.focus
-    if not ready or hsd.jetBusy or page~='ESM' then esm.popup=nil end
-    local available=ready and supported and not paused and not hsd.jetBusy and not esm.popup
+    if not ready or hsd.jetBusy or page~='ESM' or e.detailOmitted then esm.popup=nil end
+    local available=ready and supported and not paused and not hsd.jetBusy and not esm.popup and not e.detailOmitted
     esm.focusLabel:setText(f and (f.id..' | '..f.label..' | Q'..f.quality..'  v') or 'Select track  v')
     esm.status:setText(string.format('%s | %d / %d building | %.2fx speed | %d TDOA slots / 2',
       e.task or 'BALANCED',e.activeCount or 0,e.capacity or 5,e.rate or 1,e.tdoaUsed or 0))
@@ -471,6 +570,7 @@ local function boot()
       (test.lastResult or ('Last F10: '..tostring(test.lastAction or 'Helper ready')))) or
       'TDOA COOPERATION\nOwn requests and accepted partner jobs share two timing slots.')
     esm.limiting:setText(not ready and 'ESM unavailable' or not supported and 'Update server hook, mission and client for ESM settings v4.' or
+      e.detailOmitted and 'Detail exceeds reply capacity; use F10 or shorten mission names.' or
       f and ('Q'..f.quality..' | '..f.limiting..' | '..(f.tdoa and 'TDOA ACTIVE' or f.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')) or 'Background bearing warnings remain available.')
     esm.details:setText(f and string.format('QUALITY          Q%d\nEST. POSITION    %s\n95%% ELLIPSE      %s\nAGE              %ds\nCONTRIBUTORS     %d\nFUSION           %s',
       f.quality,f.latitude and string.format('%.4f / %.4f',f.latitude,f.longitude) or 'RANGE UNRESOLVED',
@@ -624,6 +724,8 @@ local function boot()
       local enabled=ready and not paused
       if entry.action=='xmit' and entry.value=='ON' and state.targetingMode~='MANUAL' then enabled=false end
       if entry.action=='xmit' and entry.value=='ON' and (tonumber(state.lockoutSeconds) or 0)>0 then enabled=false end
+      if entry.action=='xmit' and entry.value=='ON' and not jamming.canTransmit() then enabled=false end
+      if byWidget[entry.item].jammingNew and (state.jammingVersion~=1 or state.jammingTransportVersion~=1) then enabled=false end
       if entry.action=='loadout' and state.loadoutAuto then enabled=false end
       if entry.action=='clear_targets' then enabled=enabled and state.targetingMode=='MANUAL' and selectedCount>0 end
       entry.item:setEnabled(enabled)
@@ -712,7 +814,8 @@ local function boot()
       hsd.clearButton:setText('Clear jet selection')
       hsd.clearButton:setEnabled(ready and not paused and not hsd.jetBusy and jetCount>0)
     end
-    statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or ew.linkStatus)))
+    statusLabel:setText(paused and ready and 'PAUSED' or (ready and 'READY' or (linkUp and 'NO GROWLER SLOT' or
+      (#ew.linkStatus>16 and 'EW UNAVAILABLE' or ew.linkStatus))))
     statusLabel:setTooltipText(not ready and (state.message or hsd.lastMessage or '') or '')
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     local fixNotice=ready and (state.esm or {}).alerts~='OFF' and socket.gettime()<(esm.noticeUntil or 0) and esm.notice
@@ -723,7 +826,7 @@ local function boot()
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
       or (state.xmit and 'TX ON / STOP' or 'TX OFF / START')))
     style(transmissionLabel,cooling>0 and 'warning' or (state.xmit and ready and 'good' or 'status'),false)
-    transmissionLabel:setEnabled(ready and not paused and (state.xmit or (cooling<=0 and state.targetingMode=='MANUAL')))
+    transmissionLabel:setEnabled(ready and not paused and (state.xmit or (cooling<=0 and state.targetingMode=='MANUAL' and jamming.canTransmit())))
     heatLabel:setText(ready and string.format('HEAT  %.0f%%',tonumber(state.heat) or 0) or 'HEAT  --')
     style(heatLabel,ready and (tonumber(state.heat) or 0)>=80 and 'warning' or 'status',false)
     loadoutLabel:setText(state.loadoutMessage or 'Automatic detection unavailable. Select installed pods manually.')
@@ -771,6 +874,7 @@ local function boot()
     end
     renderMap()
     renderESM()
+    jamming.render()
     if hsd.transferStatus then
       hsd.transferStatus:setText(hsd.jetCancelPending and 'Stopping transfer; wait for confirmation...' or hsd.jetMessage or 'Preparing waypoint transfer...')
       hsd.transferCancel:setEnabled(not hsd.jetCancelPending)
@@ -782,6 +886,7 @@ local function boot()
   end
 
   local function create()
+    local jamming=esm.jamming
     DialogLoader = DialogLoader or require('DialogLoader')
     window = assert(DialogLoader.spawnDialogFromFile(base .. 'Growler_NativePanel.dlg'), 'Cannot load native panel dialog')
     theme = assert(loadfile(base .. 'Growler_NativeTheme.lua'), 'Native theme missing; rerun installer')()
@@ -1000,6 +1105,7 @@ local function boot()
 
     row('OPERATE',206,'TRANSMISSION','xmit','xmit',{
       {'TRANSMIT','ON',role='primary'},{'STOP TRANSMISSION','OFF',role='danger'}})
+    local legacyStart=jamming.legacyStart()
     widget('Static','Heat and cooldown follow the live jammer state.',20,278,620,22,'OPERATE','muted')
     row('OPERATE',310,'EMISSION POWER','power','power',{{'LOW','LOW'},{'NORMAL','NORM'},{'HIGH','HIGH'}})
     row('OPERATE',384,'POD STRATEGY','preset','preset',{
@@ -1007,6 +1113,59 @@ local function boot()
     widget('Static','ATTACK uses offensive pods. PROTECT uses defensive pods.',20,456,620,24,'OPERATE','muted')
 
     row('OPERATE',502,'JAMMING BAND','band','band',{{'BOTH','BOTH'},{'S-BAND','S-BAND'},{'X-BAND','X-BAND'}})
+    jamming.legacyEnd(legacyStart)
+
+    jamming.controls={}; jamming.selectors={}
+    local function jamWidget(kind,text,x,y,w,h,group,role)
+      local item=widget(kind,text,x,y,w,h,group or 'OPERATE',role)
+      byWidget[item].jammingNew=true
+      return item
+    end
+    local function jamButton(label,x,y,w,action,value,field)
+      local item=jamWidget('Button',label,x,y,w,32,'OPERATE','button')
+      item._growlerAction=action
+      item:addChangeCallback(function()
+        local pod=jamming.selectedPod()
+        if jamming.allowed(pod,action,value) then command(action,pod.id..':'..value) end
+      end)
+      jamming.controls[#jamming.controls+1]={item=item,action=action,value=value,field=field,role='button'}
+      return item
+    end
+    jamming.hint=jamWidget('Static','',20,278,620,20,'OPERATE','muted')
+    jamming.hint:setTooltipText('Selected radars are allocated automatically to compatible ATTACK pods. Two barrage targets share one pod\'s output equally. PROTECT reserves deception channels for eligible incoming missiles.')
+    jamWidget('Static','POD STRATEGY PRESET',20,303,620,18,'OPERATE','section')
+    for i,option in ipairs({{'ATTACK','OFFENSIVE'},{'BALANCED','BALANCED'},{'PROTECT','DEFENSIVE'}}) do
+      local value=option[2]
+      local item=jamWidget('Button',option[1],20+(i-1)*210,324,200,32,'OPERATE','button')
+      item._growlerAction='preset'; item._growlerValue=value
+      item:addChangeCallback(function() command('preset',value) end)
+      item:setTooltipText('Apply this strategy to every pod. PROTECT pods use DECEPTION; per-pod controls below can then refine the assignment.')
+      controls[#controls+1]={item=item,label=option[1],action='preset',value=value,field='preset',role='button'}
+    end
+    local function podSelectors(group,labelY,buttonY)
+      jamWidget('Static','SELECT POD',20,labelY,620,18,group,'section')
+      for i=1,3 do
+        local index=i
+        local item=jamWidget('Button','NO POD',20+(i-1)*210,buttonY,200,38,group,'button')
+        item:addChangeCallback(function() jamming.select(index) end)
+        jamming.selectors[#jamming.selectors+1]={item=item,index=index}
+      end
+    end
+    podSelectors('OPERATE',366,387)
+    jamming.detail=jamWidget('Static','',20,435,620,20,'OPERATE','body')
+    jamming.summary=jamWidget('Static','',20,459,620,20,'OPERATE','muted')
+    jamWidget('Static','POD MODE',20,489,306,18,'OPERATE','section')
+    jamWidget('Static','CHANNEL ROLE',334,489,306,18,'OPERATE','section')
+    jamButton('BARRAGE',20,510,149,'pod_mode','BARRAGE','mode')
+    jamButton('DECEPTION',177,510,149,'pod_mode','DECEPTION','mode')
+    jamButton('ATTACK',334,510,149,'pod_role','ATTACK','role')
+    jamButton('PROTECT',491,510,149,'pod_role','PROTECT','role'):setTooltipText('Protection requires DECEPTION. Select that mode first.')
+    jamming.bandLabel=jamWidget('Static','SUPPORTED BAND',20,552,620,18,'OPERATE','section')
+    for _,band in ipairs({'VHF_UHF','L_S','C','X','KU'}) do jamButton(jamming.bandNames[band],20,573,117,'pod_band',band,'band') end
+    jamming.powerLabel=jamWidget('Static','BARRAGE POWER',20,615,620,18,'OPERATE','section')
+    for i,option in ipairs({{'LOW','LOW'},{'MID','NORM'},{'HIGH','HIGH'}}) do
+      jamButton(option[1],20+(i-1)*210,636,200,'pod_power',option[2],'power')
+    end
     for i,option in ipairs({{'PICK MANUALLY','MANUAL'}}) do
       local value=option[2]
       local button=widget('Button',option[1],20,206,380,32,'EMITTERS')
@@ -1233,7 +1392,21 @@ local function boot()
       {'AUTO','AUTO'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
     row('CONFIGURE',384,'PROTECTION SECTOR','defensive_sector','defensiveSector',{
       {'ANY','ANY'},{'FORWARD','FORWARD'},{'LEFT','LEFT'},{'RIGHT','RIGHT'},{'AFT','AFT'}})
-    widget('Static','Set up pod availability and coverage here. Return to OPERATE for transmission and power.',20,474,620,60,'CONFIGURE','muted')
+    local legacyHint=widget('Static','Set up pod availability and coverage here. Return to OPERATE for transmission and power.',20,474,620,60,'CONFIGURE','muted')
+    byWidget[legacyHint].jammingLegacy=true
+    podSelectors('CONFIGURE',462,483)
+    jamming.typeLabel=jamWidget('Static','SIMULATED POD TYPE',20,531,620,18,'CONFIGURE','section')
+    for i,option in ipairs({{'ALQ-99 LOW','ALQ99_LOW'},{'ALQ-99 HIGH','ALQ99_HIGH'}}) do
+      local value=option[2]
+      local item=jamWidget('Button',option[1],20+(i-1)*314,553,306,34,'CONFIGURE','button')
+      item._growlerAction='pod_type'
+      item:addChangeCallback(function()
+        local pod=jamming.selectedPod()
+        if jamming.allowed(pod,'pod_type',value) then command('pod_type',pod.id..':'..value) end
+      end)
+      jamming.controls[#jamming.controls+1]={item=item,action='pod_type',value=value,field='type',role='button'}
+    end
+    jamming.configHint=jamWidget('Static','',20,599,620,44,'CONFIGURE','muted')
 
     row('DISPLAY',206,'IN-GAME STATUS DISPLAY','display','displayMode',{{'COMPACT','COMPACT'},{'FULL','FULL'}})
     row('DISPLAY',280,'MESSAGE DETAIL','messages','messages',{{'LOW','LOW'},{'NORMAL','NORM'},{'DEBUG','DEBUG'}})

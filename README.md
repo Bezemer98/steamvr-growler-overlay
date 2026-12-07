@@ -25,6 +25,8 @@ and EW datalink. The native installer bundles the cockpit component for
 [SEND TO JET](docs/FA18-SEND-TO-JET.md). Existing F10 controls remain available.
 The separate [ESM tab](docs/ESM-SETTINGS.md) controls passive collection priorities,
 focus objectives, cooperative fixes and track retention.
+The `new-jamming` branch adds [per-pod barrage and deception](docs/NEW-JAMMING.md),
+using the existing ESM tracks and native EW panel. Live DCS calibration is pending.
 For testing with one connected pilot, use the [solo TDOA mission](docs/SOLO-TDOA-TEST.md).
 On the radar jamming branch, select individual radars within a battery;
 each offensive channel affects one radar unit. See [radar jamming](docs/RADAR-JAMMING.md)

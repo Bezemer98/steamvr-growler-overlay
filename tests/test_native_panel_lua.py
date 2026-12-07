@@ -522,9 +522,126 @@ class NativePanelLuaTests(unittest.TestCase):
         offered = {}
         for _,widget in self.lua.globals().widgets.items():
             action, value = widget['_growlerAction'],widget['_growlerValue']
-            if action is not None and not action.startswith('esm_'):
+            if action is not None and not action.startswith(('esm_', 'pod_')):
                 offered.setdefault(action,set()).add(value)
-        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers" and not k.startswith("esm_")})
+        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers" and not k.startswith(("esm_", "pod_"))})
+
+    def jamming_status(self, pods=None, **extra):
+        status=dict(jammingVersion=1,jammingTransportVersion=1,barrageMinQuality=3,
+            loadoutSource='LIVE',loadoutAuto=True,preset='OFFENSIVE',
+            jammingPods=pods if pods is not None else [
+                dict(id='P3',type='ALQ249_MID',band='X',mode='BARRAGE',role='ATTACK',
+                    power='NORM',heat=42,capacity=2,used=2,state='WAIT_QUALITY',analysis=0),
+                dict(id='P6',type='ALQ99_LOW',band='L_S',mode='BARRAGE',role='ATTACK',
+                    power='LOW',heat=25,capacity=2,used=1,state='READY',analysis=0),
+                dict(id='P9',type='ALQ99_HIGH',band='X',mode='DECEPTION',role='PROTECT',
+                    power='HIGH',heat=31,capacity=1,used=1,state='ANALYSING',analysis=65)])
+        status.update(extra)
+        return status
+
+    def test_jamming_pod_selection_is_local_and_commands_wait_for_authority(self):
+        status=self.jamming_status()
+        self.update(status=status)
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click()")
+        bands={w['text'] for _,w in self.lua.globals().widgets.items()
+               if w['visible'] and w['_growlerAction']=='pod_band'}
+        self.assertEqual(bands,{'L / S','C','X'})
+        before=len(self.requests)
+        self.lua.execute("findButton('P6 | ALQ-99 LOW').click()")
+        self.assertEqual(len(self.requests),before)
+        bands={w['text'] for _,w in self.lua.globals().widgets.items()
+               if w['visible'] and w['_growlerAction']=='pod_band'}
+        self.assertEqual(bands,{'VHF / UHF','L / S'})
+        self.lua.execute("findControl('pod_band','P6:VHF_UHF').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_band','P6:VHF_UHF'))
+        # A submitted selection stays on the server-confirmed band.
+        selected=self.lua.eval("findControl('pod_band','P6:L_S').skin.skinData.states.released[1].bkg.center_top")
+        self.assertEqual(selected,'0x50dfb0ff')
+        status['jammingPods'][1]['band']='VHF_UHF'
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status=status)
+        self.assertEqual(self.lua.eval("findControl('pod_band','P6:VHF_UHF').skin.skinData.states.released[1].bkg.center_top"),'0x50dfb0ff')
+
+    def test_deception_disables_power_and_barrage_while_protecting(self):
+        self.update(status=self.jamming_status())
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click(); findButton('P9 | ALQ-99 HIGH').click()")
+        self.assertFalse(self.lua.eval("findControl('pod_power','P9:HIGH').enabled"))
+        self.assertFalse(self.lua.eval("findControl('pod_mode','P9:BARRAGE').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findControl('pod_power','P9:LOW').click(); findControl('pod_mode','P9:BARRAGE').click()")
+        self.assertEqual(len(self.requests),before)
+        self.lua.execute("findControl('pod_role','P9:ATTACK').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_role','P9:ATTACK'))
+        self.assertTrue(any('ANALYSIS 65%' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+
+    def test_pod_controls_require_both_capabilities_and_hide_legacy_band(self):
+        self.update(status=self.jamming_status(jammingTransportVersion=0))
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click()")
+        self.assertFalse(self.lua.eval("findControl('pod_mode','P3:DECEPTION').enabled"))
+        self.assertFalse(self.lua.eval("findControl('band','BOTH').visible"))
+        before=len(self.requests)
+        self.lua.execute("findControl('pod_mode','P3:DECEPTION').click()")
+        self.assertEqual(len(self.requests),before)
+        self.assertTrue(any(w['visible'] and w['text']=='UPDATE SERVER AND CLIENT FOR POD CONTROLS'
+                            for _,w in self.lua.globals().widgets.items()))
+
+    def test_no_pod_state_cannot_start_transmission_and_removal_reselects(self):
+        self.update(status=self.jamming_status())
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click(); findButton('P9 | ALQ-99 HIGH').click(); now=now+.3; hook.onSimulationFrame()")
+        status=self.jamming_status(); status['jammingPods']=status['jammingPods'][:1]
+        self.update(status=status)
+        self.assertTrue(self.lua.eval("findControl('pod_mode','P3:DECEPTION').enabled"))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        self.update(status=self.jamming_status(pods=[]))
+        self.assertFalse(self.lua.eval("findControl('xmit','ON').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findControl('xmit','ON').click()")
+        self.assertEqual(len(self.requests),before)
+        self.assertTrue(any(w['visible'] and w['text']=='NO JAMMER PODS AVAILABLE'
+                            for _,w in self.lua.globals().widgets.items()))
+
+    def test_manual_pod_subtype_control_is_disabled_for_detected_loadouts(self):
+        status=self.jamming_status(loadoutSource='MANUAL',loadoutAuto=False)
+        self.update(status=status)
+        self.lua.execute("window.hotkey(); findButton('CONFIGURE').click(); findButton('P6 | ALQ-99 LOW').click()")
+        self.assertTrue(self.lua.eval("findControl('pod_type','P6:ALQ99_HIGH').enabled"))
+        self.lua.execute("findControl('pod_type','P6:ALQ99_HIGH').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_type','P6:ALQ99_HIGH'))
+        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
+        status.update(loadoutSource='LIVE',loadoutAuto=True)
+        self.update(status=status)
+        self.assertFalse(self.lua.eval("findControl('pod_type','P6:ALQ99_HIGH').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findControl('pod_type','P6:ALQ99_HIGH').click()")
+        self.assertEqual(len(self.requests),before)
+
+    def test_pod_controls_disable_when_unready_paused_or_stale(self):
+        self.update(status=self.jamming_status())
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click(); hook.onSimulationPause()")
+        self.assertFalse(self.lua.eval("findControl('pod_mode','P3:DECEPTION').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findControl('pod_mode','P3:DECEPTION').click()")
+        self.assertEqual(len(self.requests),before)
+        self.lua.execute('hook.onSimulationResume(); now=now+.3; hook.onSimulationFrame()')
+        self.update(ready=False,status=self.jamming_status())
+        self.assertFalse(self.lua.eval("findControl('pod_mode','P3:DECEPTION').enabled"))
+        before=len(self.requests)
+        self.lua.execute("findControl('pod_mode','P3:DECEPTION').click()")
+        self.assertEqual(len(self.requests),before)
+
+    def test_jam_report_omission_is_disclosed_and_esm_missing_detail_cannot_mutate(self):
+        status={**self.jamming_status(jamReportsOmitted=4),**self.esm_status(detailOmitted=True)}
+        status['esm'].pop('focus',None)
+        self.update(status=status)
+        self.lua.execute("window.hotkey(); findButton('OPERATE').click()")
+        self.assertTrue(any(w['visible'] and '4 REPORTS OMITTED' in str(w['text'])
+                            for _,w in self.lua.globals().widgets.items()))
+        self.lua.execute("findButton('ESM').click()")
+        self.assertTrue(any(w['visible'] and 'Detail exceeds reply capacity' in str(w['text'])
+                            for _,w in self.lua.globals().widgets.items()))
+        before=len(self.requests)
+        self.lua.execute("findControl('esm_task','WIDE').click()")
+        self.assertEqual(len(self.requests),before)
 
     def test_manual_workflow_navigates_but_waits_for_server_state(self):
         self.update(status={'targetingMode':'AUTO'})

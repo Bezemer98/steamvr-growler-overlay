@@ -1,5 +1,45 @@
 # Pilot control protocol
 
+## Per-pod jamming (adapter 1.19)
+
+STATUS advertises `jammingVersion=1` and `barrageMinQuality=3`; the matching
+server hook adds `jammingTransportVersion=1`. Both capabilities are required
+for new pod controls. The numeric DCS session protocol remains v1. Update the
+mission, server hook, client relay and native panel together.
+The effect model is advertised separately as `jammingModel="TRACK_POD"`,
+`jammingModelVersion=2`; the earlier radar-model description below is historical.
+
+`jammingPods` contains at most three current pods. Each record has `id`, `type`,
+`band`, `mode`, `role`, `power`, `heat`, `capacity`, `used`, `state` and `analysis`.
+IDs identify current pod stations, not client-created channels. Supported types
+are ALQ99_LOW, ALQ99_HIGH and ALQ249_MID. Band IDs are VHF_UHF, L_S, C, X and KU;
+these are simulation bins, not a claim about exact hardware frequency coverage.
+Analysis is a bounded percentage. STATUS retains the existing 3800-byte mission
+budget; optional ESM choices/history and compatibility target rows can be trimmed.
+`jamReportsOmitted` counts optional jam text removed to retain authoritative
+selections and pod state. Raw ESM type-name metadata and advisory detail may also
+be compacted before choices. Extreme names can produce `esm.detailOmitted=true`;
+the panel discloses this and disables ESM edits while active jobs remain reported.
+If the mandatory snapshot alone exceeds the budget, the mission returns a
+bounded explicit unavailable message directing the pilot to F10, rather than
+letting the transport time out. These reductions do not mutate runtime state.
+
+| SET action | Value |
+| --- | --- |
+| `pod_mode` | `<podId>:BARRAGE` or `<podId>:DECEPTION` |
+| `pod_role` | `<podId>:ATTACK` or `<podId>:PROTECT`; PROTECT requires DECEPTION |
+| `pod_band` | `<podId>:<supported band>` |
+| `pod_power` | `<podId>:LOW`, NORM or HIGH; barrage only |
+| `pod_type` | `<podId>:ALQ99_LOW` or ALQ99_HIGH; manual ALQ-99 fallback only |
+
+The relay checks the current pod snapshot, capability pair, band compatibility
+and mode restrictions. The mission revalidates the actual pod and ESM track,
+so changing the client snapshot cannot grant channels or bypass quality.
+Authentication, pilot/current-slot binding, command context, replay protection,
+one outstanding mission request and no automatic SET retry remain unchanged.
+Target selection still uses exact radar unit identities; estimated ESM tracks
+provide action quality. SEND TO JET keeps its independent current contract.
+
 ## Private loopback frames v1
 
 The native client advertises `local_frames=1` in its authenticated loopback

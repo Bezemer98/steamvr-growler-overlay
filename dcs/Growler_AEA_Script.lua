@@ -338,7 +338,141 @@ local function inSector(ownUnit,tgtPt,dir)
 end
 
 -- Loadout-driven channel model
+-- Electronic attack is allocated per physical station. The table keeps Lua 5.1
+-- local/upvalue use bounded; the receiver and effect implementations remain in
+-- this single mission file for DCS sandbox deployment.
+-- BEGIN JAMMING PROFILE LIBRARY (generated from Growler_JammingProfiles.lua)
+local vrJamProfiles=(function()
+-- Growler jamming profile library v1, Lua 5.1.
+-- Authoring source: embedded in Growler_AEA_Script.lua for sandbox deployment.
+-- No DCS calls, require(), filesystem access or global writes belong here.
+-- Bands, channels, ECCM tiers and analysis times are GAMEPLAY conventions.
+-- They are not measured ALQ-99/249 coverage or DCS RF telemetry.
+-- See docs/JAMMING-PROFILES.md for provenance, limitations and the full inventory.
+local profiles={
+  version=1,
+  bands={"VHF_UHF","L_S","C","X","KU"},
+  bandLabels={VHF_UHF="VHF/UHF",L_S="L/S",C="C",X="X",KU="KU/HIGH"},
+  pods={
+    ALQ99_LOW={label="ALQ-99 LOW",bands={"VHF_UHF","L_S"},barrage=2,deception=1},
+    ALQ99_HIGH={label="ALQ-99 HIGH",bands={"C","X","KU"},barrage=2,deception=1},
+    ALQ249_MID={label="ALQ-249 MID",bands={"L_S","C","X"},barrage=2,deception=2},
+  },
+  emitters={},aliases={},
+  unknown={label="UNKNOWN EMITTER",role="UNKNOWN",band="UNKNOWN",bands={},
+    tier=3,analysisSeconds=30,effects=false,reason="UNSUPPORTED PROFILE"},
+}
+
+local function radar(typeName,label,role,band,tier,analysisSeconds,composite)
+  profiles.emitters[typeName]={typeName=typeName,label=label,role=role,band=band,
+    bands={band},tier=tier,analysisSeconds=analysisSeconds,effects=true,
+    scope="UNIT",composite=composite==true,validation="PENDING"}
+end
+
+local function unsupported(typeName,label,role,reason,composite)
+  profiles.emitters[typeName]={typeName=typeName,label=label,role=role,
+    band=composite and "COMPOSITE" or "UNKNOWN",bands={},tier=3,
+    analysisSeconds=30,effects=false,reason=reason,scope="UNSUPPORTED",
+    composite=composite==true,validation="PENDING"}
+end
+
+local function alias(typeName,canonical)
+  profiles.aliases[typeName]=canonical
+  profiles.emitters[typeName]=profiles.emitters[canonical]
+end
+
+-- Exact DCS type names from the integrated mission's HARM/ALIC catalog.
+-- SEARCH/ACQUISITION/FIRE_CONTROL describe simulation roles, not separate
+-- antennas within one DCS unit. Composite ground units use one declared
+-- dominant gameplay band; emission suppression affects their whole unit.
+radar("1L13 EWR","Box Spring","SURVEILLANCE","VHF_UHF",1,15)
+radar("55G6 EWR","Tall Rack","SURVEILLANCE","VHF_UHF",2,30)
+radar("Dog Ear radar","Dog Ear","ACQUISITION","L_S",1,15)
+radar("S-300PS 64H6E sr","Big Bird","ACQUISITION","L_S",3,30)
+radar("S-300PS 40B6MD sr","Clam Shell","ACQUISITION","X",3,30)
+radar("S-300PS 40B6M tr","Flap Lid","FIRE_CONTROL","X",3,30)
+alias("S-300PS 5H63C 30H6_tr","S-300PS 40B6M tr")
+radar("RLS_19J6","Tin Shield","ACQUISITION","L_S",2,30)
+alias("S-300PS 40B6MD sr_19J6","RLS_19J6")
+radar("SA-11 Buk SR 9S18M1","Snow Drift","ACQUISITION","C",2,30)
+radar("SA-11 Buk LN 9A310M1","Fire Dome","FIRE_CONTROL","X",2,30)
+radar("Hawk sr","Hawk MPQ-50","ACQUISITION","C",1,15)
+radar("Hawk cwar","Hawk MPQ-55","ACQUISITION","X",1,15)
+radar("Hawk tr","Hawk MPQ-46","FIRE_CONTROL","X",1,15)
+radar("Patriot str","Patriot MPQ-53","MULTIFUNCTION","C",3,30)
+radar("NASAMS_Radar_MPQ64F1","Sentinel","MULTIFUNCTION","X",2,30)
+radar("p-19 s-125 sr","Flat Face B","ACQUISITION","VHF_UHF",1,15)
+radar("snr s-125 tr","Low Blow","FIRE_CONTROL","X",1,15)
+radar("SNR_75V","Fan Song","FIRE_CONTROL","C",1,15)
+radar("RPC_5N62V","Square Pair","FIRE_CONTROL","C",1,15)
+radar("SON_9","SON-9","FIRE_CONTROL","L_S",1,15)
+radar("Roland Radar","Roland MPDR-16","ACQUISITION","L_S",1,15)
+radar("rapier_fsa_blindfire_radar","Blindfire","FIRE_CONTROL","X",1,15)
+radar("HQ-7_STR_SP","HQ-7 Search","ACQUISITION","L_S",1,15)
+radar("HQ-7_LN_SP","HQ-7 Fire Control","FIRE_CONTROL","X",1,15)
+radar("CHAP_IRISTSLM_STR","IRIS-T SLM","MULTIFUNCTION","C",3,30)
+
+-- Whole-ground-unit approximations, never independent internal radar effects.
+radar("Kub 1S91 str","Straight Flush","MULTIFUNCTION","C",1,15,true)
+radar("Osa 9A33 ln","Land Roll","MULTIFUNCTION","X",1,15,true)
+radar("Tor 9A331","Tor 9A331","MULTIFUNCTION","X",2,30,true)
+radar("CHAP_TorM2","Tor-M2","MULTIFUNCTION","X",3,30,true)
+radar("CHAP_PantsirS1","Pantsir-S1","MULTIFUNCTION","X",3,30,true)
+radar("2S6 Tunguska","Hot Shot","MULTIFUNCTION","X",2,30,true)
+radar("Gepard","Gepard Radar","MULTIFUNCTION","KU",1,15,true)
+radar("ZSU-23-4 Shilka","Gun Dish","MULTIFUNCTION","KU",1,15,true)
+radar("Roland ADS","Roland Domino","MULTIFUNCTION","X",1,15,true)
+radar("Vulcan","Vulcan VPS-2","RANGING","KU",1,15)
+
+-- ALIC membership alone does not establish a controllable radar emitter.
+unsupported("Strela-10M3","Strela-10","OPTICAL_IR","NO SUPPORTED RADAR EFFECT",false)
+unsupported("rapier_fsa_launcher","Rapier FSA","LAUNCHER","NO SUPPORTED RADAR EFFECT",false)
+
+-- A ship can contain many radar functions. Matching one function must not
+-- silently suppress every antenna on its hull. Track/identify only for now.
+local ships={
+  {"ALBATROS","Grisha"},{"BDK-775","Ropucha"},
+  {"CHAP_Project22160","Project 22160"},
+  {"CHAP_Project22160_TorM2KM","Project 22160 / Tor-M2KM"},
+  {"CVN_71","Theodore Roosevelt"},{"CVN_72","Abraham Lincoln"},
+  {"CVN_73","George Washington"},{"CVN_75","Harry S. Truman"},
+  {"CV_1143_5","Admiral Kuznetsov"},{"KUZNECOW","Admiral Kuznetsov"},
+  {"CastleClass_01","Castle Class"},{"LHA_Tarawa","Tarawa"},
+  {"La_Combattante_II","La Combattante II"},{"MOLNIYA","Molniya"},
+  {"MOSCOW","Moskva"},{"NEUSTRASH","Neustrashimy"},
+  {"PERRY","Oliver Hazard Perry"},{"PIOTR","Pyotr Velikiy"},{"REZKY","Rezky"},
+  {"Stennis","John C. Stennis"},{"TICONDEROG","Ticonderoga"},
+  {"Type_052B","Type 052B"},{"Type_052C","Type 052C"},
+  {"Type_054A","Type 054A"},{"Type_071","Type 071"},
+  {"USS_Arleigh_Burke_IIa","Arleigh Burke Flight IIa"},{"VINSON","Carl Vinson"},
+  {"leander-gun-achilles","Achilles"},{"leander-gun-andromeda","Andromeda"},
+  {"leander-gun-ariadne","Ariadne"},{"leander-gun-condell","Condell"},
+  {"leander-gun-lynch","Lynch"},
+}
+for _,entry in ipairs(ships) do
+  unsupported(entry[1],entry[2],"NAVAL","COMPOSITE UNIT",true)
+end
+
+function profiles.lookup(typeName)
+  -- No broad family/substring fallback: an unfamiliar modded radar is unknown.
+  if type(typeName)~="string" then return profiles.unknown end
+  return profiles.emitters[typeName] or profiles.unknown
+end
+
+function profiles.supports(podId,band)
+  local pod=type(podId)=="string" and profiles.pods[podId] or nil
+  if not pod or type(band)~="string" then return false end
+  for _,supported in ipairs(pod.bands) do if supported==band then return true end end
+  return false
+end
+
+return profiles
+
+end)()
+-- END JAMMING PROFILE LIBRARY
+local vrJam={barrageMinQuality=3,profiles=vrJamProfiles}
 local function loadoutPods(loadout)
+  if loadout=="NONE" then return 0 end
   if loadout=="1xALQ99" then return 1 end
   if loadout=="2xALQ99" then return 2 end
   if loadout=="3xALQ99" then return 3 end
@@ -348,6 +482,18 @@ local function loadoutPods(loadout)
 end
 
 local function computeAllocation(st)
+  if vrJam.ensure then
+    vrJam.ensure(st)
+    st._pods=#st.jammingPods; st._offPods=0; st._defPods=0; st._offChannels=0
+    for _,pod in ipairs(st.jammingPods) do
+      pod.capacity=pod.mode=="DECEPTION" and (pod.type=="ALQ249_MID" and 2 or 1) or 2
+      if pod.role=="ATTACK" then
+        st._offPods=st._offPods+1
+        st._offChannels=st._offChannels+pod.capacity
+      elseif pod.mode=="DECEPTION" then st._defPods=st._defPods+1 end
+    end
+    return
+  end
   local pods=loadoutPods(st.loadout)
   local preset=st.jamPreset or "BALANCED"
   local defPods=0
@@ -390,7 +536,7 @@ end
 -- 1 OFF pod/channel = 1 radar unit, including a ship as one unit.
 local function effMaxTargets(st)
   computeAllocation(st)
-  return math.max(0,st._offPods or 0)
+  return math.max(0,st._offChannels or st._offPods or 0)
 end
 
 local function dirShort(st)
@@ -867,8 +1013,9 @@ local function serviceTargets(now)
         releaseJam(ts,now,0)
       elseif now>=ts.jamUntil then
         local c=JAM_CYCLE[ts.tier or 1] or JAM_CYCLE[1]
-        local pm=powerMods(jst.power)
-        releaseJam(ts,now,randf(c.windowMin,c.windowMax)/math.max(0.5,pm.holdMul))
+        local pm=powerMods(ts.effectPower or jst.power)
+        local window=ts.effectMode=="DECEPTION" and randf(4,6) or randf(c.windowMin,c.windowMax)/math.max(0.5,pm.holdMul)
+        releaseJam(ts,now,window)
       end
     elseif (ts.state=="WINDOW" or ts.state=="UNAVAILABLE") and now>=ts.windowUntil then
       ts.state="OPEN"
@@ -911,7 +1058,7 @@ local function hasLOS(jp,ep)
   local ok,vis=pcall(function()
     return land.isVisible({x=jp.x,y=jp.y,z=jp.z},{x=ep.x,y=(ep.y or 0)+LOS_EMITTER_OFFSET_M,z=ep.z})
   end)
-  if not ok then return true end
+  if not ok then return false end
   return vis==true
 end
 
@@ -937,8 +1084,7 @@ local function scoreEmitter(jammerUnit,st,emitter)
   local rangeNm=mToNm(dist2D(jp,ep))
   local tier=getEccmTierForUnit(emitter)
   local burn=burnThroughNmForTier(tier)
-  local loadEff=(LOADOUTS[st.loadout] or {eff=1.0}).eff
-  local maxR=maxJamRangeNm(jp.y or 0,loadEff,st.power)
+  local maxR=100
   if rangeNm>maxR then return nil end
   if not hasLOS(jp,ep) then return nil end
   if rangeNm<=burn then return {unit=emitter,score=0,rangeNm=rangeNm,tier=tier} end
@@ -1075,8 +1221,13 @@ local function engageRadar(now,jammerUnit,st,t)
   local pJam=clamp01(t.score or 0)
   if _rand()<pJam then
     local c=JAM_CYCLE[ts.tier] or JAM_CYCLE[1]
-    local pm=powerMods(st.power)
-    if not applyJam(ts,now,randf(c.holdMin,c.holdMax)*pm.holdMul,st.unitName) then
+    local pod=t.pod
+    local deception=pod and pod.mode=="DECEPTION"
+    local pm=powerMods(pod and pod.power or st.power)
+    local hold=deception and (pod.type=="ALQ249_MID" and randf(28,40) or randf(14,22)) or randf(c.holdMin,c.holdMax)*pm.holdMul
+    ts.effectMode=deception and "DECEPTION" or "BARRAGE"; ts.effectPower=pod and pod.power or st.power
+    ts.podId=pod and pod.id; ts.trackId=t.trackId; ts.trackQuality=t.trackQuality
+    if not applyJam(ts,now,hold,st.unitName) then
       ts.state="UNAVAILABLE"
       ts.windowUntil=now+5
     end
@@ -1092,80 +1243,7 @@ local function engageRadar(now,jammerUnit,st,t)
 end
 
 local function runJamming(now,jammerUnit,st)
-  if not st.xmit then st.jammedSams={} st.usedTargets=0 return end
-  if not jammerUnit or not jammerUnit:isExist() then return end
-  computeAllocation(st)
-  local cap=effMaxTargets(st)
-  st._tickCount=(st._tickCount or 0)+1
-  if (st._tickCount%SCAN_EVERY_N_TICKS)~=0 then return end
-
-  local groupMap=emitterTargetMapForJammer(jammerUnit,st)
-  local scored={}
-
-  if st.targetingMode=="MANUAL" then
-    ensureManualTargetState(st)
-    for _,targetName in ipairs(st.manualOrder) do
-      if #scored>=cap then break end
-      if st.manualTargets[targetName] then
-        local gm=groupMap[targetName]
-        if gm then
-          scored[#scored+1]={targetName=gm.targetName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier}
-        end
-      end
-    end
-  else
-    local assigned=st.assigned or {}
-    for _,gm in pairs(groupMap) do
-      -- AUTO priority: jam chance + threat tier + stickiness (no channel thrash).
-      local prio=(gm.bestScore or 0)+0.04*(gm.tier or 0)+(assigned[gm.targetName] and STICKY_BONUS or 0)
-      scored[#scored+1]={targetName=gm.targetName,units=gm.units,unit=gm.bestUnit,score=gm.bestScore,rangeNm=gm.minRangeNm,tier=gm.tier,prio=prio}
-    end
-    table.sort(scored,function(a,b)
-      if a.prio~=b.prio then return a.prio>b.prio end
-      return tostring(a.targetName)<tostring(b.targetName)
-    end)
-  end
-
-  if st.dir=="AUTO" and scored[1] and scored[1].unit and scored[1].unit:isExist() then
-    local jp=jammerUnit:getPoint()
-    local ep=scored[1].unit:getPoint()
-    local rel=(bearingDeg(jp,ep)-getHeadingDeg(jammerUnit))%360
-    if rel<=45 or rel>=315 then st._autoDir="FORWARD"
-    elseif rel>45 and rel<=135 then st._autoDir="RIGHT"
-    elseif rel>135 and rel<=225 then st._autoDir="AFT"
-    else st._autoDir="LEFT" end
-  end
-
-  local n=math.min(cap,#scored)
-  st.usedTargets=n
-  st.jammedSams={}
-
-  if st.targetingMode=="MANUAL" and n==0 then
-    releaseOwnedExcept(st.unitName,nil,now)
-    st.assigned={}
-    if manualSelectedCount(st)==0 then st.jammedSams[#st.jammedSams+1]="MANUAL: NO TARGETS SELECTED"
-    else st.jammedSams[#st.jammedSams+1]="MANUAL: SELECTED TARGETS NOT ACTIVE/IN RANGE" end
-    return
-  end
-
-  if cap<=0 then
-    releaseOwnedExcept(st.unitName,nil,now)
-    st.assigned={}
-    st.jammedSams[#st.jammedSams+1]="OFFENSIVE CHANNELS = 0 (PRESET/LOADOUT)"
-    return
-  end
-
-  local newAssigned={}
-  for i=1,n do
-    local t=scored[i]
-    newAssigned[t.targetName]=true
-    local ts=engageRadar(now,jammerUnit,st,t)
-    local line=jammedSamLine(now,jammerUnit,t,ts)
-    if line then st.jammedSams[#st.jammedSams+1]=line end
-  end
-  -- Radars that lost their channel or eligibility are released immediately.
-  releaseOwnedExcept(st.unitName,newAssigned,now)
-  st.assigned=newAssigned
+  vrJam.run(now,jammerUnit,st)
 end
 
 -- =========================================================
@@ -1226,11 +1304,15 @@ function AEA_EventHandler:onEvent(e)
   if not safeExists(w) then return end
   if not isJammableMissile(w) then return end
   local lg=nil
-  pcall(function() local g=e.initiator:getGroup() lg=g and g:getName() end)
+  local launcher,launcherId
+  pcall(function()
+    local g=e.initiator:getGroup(); lg=g and g:getName()
+    launcher=e.initiator:getName(); launcherId=tostring(e.initiator:getID())
+  end)
   local wc=nil
   pcall(function() wc=w:getCoalition() end)
   AEA._seq=(AEA._seq or 0)+1
-  AEA.trackedMissiles[AEA._seq]={missile=w,created=timer.getTime(),launcherGroup=lg,coal=wc,def={}}
+  AEA.trackedMissiles[AEA._seq]={missile=w,created=timer.getTime(),launcherGroup=lg,launcher=launcher,launcherId=launcherId,coal=wc,def={}}
   missileLaunchWarningRelevant(w,wc)
 end
 world.addEventHandler(AEA_EventHandler)
@@ -1281,95 +1363,7 @@ local function takeDefSlot(st,now,cool)
 end
 
 local function runMissileDefense(now,jammerUnit,st)
-  if not st.xmit or not safeExists(jammerUnit) then return end
-  computeAllocation(st)
-  if (st._defPods or 0)<=0 then return end
-  local enemy=enemySideOf(jammerUnit)
-  if not enemy then return end
-  local pos=jammerUnit:getPoint()
-  local uname=st.unitName
-  local burnNm,maxNm,cool=defEnvelope(st)
-
-  for id,entry in pairs(AEA.trackedMissiles) do
-    local m=entry.missile
-    if (not safeExists(m)) or (now-(entry.created or now))>600 then
-      AEA.trackedMissiles[id]=nil
-    elseif entry.coal==enemy then
-      local okP,mp=pcall(function() return m:getPoint() end)
-      if okP and mp then
-        local distNm=get3DDist(pos,mp)/1852
-        local d=entry.def[uname]
-        local relevant=(d~=nil) or (distNm<maxNm)
-        if relevant and st.defDir and not inSector(jammerUnit,mp,st.defDir) then relevant=false end
-        if relevant and d==nil then
-          local aimed=missileAimedAt(m,jammerUnit)
-          if aimed==false then relevant=false
-          elseif aimed==true and not missileClosing(m,pos,mp,0.0) then relevant=false
-          elseif aimed==nil and not missileClosing(m,pos,mp,0.7) then relevant=false end
-        end
-
-        if relevant then
-          local rel=(bearingDeg(pos,mp)-getHeadingDeg(jammerUnit))%360
-          local clock=getClockBearing(jammerUnit,mp)
-
-          -- First sight inside the envelope: allocate a channel and roll ONCE.
-          if d==nil and distNm<maxNm then
-            if distNm<=burnNm+0.4 then
-              entry.def[uname]={resolved=true}
-              msgToUnit(jammerUnit,"[AEA] DEF: MSL INSIDE BURN-THROUGH ("..clock..")",4)
-            else
-              local slot=takeDefSlot(st,now,cool)
-              if not slot then
-                entry.def[uname]={resolved=true}
-                msgToUnit(jammerUnit,"[AEA] DEF: CHANNELS SATURATED - MSL UNJAMMED ("..clock..")",4)
-              else
-                local hi=math.max(burnNm+0.5,math.min(distNm,maxNm*0.9))
-                local defeatNm=randf(burnNm+0.4,hi)
-                local seekerBand=missileBand(m)
-                local R=rangeFactor(defeatNm,burnNm,maxNm)
-                local G=geometryFactor(rel)
-                local B=bandFactor(st,seekerBand)
-                local E=missileJamabilityFactor(m)
-                local A=ngjAspectFactor(st,rel)
-                local p=simplifiedPjamDefNoD(R,G,B,E,A)
-                if st.power=="LOW" then p=p*0.90 elseif st.power=="HIGH" then p=p*1.10 end
-                p=clamp01(p)
-                entry.def[uname]={success=(_rand()<p),defeatNm=defeatNm,p=p}
-
-                if st.band~="BOTH" and now>=(st._bandHintAt or 0) then
-                  local mismatch=(st.band=="S-BAND" and seekerBand~="S") or (st.band=="X-BAND" and seekerBand~="X")
-                  if mismatch then
-                    local want=(seekerBand=="S") and "S-BAND" or "X-BAND"
-                    msgToUnit(jammerUnit,string.format("[AEA] DEF: BAND MISMATCH (set %s or BOTH)",want),3)
-                    st._bandHintAt=now+12
-                  end
-                end
-              end
-            end
-            d=entry.def[uname]
-          end
-
-          -- Resolve when the missile reaches its pre-rolled defeat range.
-          if d and not d.resolved then
-            if distNm<=burnNm then
-              d.resolved=true
-              msgToUnit(jammerUnit,"[AEA] DEF: JAM FAILED - MSL BURN-THROUGH ("..clock..")",4)
-            elseif distNm<=d.defeatNm then
-              d.resolved=true
-              if d.success then
-                msgToUnit(jammerUnit,"[AEA] Spoofed incoming missile, ~"..math.floor(distNm+0.5).." nm ("..clock..")",4)
-                spoofMissileExplosion(mp)
-                pcall(function() m:destroy() end)
-                AEA.trackedMissiles[id]=nil
-              else
-                msgToUnit(jammerUnit,"[AEA] DEF: JAM FAILED - MSL INBOUND ("..clock..")",4)
-              end
-            end
-          end
-        end
-      end
-    end
-  end
+  vrJam.defend(now,jammerUnit,st)
 end
 
 -- =========================================================
@@ -1377,7 +1371,7 @@ end
 -- Needs at least one OFF channel. Chance scales with range, power and NGJ.
 -- =========================================================
 local function runAircraftEffects(now,jammerUnit,st)
-  if not AIR_JAM_ENABLED or not st.xmit then return end
+  if vrJam.ensure or not AIR_JAM_ENABLED or not st.xmit then return end
   computeAllocation(st)
   if (st._offPods or 0)<=0 then return end
   local enemy=enemySideOf(jammerUnit)
@@ -1432,47 +1426,7 @@ end
 
 -- Heat model
 local function updateHeat(now,jammerUnit,st)
-  st.heat=st.heat or 0
-  st.lockoutUntil=st.lockoutUntil or 0
-  st.eccmBlock=st.eccmBlock or {}
-  st.throttleWarned=st.throttleWarned or false
-
-  local HEAT_RATES={
-    ["1xALQ99"]={LOW=0.10,NORM=0.20,HIGH=0.30},
-    ["2xALQ99"]={LOW=0.02,NORM=0.06,HIGH=0.10},
-    ["3xALQ99"]={LOW=0.00,NORM=0.045,HIGH=0.075},
-    ["2xALQ249"]={LOW=-0.005,NORM=0.0375,HIGH=0.05},
-    ["2xALQ249_1xALQ99"]={LOW=0.005,NORM=0.05,HIGH=0.07},
-  }
-
-  local r=HEAT_RATES[st.loadout] or HEAT_RATES["2xALQ99"]
-  local p=st.power or "NORM"
-  local rate=0.0
-
-  if st.xmit then
-    rate=r[p] or r.NORM or 0.06
-    if st.maxTargets==6 then rate=rate*1.10 elseif st.maxTargets==2 then rate=rate*0.95 end
-  else
-    rate=-0.30
-  end
-
-  -- LOW and medium (NORM) sustain without overheating. When stepping down
-  -- from a hotter setting, cool toward the cap instead of deleting stored heat.
-  local cap=st.xmit and (p=="LOW" and 60 or p=="NORM" and 85 or 100) or 100
-  if st.heat>cap then
-    st.heat=math.max(cap,st.heat-0.30*EA_TICK_SEC)
-  else
-    st.heat=clamp(st.heat+rate*EA_TICK_SEC,0,cap)
-  end
-
-  if st.xmit and st.heat>=100 then
-    st.xmit=false
-    st.lockoutUntil=now+120
-    st.jammedSams={}
-    msgToUnit(jammerUnit,"[AEA] JMRS OVERHEAT - COOLING 120s",5)
-  end
-
-  if st.lockoutUntil and now<st.lockoutUntil then st.xmit=false end
+  vrJam.heat(now,jammerUnit,st)
 end
 
 -- CJS v2.4: FA-18EFG_HARDPOINTS_V2.lua, stations 3/9/6.
@@ -1538,13 +1492,443 @@ local function detectJammerLoadout(unit)
   return nil,"Aircraft payload unavailable; select loadout manually"
 end
 
+-- Profiles are embedded below before the mission starts. Never require files
+-- from the mission sandbox. Unknown emitters are sensed, but effects-disabled.
+function vrJam.manualSpecs(loadout)
+  local kinds={}
+  if loadout=="1xALQ99" then kinds={{"P3","ALQ99_HIGH"}}
+  elseif loadout=="2xALQ99" then kinds={{"P3","ALQ99_HIGH"},{"P9","ALQ99_HIGH"}}
+  elseif loadout=="3xALQ99" then kinds={{"P3","ALQ99_HIGH"},{"P6","ALQ99_LOW"},{"P9","ALQ99_HIGH"}}
+  elseif loadout=="2xALQ249" then kinds={{"P3","ALQ249_MID"},{"P9","ALQ249_MID"}}
+  elseif loadout=="2xALQ249_1xALQ99" then kinds={{"P3","ALQ249_MID"},{"P6","ALQ99_LOW"},{"P9","ALQ249_MID"}} end
+  return kinds
+end
+function vrJam.detect(unit)
+  local ok,kind=pcall(function() return unit:getTypeName() end)
+  if not ok or kind~="EA-18G" then return nil,"MANUAL" end
+  local valid,left,right,center=pcall(function()
+    return unit:getDrawArgumentValue(1703),unit:getDrawArgumentValue(1709),unit:getDrawArgumentValue(1706)
+  end)
+  if valid and type(left)=="number" and type(right)=="number" and type(center)=="number" then
+    for _,v in ipairs({left,right,center}) do
+      if v~=v or v<0 or v>1 then valid=false end
+    end
+    if valid then
+      local out={}
+      for _,entry in ipairs({{"P3",left},{"P9",right}}) do
+        if math.abs(entry[2]-.5)<.02 then out[#out+1]={entry[1],"ALQ99_HIGH"}
+        elseif math.abs(entry[2]-.95)<.02 then out[#out+1]={entry[1],"ALQ249_MID"} end
+      end
+      if math.abs(center-.85)<.02 then out[#out+1]={"P6","ALQ99_LOW"} end
+      table.sort(out,function(a,b) return a[1]<b[1] end)
+      return out,"LIVE"
+    end
+  end
+  for _,side in pairs(env and env.mission and env.mission.coalition or {}) do
+    for _,country in pairs(side.country or {}) do
+      for _,group in pairs(country.plane and country.plane.group or {}) do
+        for _,entry in pairs(group.units or {}) do
+          if entry.name==unit:getName() and type(entry.payload and entry.payload.pylons)=="table" then
+            local out={}
+            for station,pylon in pairs(entry.payload.pylons) do
+              local id=tostring(pylon.CLSID or ""):upper()
+              local pod=id:find("ALQ_249_MID_BAND",1,true) and "ALQ249_MID"
+                or id:find("ALQ_99_LO_BAND",1,true) and "ALQ99_LOW"
+                or id:find("ALQ_99_HI_BAND",1,true) and "ALQ99_HIGH"
+              local n=tonumber(id:match("PYLON_(%d+)")) or tonumber(station)
+              if pod and (n==3 or n==6 or n==9) then out[#out+1]={"P"..n,pod} end
+            end
+            table.sort(out,function(a,b) return a[1]<b[1] end)
+            return out,"MISSION"
+          end
+        end
+      end
+    end
+  end
+  return nil,"MANUAL"
+end
+function vrJam.ensure(st)
+  local manual=st.loadoutSource==nil or st.loadoutSource=="MANUAL"
+  if manual and st._manualLoadout~=st.loadout then
+    st._podSpecs=vrJam.manualSpecs(st.loadout or DEFAULTS.loadout)
+    st._manualLoadout=st.loadout
+  end
+  local old={}
+  for _,pod in ipairs(st.jammingPods or {}) do old[pod.id]=pod end
+  local pods={}
+  for _,spec in ipairs(st._podSpecs or {}) do
+    local pod=old[spec[1]]
+    local newPod=not pod or pod._specKind~=spec[2]
+    if newPod then
+      pod={id=spec[1],type=spec[2],mode="BARRAGE",role="ATTACK",power=st.power or "NORM",
+        band=spec[2]=="ALQ99_LOW" and "L_S" or "X",heat=manual and old[spec[1]] and old[spec[1]].heat or 0,
+        coolingUntil=manual and old[spec[1]] and old[spec[1]].coolingUntil or 0,analysisTracks={},
+        busy=manual and old[spec[1]] and old[spec[1]].busy or {}}
+      pod._specKind=spec[2]; pod._new=true
+    end
+    pods[#pods+1]=pod
+  end
+  st.jammingPods=pods
+  do
+    for i,pod in ipairs(pods) do
+      if pod._new or st._appliedPreset~=st.jamPreset then
+      local protect=st.jamPreset=="DEFENSIVE" or (st.jamPreset=="BALANCED" and #pods>=2 and i==#pods)
+      pod.role=protect and "PROTECT" or "ATTACK"
+      if protect then pod.mode="DECEPTION" end
+      pod.analysisTracks={}; pod._new=nil
+      end
+    end
+    st._appliedPreset=st.jamPreset
+  end
+  local current={}
+  for _,pod in ipairs(pods) do current[pod.id]=pod.type end
+  for id,pod in pairs(old) do
+    if current[id]~=pod.type then
+      st.menusBuilt=false
+      if vrJam.releasePod and st.unitName then vrJam.releasePod(st,id,timer.getTime()) end
+    end
+  end
+  for _,pod in ipairs(pods) do if not old[pod.id] then st.menusBuilt=false end end
+end
 local function refreshJammerLoadout(unit,st,reset)
-  local detected,reason,source=detectJammerLoadout(unit)
-  st.loadoutAuto=detected~=nil
-  st.loadoutSource=detected and source or "MANUAL"
-  st.loadoutMessage=detected and ((source=="LIVE" and "Installed CJS pods: " or "Mission CJS pods: ")..detected) or reason
-  st.loadout=detected or (not reset and st.loadout) or DEFAULTS.loadout
+  local specs,source=vrJam.detect(unit)
+  if source=="MANUAL" and st.loadoutSource~="MANUAL" then st._manualLoadout=nil end
+  st.loadoutAuto=specs~=nil
+  st.loadoutSource=source
+  if specs then
+    st._podSpecs=specs
+    local n99,n249=0,0
+    for _,spec in ipairs(specs) do if spec[2]=="ALQ249_MID" then n249=n249+1 else n99=n99+1 end end
+    st.loadout=jammerCombination(n99,n249) or (n99+n249==0 and "NONE" or "CUSTOM")
+    st.loadoutMessage=(source=="LIVE" and "Installed" or "Mission").." CJS pods: "..(#specs==0 and "NONE" or st.loadout)..(source=="LIVE" and n99>0 and " (ALQ-99 bands inferred by station)" or "")
+  else
+    st.loadout=(not reset and st.loadout and st.loadout~="NONE" and st.loadout~="CUSTOM" and st.loadout) or DEFAULTS.loadout
+    st.loadoutMessage="Select simulated jammer pods manually in CONFIGURE"
+  end
+  local layout=""
+  for _,spec in ipairs(st._podSpecs or {}) do layout=layout..spec[1]..spec[2] end
+  if st._podLayout~=layout then st._podLayout=layout; st.menusBuilt=false end
   computeAllocation(st)
+end
+function vrJam.summary(st,name,now)
+  local track=st.esm and st.esm.tracks and st.esm.tracks[name]
+  if not track or not vrJam.trackSummary then return nil end
+  local u=Unit.getByName(name)
+  if not safeExists(u) or track.object~=u or track.unitId~=tostring(u:getID()) then return nil end
+  local summary=vrJam.trackSummary(track,now)
+  if summary.state~="FRESH" or summary.age>6 or not summary.northM then return nil end
+  return summary,track
+end
+function vrJam.profile(unit)
+  local ok,kind=pcall(function() return unit:getTypeName() end)
+  return vrJam.profiles and vrJam.profiles.lookup(ok and kind or "") or {effects=false,band="UNKNOWN",tier=3,analysisSeconds=30}
+end
+function vrJam.supports(pod,band)
+  return vrJam.profiles and vrJam.profiles.supports(pod.type,band) or false
+end
+function vrJam.analysisKey(u,track,pod)
+  return tostring(u:getID())..":"..tostring(track.id)..":"..tostring(track.rebuildEpoch or 0)..":"..pod.band
+end
+function vrJam.ready(pod,st,u,now,summary,track)
+  local name=u:getName()
+  local record=pod.analysisTracks[name]
+  local key=vrJam.analysisKey(u,track,pod)
+  if not record or record.key~=key then record={key=key,seconds=0,last=now,sample=track.lastObserved}; pod.analysisTracks[name]=record end
+  local profile=vrJam.profile(u)
+  local emitting,radar=pcall(function() return u:getRadar() end)
+  local sample=track.lastObserved or now
+  local delta=math.max(0,math.min(2,sample-(record.sample or sample)))
+  if summary.quality>=4 and emitting and radar==true and now-record.last<=3 and sample-(record.sample or sample)<=3 then record.seconds=record.seconds+delta end
+  record.last=now; record.sample=sample
+  local required=profile.analysisSeconds or 30
+  pod.analysis=math.floor(100*math.min(1,record.seconds/required))
+  return record.seconds>=required
+end
+function vrJam.score(now,jammer,st,pod,u,assignedCount,analyse)
+  local profile=vrJam.profile(u)
+  if not profile.effects then return nil,"UNSUPPORTED" end
+  if not vrJam.supports(pod,profile.band) or pod.band~=profile.band then return nil,"BAND MISMATCH" end
+  if now<(pod.coolingUntil or 0) then return nil,"COOLING" end
+  local summary,track=vrJam.summary(st,u:getName(),now)
+  local owned=AEA.targets[u:getName()]
+  local hold=owned and owned.ownsEmission and owned.jammer==st.unitName and owned.podId==pod.id
+    and owned.effectMode==pod.mode and now<owned.jamUntil
+  if hold then
+    local heldTrack=st.esm and st.esm.tracks[u:getName()]
+    if not heldTrack or heldTrack.object~=u or heldTrack.unitId~=tostring(u:getID()) or heldTrack.id~=owned.trackId then hold=false
+    else track=heldTrack; summary={quality=owned.trackQuality,age=now-heldTrack.lastObserved} end
+  end
+  local minQ=pod.mode=="DECEPTION" and 4 or vrJam.barrageMinQuality
+  if not summary or summary.quality<minQ then return nil,"Q"..minQ.." REQUIRED" end
+  local jp,ep=jammer:getPoint(),u:getPoint()
+  local range=mToNm(dist2D(jp,ep)); local tier=profile.tier or 3
+  local burn=burnThroughNmForTier(tier)
+  if range<=burn then return nil,"BURNTHROUGH" end
+  if not hasLOS(jp,ep) then return nil,"MASKED" end
+  local rel=(bearingDeg(jp,ep)-getHeadingDeg(jammer))%360
+  if pod.type=="ALQ249_MID" and not (rel<=60 or rel>=300 or (rel>=120 and rel<=240)) then return nil,"OUT OF SECTOR" end
+  if st.dir~="AUTO" and not inSector(jammer,ep,st.dir) then return nil,"OUT OF SECTOR" end
+  local maxRange=pod.type=="ALQ249_MID" and 80 or 65
+  if pod.mode=="BARRAGE" then maxRange=maxRange*powerMods(pod.power).rangeMul end
+  if range>=maxRange then return nil,"OUT OF RANGE" end
+  local ready=true
+  if pod.mode=="DECEPTION" and not hold then
+    if analyse then ready=vrJam.ready(pod,st,u,now,summary,track)
+    else
+      local r=pod.analysisTracks[u:getName()]
+      ready=r and r.key==vrJam.analysisKey(u,track,pod) and r.seconds>=(profile.analysisSeconds or 30)
+    end
+  end
+  if hold and pod.mode=="DECEPTION" then pod.analysis=100 end
+  local modern=tier>=3
+  local ngj=pod.type=="ALQ249_MID"
+  local base=pod.mode=="DECEPTION" and (ngj and (modern and .95 or .99) or (modern and .65 or .88))
+    or (ngj and (modern and .40 or tier==2 and .65 or .75) or (modern and .23 or tier==2 and .45 or .65))
+  local quality=pod.mode=="DECEPTION" and (summary.quality>=5 and 1 or .95)
+    or ({[3]=.60,[4]=1,[5]=1})[summary.quality] or 0
+  local shape=(pod.mode~="DECEPTION" and range<25) and (range-burn)/math.max(1,25-burn) or range<=60 and 1 or (maxRange-range)/math.max(1,maxRange-60)
+  local probability=base*quality*clamp01(shape)
+  if pod.mode=="BARRAGE" then
+    probability=probability*(pod.power=="LOW" and .75 or pod.power=="HIGH" and 1.15 or 1)/math.max(1,assignedCount or 1)
+  end
+  return {unit=u,targetName=u:getName(),score=ready and clamp01(probability) or 0,rangeNm=range,tier=tier,
+    pod=pod,ready=ready,profile=profile,trackId=track.id,trackQuality=summary.quality},ready and "READY" or "ANALYSING"
+end
+function vrJam.threatens(unit,jammer)
+  local ok,on,interest=pcall(function() return unit:getRadar() end)
+  if not ok or not on or not safeExists(interest) then return false end
+  local valid,protects=pcall(function()
+    return interest:getName()==jammer:getName() or (DEF_PROTECT_FLIGHT and
+      interest:getGroup():getName()==jammer:getGroup():getName())
+  end)
+  return valid and protects
+end
+function vrJam.run(now,jammer,st)
+  computeAllocation(st)
+  st.jammedSams={}; st.usedTargets=0
+  if not st.xmit or not safeExists(jammer) then releaseOwnedExcept(st.unitName,nil,now); st.assigned={} return end
+  local candidates={}
+  for _,u in ipairs(scanEmitters(enemySideOf(jammer))) do
+    local name=u:getName()
+    if radarAvailable(u) and u:getCoalition()==enemySideOf(jammer) then candidates[#candidates+1]=u end
+  end
+  local order={}
+  for i,name in ipairs(st.manualOrder or {}) do order[name]=i end
+  table.sort(candidates,function(a,b)
+    local an,bn=a:getName(),b:getName()
+    if st.targetingMode=="MANUAL" and order[an]~=order[bn] then return (order[an] or 999)<(order[bn] or 999) end
+    local aa,bb=st.assigned and st.assigned[an],st.assigned and st.assigned[bn]
+    if aa~=bb then return aa==true end
+    return an<bn
+  end)
+  local keep,claimed={},{}
+  for _,pod in ipairs(st.jammingPods) do
+    pod.used=0; pod.analysis=0; pod.state=not st.xmit and "OFF" or "IDLE"
+    if now<(pod.coolingUntil or 0) then pod.state="COOLING"
+    elseif pod.role=="ATTACK" then
+      local selected={}; local analyses={}
+      for _,u in ipairs(candidates) do
+        if #selected>=pod.capacity then break end
+        if not claimed[u:getName()] and (st.targetingMode~="MANUAL" or st.manualTargets[u:getName()]) then
+          local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
+          if t then selected[#selected+1]=t; claimed[u:getName()]=true; analyses[u:getName()]=pod.analysisTracks[u:getName()]
+          elseif pod.state=="IDLE" then pod.state=reason end
+        end
+      end
+      if #selected==0 then
+        for name,record in pairs(pod.analysisTracks) do
+          if now-(record.sample or -1000)<=90 then analyses[name]=record end
+        end
+      end
+      pod.analysisTracks=analyses; pod.used=#selected
+      for _,t in ipairs(selected) do
+        if pod.mode=="BARRAGE" then t.score=t.score/math.max(1,#selected) end
+        local ts=AEA.targets[t.targetName]
+        if t.ready then
+          keep[t.targetName]=true; st.usedTargets=st.usedTargets+1
+          ts=engageRadar(now,jammer,st,t)
+          pod.state=ts and ts.jammer and ts.jammer~=st.unitName and "IN USE" or "ACTIVE"
+        else pod.state="ANALYSING" end
+        local line=t.ready and jammedSamLine(now,jammer,t,ts) or t.targetName.." ANALYSING "..pod.analysis.."%"
+        if line then st.jammedSams[#st.jammedSams+1]=line end
+      end
+    elseif pod.mode=="DECEPTION" then
+      -- Defensive readiness comes from exactly the same fresh, attributed radar
+      -- track and usable analysis; no free emergency override.
+      local retained={}
+      local guardCandidates={}
+      for _,u in ipairs(candidates) do
+        local profile=vrJam.profile(u)
+        if profile.effects and (profile.role=="FIRE_CONTROL" or profile.role=="MULTIFUNCTION") then
+          guardCandidates[#guardCandidates+1]=u
+        end
+      end
+      table.sort(guardCandidates,function(a,b)
+        local aa,bb=vrJam.threatens(a,jammer),vrJam.threatens(b,jammer)
+        if aa~=bb then return aa end
+        return a:getName()<b:getName()
+      end)
+      for _,u in ipairs(guardCandidates) do
+        if pod.used>=pod.capacity then break end
+        local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
+        if t then retained[u:getName()]=pod.analysisTracks[u:getName()]; pod.used=pod.used+1; pod.state=reason end
+      end
+      pod.analysisTracks=retained
+    end
+  end
+  releaseOwnedExcept(st.unitName,keep,now); st.assigned=keep
+  if #st.jammedSams==0 then st.jammedSams[1]="NO ELIGIBLE TRACKS / CHECK POD STATUS" end
+end
+-- Missile deletion is a DCS approximation, permitted only with positive
+-- radar guidance metadata, a protected target and an unambiguous guiding radar.
+function vrJam.defend(now,jammer,st)
+  if not st.xmit or not safeExists(jammer) then return end
+  local checked,valid=pcall(function()
+    local pilot=jammer:getPlayerName()
+    return type(pilot)=="string" and pilot~="" and pilot==st.pilot and tostring(jammer:getID())==st.unitId
+      and st.esm and st.esm.identity==st.unitId.."/"..pilot.."/"..tostring(jammer:getCoalition())
+  end)
+  if not checked or not valid then
+    st.xmit=false; releaseOwnedExcept(st.unitName,nil,now); st.assigned={}
+    for _,pod in ipairs(st.jammingPods or {}) do pod.analysisTracks={} end
+    return
+  end
+  computeAllocation(st)
+  local enemy=enemySideOf(jammer)
+  for id,entry in pairs(AEA.trackedMissiles) do
+    local m=entry.missile
+    if not safeExists(m) or now-(entry.created or now)>600 then AEA.trackedMissiles[id]=nil
+    elseif entry.coal==enemy then
+      local okDesc,desc=pcall(function() return m:getDesc() end)
+      local gt=Weapon and Weapon.GuidanceType
+      local radarGuided=okDesc and desc and gt and (desc.guidance==gt.RADAR_ACTIVE or desc.guidance==gt.RADAR_SEMI_ACTIVE)
+      local okTarget,protected=pcall(function() return m:getTarget() end)
+      if radarGuided and okTarget and safeExists(protected) and missileAimedAt(m,jammer)==true then
+        local okP,mp,tp=pcall(function() return m:getPoint(),protected:getPoint() end)
+        if okP and get3DDist(mp,tp)<=10*1852 and missileClosing(m,tp,mp,0) and
+            (not st.defDir or inSector(jammer,mp,st.defDir)) then
+          entry.def=entry.def or {}
+          if not entry.def[st.unitName] then
+            -- Do not infer the guiding radar from launcher-group membership.
+            -- getRadar's interest object must identify this protected aircraft;
+            -- a shot from a standalone tracking radar is also unambiguous.
+            local guiding=nil; local ambiguous=false
+            local group=groupByName(entry.launcherGroup)
+            if group then
+              local ok,units=pcall(function() return group:getUnits() end)
+              if ok then
+                for _,u in ipairs(units) do
+                  local profile=safeExists(u) and vrJam.profile(u)
+                  if profile and profile.effects and (profile.role=="FIRE_CONTROL" or profile.role=="MULTIFUNCTION") then
+                    local observed,on,interest=pcall(function() return u:getRadar() end)
+                    local matched=false
+                    if observed and on and interest then
+                      pcall(function() matched=interest:getName()==protected:getName() end)
+                    end
+                    if observed and on and u:getName()==entry.launcher and tostring(u:getID())==entry.launcherId then matched=true end
+                    if matched then if guiding then ambiguous=true else guiding=u end end
+                  end
+                end
+              end
+            end
+            if guiding and not ambiguous then
+              local readyButBusy=false
+              for _,pod in ipairs(st.jammingPods) do
+                if pod.role=="PROTECT" and pod.mode=="DECEPTION" then
+                  local t=vrJam.score(now,jammer,st,pod,guiding,1,false)
+                  if t and t.ready then
+                    local slot
+                    for i=1,pod.capacity do
+                      if now>=(pod.busy[i] or 0) then slot=i; break end
+                    end
+                    if not slot then readyButBusy=true end
+                    if slot then
+                      pod.busy[slot]=now+10
+                      entry.def[st.unitName]={resolved=true,pod=pod.id,success=_rand()<t.score}
+                      if entry.def[st.unitName].success then
+                        -- No explosion: a cosmetic blast can damage nearby units.
+                        local destroyed=pcall(function() m:destroy() end)
+                        if destroyed then AEA.trackedMissiles[id]=nil end
+                        msgToUnit(jammer,"[AEA] DECEPTION: missile defeat command",4)
+                      end
+                      break
+                    end
+                  end
+                end
+              end
+              if readyButBusy and not entry.def[st.unitName] then entry.def[st.unitName]={resolved=true,success=false} end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+function vrJam.releasePod(st,id,now)
+  for _,ts in pairs(AEA.targets) do
+    if ts.ownsEmission and ts.jammer==st.unitName and ts.podId==id then releaseJam(ts,now,0) end
+  end
+end
+function vrJam.heat(now,jammer,st)
+  computeAllocation(st)
+  local hottest,allCooling,nextReady=0,#st.jammingPods>0,math.huge
+  for _,pod in ipairs(st.jammingPods) do
+    local cooling=now<(pod.coolingUntil or 0)
+    local active=st.xmit and not cooling
+    local power=pod.mode=="DECEPTION" and "NORM" or pod.power
+    local cap=active and (power=="LOW" and 60 or power=="NORM" and 85 or 100) or 100
+    local rate=active and (pod.mode=="DECEPTION" and .08 or power=="LOW" and .10 or power=="HIGH" and .30 or .20) or -.30
+    local dt=st._lastPodHeat and math.max(0,math.min(2,now-st._lastPodHeat)) or .5
+    pod.heat=pod.heat or 0
+    if pod.heat>cap then pod.heat=math.max(cap,pod.heat-.3*dt)
+    else pod.heat=clamp(pod.heat+rate*dt,0,cap) end
+    if active and pod.heat>=100 then
+      pod.coolingUntil=now+120; pod.analysisTracks={}; pod.busy={}; cooling=true
+      vrJam.releasePod(st,pod.id,now)
+      msgToUnit(jammer,"[AEA] "..pod.id.." OVERHEAT - COOLING 120s",5)
+    end
+    hottest=math.max(hottest,pod.heat)
+    if not cooling then allCooling=false else nextReady=math.min(nextReady,pod.coolingUntil) end
+  end
+  st._lastPodHeat=now; st.heat=hottest; st.lockoutUntil=allCooling and nextReady or 0
+  if allCooling then st.xmit=false end
+end
+function vrJam.command(st,action,value,now)
+  vrJam.ensure(st)
+  local id,setting=value:match("^(P[369]):([A-Z%d_]+)$")
+  if not id then return false,"Invalid pod setting" end
+  for _,pod in ipairs(st.jammingPods) do
+    if pod.id==id then
+      local changed=false
+      if action=="pod_mode" and (setting=="BARRAGE" or setting=="DECEPTION") then
+        if setting=="BARRAGE" and pod.role=="PROTECT" then return false,"PROTECT requires DECEPTION" end
+        pod.mode=setting; changed=true
+      elseif action=="pod_role" and (setting=="ATTACK" or setting=="PROTECT") then
+        if setting=="PROTECT" and pod.mode~="DECEPTION" then return false,"PROTECT requires DECEPTION" end
+        pod.role=setting; changed=true
+      elseif action=="pod_band" and vrJam.supports(pod,setting) then pod.band=setting; changed=true
+      elseif action=="pod_power" and pod.mode=="BARRAGE" and (setting=="LOW" or setting=="NORM" or setting=="HIGH") then pod.power=setting
+      elseif action=="pod_type" and st.loadoutSource=="MANUAL" and pod.type~="ALQ249_MID" and (setting=="ALQ99_LOW" or setting=="ALQ99_HIGH") then
+        pod.type=setting; pod.band=setting=="ALQ99_LOW" and "L_S" or "X"; st.menusBuilt=false; changed=true
+      else return false,"Unsupported pod setting" end
+      if changed then
+        pod.analysisTracks={}; vrJam.releasePod(st,id,now)
+        if action=="pod_mode" or action=="pod_role" then st.jamPreset="CUSTOM"; st._appliedPreset="CUSTOM" end
+      end
+      computeAllocation(st)
+      return true,"Applied "..id
+    end
+  end
+  return false,"Pod no longer installed"
+end
+function vrJam.report(st)
+  computeAllocation(st)
+  local out={}
+  for _,pod in ipairs(st.jammingPods) do
+    out[#out+1]={id=pod.id,type=pod.type,band=pod.band,mode=pod.mode,role=pod.role,power=pod.power,
+      heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=pod.used or 0,state=pod.state or "IDLE",analysis=pod.analysis or 0}
+  end
+  return out
 end
 
 local function ensureJammerState(unit)
@@ -1558,6 +1942,7 @@ local function ensureJammerState(unit)
       existing.xmit=false
       existing.assigned={}
       existing.jammedSams={}
+      existing.jammingPods=nil; existing._appliedPreset=nil; existing.esm=nil
       manualClearTargets(existing)
     end
     existing.pilot=pilot; existing.unitId=id
@@ -1605,6 +1990,7 @@ local function buildMenusForUnit(unit,st)
   local sub=function(title,parent) return missionCommands.addSubMenuForGroup(gid,title,parent) end
   local cmd=function(title,parent,fn) return missionCommands.addCommandForGroup(gid,title,parent,fn) end
 
+  if st.rootMenu then pcall(missionCommands.removeItemForGroup,gid,st.rootMenu) end
   local root=sub("AEA MENU")
   st.rootMenu=root
   if vrEsmMenu then vrEsmMenu(unit,st,root) end
@@ -1625,6 +2011,8 @@ local function buildMenusForUnit(unit,st)
   cmd("OFF",xmit,function()
     st.xmit=false
     st.jammedSams={}
+    releaseOwnedExcept(st.unitName,nil,timer.getTime())
+    st.assigned={}
     msgToUnit(unit,"[AEA] OFF",4)
   end)
 
@@ -1722,24 +2110,32 @@ local function buildMenusForUnit(unit,st)
     end)
   end
 
-  -- POWER
-  local pwr=sub("POWER",adv)
-  for _,p in ipairs({"LOW","NORM","HIGH"}) do
-    cmd(p,pwr,function()
-      st.power=p
-      msgToUnit(unit,"[AEA] POWER: "..p,3)
-      pushStatus(st,unit,true)
-    end)
-  end
-
-  -- BAND
-  local band=sub("BAND",adv)
-  for _,b in ipairs({"BOTH","S-BAND","X-BAND"}) do
-    cmd(b,band,function()
-      st.band=b
-      msgToUnit(unit,"[AEA] BAND: "..b,3)
-      pushStatus(st,unit,true)
-    end)
+  -- Pod controls use station identity; callbacks revalidate rearm/jettison.
+  local podsMenu=sub("PODS",adv)
+  for _,entry in ipairs(st.jammingPods or {}) do
+    local podId=entry.id
+    local menu=sub(podId.." "..entry.type,podsMenu)
+    local function option(title,parent,action,value)
+      cmd(title,parent,function()
+        refreshJammerLoadout(unit,st)
+        local ok,message=vrJam.command(st,action,podId..":"..value,timer.getTime())
+        msgToUnit(unit,"[AEA] "..message,4)
+      end)
+    end
+    local mode=sub("MODE",menu)
+    for _,value in ipairs({"BARRAGE","DECEPTION"}) do option(value,mode,"pod_mode",value) end
+    local role=sub("ROLE",menu)
+    for _,value in ipairs({"ATTACK","PROTECT"}) do option(value,role,"pod_role",value) end
+    local power=sub("BARRAGE POWER",menu)
+    for _,value in ipairs({"LOW","NORM","HIGH"}) do option(value,power,"pod_power",value) end
+    local band=sub("BAND",menu)
+    for _,value in ipairs({"VHF_UHF","L_S","C","X","KU"}) do
+      if vrJam.supports(entry,value) then option(value,band,"pod_band",value) end
+    end
+    if st.loadoutSource=="MANUAL" and entry.type~="ALQ249_MID" then
+      local kind=sub("SIMULATED ALQ-99",menu)
+      for _,value in ipairs({"ALQ99_LOW","ALQ99_HIGH"}) do option(value,kind,"pod_type",value) end
+    end
   end
 
   -- OFFENSIVE BIAS (st.dir)
@@ -1786,6 +2182,8 @@ local function buildMenusForUnit(unit,st)
     st.targetingMode=DEFAULTS.targetingMode
     if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
+    st._appliedPreset=nil
+    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM"; pod.analysisTracks={} end
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
     st.rwrMode=DEFAULTS.rwrMode
@@ -1896,7 +2294,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.18"
+local VR_MISSION_VERSION = "1.19"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2795,6 +3193,7 @@ function vrTracks.summary(track,now)
   if not track.positionReady then result.northM=nil; result.eastM=nil; result.ellipse=nil end
   return result
 end
+if vrJam then vrJam.trackSummary=vrTracks.summary end
 if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrTracks.service,nil,timer.getTime()+2) end
 
 function vrEsm.text(value,limit)
@@ -3282,12 +3681,17 @@ local function vrCommand(playerName,action,value,slotUnit)
       elevationFt=math.floor(point.y/0.3048+0.5),unit=st.unitName,unitId=unitId,rangeNm=estimatedRange,
       coordinateSource="ESM_ESTIMATE",trackId=estimate.id,trackQuality=estimate.quality,observationAge=estimate.age,
       missionVersion=VR_MISSION_VERSION})
+  elseif action:match("^pod_") then
+    local ok,message=vrJam.command(st,action,value,now)
+    return vrResult(ok,message)
   elseif action=="xmit" and value=="ON" then
     if st.lockoutUntil and now<st.lockoutUntil then return vrResult(false,"Jammer cooling down") end
     st.xmit=true
   elseif action=="xmit" and value=="OFF" then
     st.xmit=false
     st.jammedSams={}
+    releaseOwnedExcept(st.unitName,nil,now)
+    st.assigned={}
   elseif action=="targeting" and (value=="AUTO" or value=="MANUAL") then
     st.targetingMode=value
     st.nextManualMenuRefresh=0
@@ -3313,9 +3717,9 @@ local function vrCommand(playerName,action,value,slotUnit)
     st.loadout=value
     st.nextManualMenuRefresh=0
   elseif action=="power" and (value=="LOW" or value=="NORM" or value=="HIGH") then
-    st.power=value
+    return vrResult(false,"Use per-pod barrage power controls")
   elseif action=="band" and (value=="BOTH" or value=="S-BAND" or value=="X-BAND") then
-    st.band=value
+    return vrResult(false,"Use a supported per-pod band")
   elseif action=="offensive_bias" and (value=="AUTO" or value=="FORWARD" or value=="LEFT" or value=="RIGHT" or value=="AFT") then
     st.dir=value
   elseif action=="defensive_sector" and (value=="ANY" or value=="FORWARD" or value=="LEFT" or value=="RIGHT" or value=="AFT") then
@@ -3340,6 +3744,8 @@ local function vrCommand(playerName,action,value,slotUnit)
     st.targetingMode=DEFAULTS.targetingMode
     if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
+    st._appliedPreset=nil
+    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM"; pod.analysisTracks={} end
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
     st.rwrMode=DEFAULTS.rwrMode
@@ -3481,7 +3887,8 @@ local function vrStatus(playerName,slotUnit)
     esmTrackVersion=1,esmSettingsVersion=4,esm=vrEsm.report(unit,st,timer.getTime()),
     targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
-    jammingModel="RADAR_EMISSION",jammingModelVersion=1,
+    jammingModel="TRACK_POD",jammingModelVersion=2,
+    jammingVersion=1,jammingPods=vrJam.report(st),barrageMinQuality=vrJam.barrageMinQuality,
     ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
     coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
@@ -3492,8 +3899,9 @@ local function vrStatus(playerName,slotUnit)
     messages=st.messages,displayMode=st.displayMode,rwrMode=st.rwrMode,
     heat=st.heat or 0,lockoutSeconds=math.max(0,(st.lockoutUntil or 0)-timer.getTime()),
     offPods=st._offPods or 0,defPods=st._defPods or 0,pods=st._pods or 0,
-    jammedSams=st.jammedSams or {},targets={},
+    jammedSams={},targets={},
   }
+  for _,report in ipairs(st.jammedSams or {}) do status.jammedSams[#status.jammedSams+1]=report end
   local targetMap=vrUiTargets(unit,st)
   status.targetLabels={}
   for _,name in ipairs(st.manualOrder or {}) do
@@ -3526,11 +3934,61 @@ local function vrStatus(playerName,slotUnit)
   if #vrJson(status)>3800 then
     status.targets={}; status.targetLabels={}; status.omittedTargets=status.targetTotal
   end
-  while #vrJson(status)>3800 and #status.esm.options>0 do
-    table.remove(status.esm.options); status.esm.optionsOmitted=(status.esm.optionsOmitted or 0)+1
+  -- Keep authoritative selections and pod controls even with 256-byte editor
+  -- names. Jam text is optional presentation; never let it break STATUS.
+  while #vrJson(status)>3800 and #status.jammedSams>0 do
+    table.remove(status.jammedSams)
+    status.jamReportsOmitted=(status.jamReportsOmitted or 0)+1
+  end
+  -- Raw type names duplicate the bounded option labels/family IDs and are
+  -- unused by current controls. Preserve every paged choice before trimming.
+  if #vrJson(status)>3800 then
+    for _,option in ipairs(status.esm.options) do option.typeName=nil end
+  end
+  if #vrJson(status)>3800 then
+    for i,label in ipairs(status.esm.watch or {}) do status.esm.watch[i]=vrEsm.text(label,16) end
+    for i=1,2 do
+      if status.esm['focusLabel'..i]=='Select emitter' then status.esm['focusLabel'..i]=nil end
+    end
+    status.esm.fixMode=nil; status.esm.assist=nil
+    local focus=status.esm.focus
+    if focus then
+      for _,key in ipairs({'latitude','longitude','headingDeg'}) do
+        if type(focus[key])=='number' then focus[key]=math.floor(focus[key]*1e6+.5)/1e6 end
+      end
+    end
   end
   while #vrJson(status)>3800 and #(status.esm.events or {})>0 do
     table.remove(status.esm.events); status.esm.eventsOmitted=(status.esm.eventsOmitted or 0)+1
+  end
+  if #vrJson(status)>3800 then
+    for _,option in ipairs(status.esm.options) do option.label=vrEsm.text(option.label,16) end
+  end
+  while #vrJson(status)>3800 and #status.esm.options>0 do
+    table.remove(status.esm.options); status.esm.optionsOmitted=(status.esm.optionsOmitted or 0)+1
+  end
+  -- Extreme legal mission names can fill most of the reply with selections.
+  -- Keep active jobs/settings, but disclose omitted advisory detail explicitly.
+  if #vrJson(status)>3800 then
+    status.esm.focus=nil; status.esm.completedFix=nil; status.esm.watch={}
+    status.esm.detailOmitted=true
+  end
+  if #vrJson(status)>3800 then
+    status.loadoutMessage=nil; status.esm.testReceiver=nil
+    for _,job in ipairs(status.esm.tdoaSlots or {}) do job.label=vrEsm.text(job.label,16); job.sharedBy=nil end
+  end
+  if #vrJson(status)>3800 then
+    -- Legacy global presentation fields duplicate the per-pod model.
+    status.power=nil; status.band=nil; status.messages=nil; status.displayMode=nil; status.rwrMode=nil
+    status.esm.available=nil; status.esm.revisit=nil; status.esm.workload=nil; status.esm.eventEpoch=nil
+    status.esm.eventLast=nil; status.esm.eventTotal=nil; status.esm.missionTime=nil
+    status.esm.notification=nil; status.esm.detailOmitted=true
+  end
+  if #vrJson(status)>3800 then
+    -- Pathological but legal editor/pilot names must still yield a bounded,
+    -- explicit failure rather than a transport timeout. F10 remains available.
+    return vrJson({ready=false,xmit=st.xmit==true,missionVersion=VR_MISSION_VERSION,
+      message="EW status exceeds capacity; use F10 to clear selections or shorten mission names"})
   end
   return vrJson(status)
 end

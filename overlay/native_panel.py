@@ -49,6 +49,42 @@ VALUES = {
     "esm_auto_release": {"OFF", "ON"}, "esm_events": set("012345678"),
 }
 
+POD_VALUES = {
+    "pod_mode": {"BARRAGE", "DECEPTION"}, "pod_role": {"ATTACK", "PROTECT"},
+    "pod_band": {"VHF_UHF", "L_S", "C", "X", "KU"},
+    "pod_power": {"LOW", "NORM", "HIGH"}, "pod_type": {"ALQ99_LOW", "ALQ99_HIGH"},
+}
+POD_BANDS = {
+    "ALQ99_LOW": {"VHF_UHF", "L_S"}, "ALQ99_HIGH": {"C", "X", "KU"},
+    "ALQ249_MID": {"L_S", "C", "X"},
+}
+
+
+def valid_pod_action(status, action, value):
+    """Validate a setting against the latest authoritative pod snapshot."""
+    if status.get("jammingVersion") != 1 or status.get("jammingTransportVersion") != 1:
+        return False
+    pod_id, sep, choice = value.partition(":")
+    if sep != ":" or choice not in POD_VALUES[action] or len(pod_id) != 2 or pod_id[0] != "P" or pod_id[1] not in "123456789":
+        return False
+    pods = status.get("jammingPods", [])
+    if not isinstance(pods, list):
+        return False
+    pod = next((p for p in pods if isinstance(p, dict) and p.get("id") == pod_id), None)
+    if pod is None:
+        return False
+    if action == "pod_band":
+        return choice in POD_BANDS.get(pod.get("type"), set())
+    if action == "pod_power":
+        return pod.get("mode") == "BARRAGE"
+    if action == "pod_role":
+        return choice != "PROTECT" or pod.get("mode") == "DECEPTION"
+    if action == "pod_mode":
+        return choice != "BARRAGE" or pod.get("role") != "PROTECT"
+    if action == "pod_type":
+        return status.get("loadoutSource") == "MANUAL" and pod.get("type") in {"ALQ99_LOW", "ALQ99_HIGH"}
+    return True
+
 
 class NativePanelRelay:
     PORT = 44324
@@ -312,6 +348,8 @@ class NativePanelRelay:
                         valid = value in VALUES.get(action, set()) or (
                             action == "target" and self.status.get("targetingMode") == "MANUAL"
                             and any(t.get("name") == value for t in self.targets))
+                        if action in POD_VALUES:
+                            valid = valid_pod_action(self.status, action, value)
                         if action in {"esm_focus", "esm_focus1", "esm_focus2", "esm_tdoa1", "esm_tdoa2"}:
                             esm = self.status.get("esm", {})
                             choices = esm.get("options", []) if isinstance(esm, dict) else []

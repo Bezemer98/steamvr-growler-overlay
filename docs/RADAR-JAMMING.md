@@ -1,5 +1,10 @@
 # Individual radar jamming
 
+This document records the earlier radar-control delivery. On the `new-jamming`
+branch, see [per-pod jamming](NEW-JAMMING.md) for current allocation, quality,
+analysis, heat and defensive behaviour. The unit-control limitations below
+continue to apply.
+
 The `codex/radar-based-jamming` branch replaces offensive battery-wide ROE
 suppression with radar-unit emission control. In a battery containing Flap Lid,
 Clam Shell and Big Bird, each radar is a separate pick. One offensive channel

@@ -42,6 +42,15 @@ jamming, heat, missile logic or cockpit transfer eligibility.
 
 ## Gameplay compatibility
 
+On `new-jamming`, adapter 1.19 replaces the legacy global attack/defence model
+with per-pod barrage and analysed deception. The existing server ESM tracker
+provides authoritative quality and freshness. A bounded allocator maps the
+pilot's radar selections onto compatible pod channels, with per-pod thermal
+state and explicit ATTACK/PROTECT roles. Effect application remains unit-scoped
+emission control. See [new jamming](NEW-JAMMING.md) for simulation assumptions
+and pending live acceptance; the compatibility notes below describe the earlier
+radar-control delivery.
+
 - Existing F10 controls remain available and affect the same per-aircraft state as the VR panel.
 - UI changes alone do not change gameplay. The radar jamming revision changes offensive target identity and effect application; it retains the existing numeric scoring, heat, loadout and defensive missile model.
 - The control interface is per pilot and follows the pilot's currently occupied Growler unit.
