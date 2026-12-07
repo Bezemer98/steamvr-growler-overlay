@@ -9,7 +9,7 @@ from overlay.worker import NetworkWorker
 from tests.dcs_hook_fixture import DcsHookFixture
 
 
-class WorkerBatchTests(unittest.TestCase):
+class WorkerTransferTests(unittest.TestCase):
     def test_slow_hsd_queries_do_not_starve_status_or_optional_streams(self):
         clock=[100.0]; status_times=[]; kinds=[]
         class Worker(NetworkWorker):
@@ -40,7 +40,7 @@ class WorkerBatchTests(unittest.TestCase):
         self.assertGreater(len(status_times),5)
         self.assertLess(max(b-a for a,b in zip(status_times,status_times[1:])),4.0)
 
-    def run_batch(self, interval, setup_manual=False):
+    def run_transfer(self, interval, setup_manual=False):
         hook = DcsHookFixture()
         g = hook.globals
         g.players[2].slot = 123
@@ -85,14 +85,14 @@ class WorkerBatchTests(unittest.TestCase):
         class Worker(NetworkWorker):
             def msleep(self, milliseconds):
                 clock[0]+=milliseconds/1000
-                if clock[0]>110: raise AssertionError('Worker batch did not finish')
+                if clock[0]>110: raise AssertionError('Worker transfer did not finish')
 
         worker=Worker(None)
         worker.COMMAND_INTERVAL=interval
         jet=JetTransfer(worker,'a'*64)
         def launch():
             uploaded.extend(jet.records)
-            jet.fail('Batch staged')
+            jet.fail('Waypoint staged')
             worker._stopping=True
         jet._launch=launch
         def snapshot(name,data):
@@ -109,23 +109,21 @@ class WorkerBatchTests(unittest.TestCase):
         return requests,uploaded,jet
 
     def test_unpaced_setup_reproduces_real_hook_rate_limit(self):
-        requests,uploaded,jet=self.run_batch(0.0,setup_manual=True)
+        requests,uploaded,jet=self.run_transfer(0.0,setup_manual=True)
         self.assertFalse(uploaded)
         self.assertEqual(len(jet.records),0)
         self.assertEqual(jet.message,'Rate limited')
 
     def test_one_waypoint_passes_existing_hook_limiter_without_retries(self):
-        requests,uploaded,jet=self.run_batch(NetworkWorker.COMMAND_INTERVAL)
+        requests,uploaded,jet=self.run_transfer(NetworkWorker.COMMAND_INTERVAL)
         commands=[entry for entry in requests if entry[1]=='SET']
         self.assertEqual([entry[3] for entry in commands],['Site 0'])
-        self.assertTrue(all(b[0]-a[0]>=.15 for a,b in zip(commands,commands[1:])))
         self.assertEqual([p['slot'] for p in uploaded],[51])
         self.assertEqual([p['playerName'] for p in uploaded],['Alpha'])
         self.assertGreaterEqual(sum(entry[1]=='STATUS' for entry in requests),1)
-        self.assertLess(commands[-1][0]-commands[0][0],4)
 
     def test_manual_setup_and_waypoint_snapshots_share_the_same_command_spacing(self):
-        requests,uploaded,jet=self.run_batch(NetworkWorker.COMMAND_INTERVAL,setup_manual=True)
+        requests,uploaded,jet=self.run_transfer(NetworkWorker.COMMAND_INTERVAL,setup_manual=True)
         commands=[entry for entry in requests if entry[1]=='SET']
         self.assertEqual([(entry[2],entry[3]) for entry in commands],
                          [('targeting','MANUAL')]+[('waypoint','Site 0')])

@@ -277,6 +277,10 @@ if ($global:registered.TaskName -ne 'Growler-DCS-Client' -or $global:started -ne
             scripts.mkdir(parents=True)
             existing=b"-- user exporters\r\ndofile('SRS.lua')\r\ndofile('DCSDTC.lua')\r\n"
             (scripts/'Export.lua').write_bytes(existing)
+            hooks=scripts/'Hooks'
+            hooks.mkdir()
+            (hooks/'Growler_VR_MouseGate.lua').write_bytes(b'old mouse-disabling hook')
+            (hooks/'SRS.lua').write_text('unrelated hook')
             config=folder/'relay-config'
             wrapper=folder/'install.ps1'
             wrapper.write_text('''param($Installer,$Profile,$RelayConfig)
@@ -291,6 +295,11 @@ exit $LASTEXITCODE
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             install()
             after=(scripts/'Export.lua').read_bytes()
+            self.assertFalse((hooks/'Growler_VR_MouseGate.lua').exists())
+            gate_backups=list((scripts/'GrowlerVRBackups').glob('*.Growler_VR_MouseGate.lua'))
+            self.assertEqual(len(gate_backups),1)
+            self.assertEqual(gate_backups[0].read_bytes(),b'old mouse-disabling hook')
+            self.assertEqual((hooks/'SRS.lua').read_text(),'unrelated hook')
             self.assertTrue(after.startswith(existing))
             self.assertEqual(after.count(b'-- BEGIN GROWLER WAYPOINT EXPORT'),1)
             panel=scripts/'GrowlerNativePanel'
@@ -311,7 +320,6 @@ exit $LASTEXITCODE
             for name in ('growler-task.ps1', 'uninstall-native-panel.ps1'):
                 shutil.copyfile(root / 'scripts' / name, uninstall_scripts / name)
             (folder / 'config').mkdir()
-            (scripts / 'Hooks/SRS.lua').write_text('unrelated hook')
             (profile / 'options.lua').write_text('user options')
             (scripts / 'Hooks/Growler_EWSessionProbe.lua').touch()
             runtime = folder / 'app/Growler/native-venv312'

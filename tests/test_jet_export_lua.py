@@ -157,15 +157,12 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertEqual(presses[-1][3],0)
 
     def test_invalid_data_cannot_start_a_cockpit_write(self):
-        for points,extra in [([],{}),([self.point(slot=50)],{}),([self.point(slot=59)],{}),
-                             ([self.point(slot=58),self.point(slot=59)],{}),([self.point(latitude=91)],{}),
+        for points,extra in [([],{}),([self.point(slot=50)],{}),([self.point(latitude=91)],{}),
                              ([self.point(unitName=None)],{}),([self.point(unitName='')],{}),
                              ([self.point(unitName='x'*257)],{}),
                              ([self.point(playerName=False)],{}),([self.point(playerName='')],{}),
                              ([self.point(playerName='x'*257)],{}),
-                             ([self.point(playerName='Pilot Alpha'),self.point(slot=52,playerName='Pilot Bravo')],{}),
-                             ([self.point(),self.point(slot=52,unitName='Other Hornet')],{}),
-                             ([self.point(),self.point(slot=53)],{}),([self.point(label="os.execute('x')")],{}),
+                             ([self.point(label="os.execute('x')")],{}),
                              ([self.point()],{'token':'wrong'})]:
             self.submit(points,**extra)
             self.tick(2)
@@ -180,7 +177,7 @@ class BundledJetExportTests(upload_tests.JetUploadLuaTests):
         self.assertIn('update client files and restart the relay',self.last_message())
 
     def test_bullseye_waypoint_cannot_be_written_even_by_direct_upload(self):
-        self.submit([self.point(slot=58),self.point(slot=59)])
+        self.submit([self.point(slot=59)])
         self.tick(10)
         self.assertEqual(len(self.lua.globals().presses),0)
 

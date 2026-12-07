@@ -1040,7 +1040,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertIsNotNone(self.lua.eval("findButton('SEND 0 TO JET')"))
         self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
 
-    def test_jet_slot_selector_wraps_at_58_and_caps_batch_before_bullseye(self):
+    def test_jet_slot_selector_wraps_at_58_and_replaces_the_single_selection(self):
         self.update(status={'waypointExport':True},targets=[{'name':'A'},{'name':'B'}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SEND TO JET').click()")
         for slot in range(51,59):

@@ -86,8 +86,8 @@ class JetTransferTests(unittest.TestCase):
                 self.assertIn(expected,self.jet.message)
                 self.assertNotIn('outside transfer limits',self.jet.message)
 
-    def test_capacity_duplicates_and_non_string_selection_are_rejected(self):
-        for names,start in [(['A'],59),(['A','B'],58),([str(i) for i in range(9)],51),(['A','A'],51),([{}],51),([],51),(['A'],True),(['A'],50)]:
+    def test_invalid_selection_and_waypoint_slot_are_rejected(self):
+        for names,start in [(['A'],59),([{}],51),([],51),(['A'],True),(['A'],50)]:
             self.assertFalse(self.jet.start(names,start,'Hornet',100))
         self.worker.submit.assert_not_called()
 
