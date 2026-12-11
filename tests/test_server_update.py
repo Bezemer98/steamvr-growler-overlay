@@ -77,7 +77,7 @@ function global:Get-ItemProperty {}
         result=self.run_update()
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('MISSION ACTION REQUIRED',result.stdout)
-        self.assertIn('Installed mission adapter source: v1.19',result.stdout)
+        self.assertIn('Installed mission adapter source: v1.20',result.stdout)
         self.assertEqual((self.profile/'Scripts/Hooks/Growler_AEA_Hook.lua').read_bytes(),
                          (self.root/'dcs/Growler_AEA_Hook.lua').read_bytes())
         backups=list((self.profile/'Scripts/GrowlerBackups').glob('*/Growler_AEA_Hook.lua'))
@@ -132,7 +132,7 @@ function global:Get-ItemProperty {}
     def test_integrated_script_can_be_updated_again_after_gameplay_changes(self):
         mission=self.folder/'Already updated.miz'
         current=(self.root/'dcs/Growler_AEA_Script.lua').read_bytes()
-        previous=current.replace(b'local VR_MISSION_VERSION = "1.19"',
+        previous=current.replace(b'local VR_MISSION_VERSION = "1.20"',
                                  b'local VR_MISSION_VERSION = "1.0"')
         with ZipFile(mission,'w') as archive:
             archive.writestr('l10n/DEFAULT/Growler_AEA_Script.lua',previous)

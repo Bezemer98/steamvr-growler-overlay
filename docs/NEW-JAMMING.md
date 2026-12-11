@@ -9,10 +9,26 @@ not the current implementation checklist.
 
 ## Pod controls
 
-Use OPERATE to select a pod, then its mode, role, supported band and barrage
-power. Select radar targets through the existing EMITTERS/HSD workflow. The
-server allocates that selection across compatible ATTACK pods. Two barrage
-targets on one pod share its power. Unsupported bands are disabled.
+OPERATE shows one card per carried pod, with two or three columns as needed.
+Each card contains its mode, role, supported band, barrage power, heat and actual
+channel assignments. Click an ATTACK target channel to open its temporary
+target picker, then choose a compatible fresh ESM track or CLEAR CHANNEL. The
+list closes after sending one command; the card changes only when the server
+confirms the new assignment. There is no permanent emitter list beneath the cards.
+
+Each explicit selection binds that pod/channel to the current receiver track
+and radar runtime identity. Replacing/clearing a channel releases only its old
+effect; other channels retain their assignments. Duplicate ATTACK assignments
+within an aircraft are rejected. Capacity loss, replacement pods and receiver
+changes cannot silently move an explicit assignment to another channel.
+Two barrage targets on one pod still share its power. Unsupported bands are disabled.
+
+EMITTERS/HSD and F10 global manual picks remain compatible: they fill unreserved
+channels through the existing allocator. Removing a pick or clearing all picks
+also clears matching explicit bindings. F10's refreshed manual-target menu adds
+per-pod channel submenus with up to eight current compatible choices and CLEAR.
+PROTECT channels show the radar being automatically prepared and remain read-only.
+Switch to DECEPTION before selecting PROTECT on the role control.
 
 | Simulated pod | Bands | Barrage / deception channels |
 | --- | --- | --- |
@@ -76,7 +92,11 @@ with mission/IADS scripts until coexistence is validated.
 
 ## Validation and deployment
 
-Source work uses Lua 5.1 fixtures and the normal Python suite. Generated
+Source work uses Lua 5.1 fixtures and the normal Python suite. Current generated
+[two/three-pod card previews](../screenshots/pod-channel-cards/README.md) include
+channel popovers, stale/lost data, missing capabilities and minimum sizes.
+See [card validation](evidence/pod-channel-cards-2026-12-11.md).
+The earlier generated
 [EW panel previews](../screenshots/new-jamming/README.md) are Qt layout evidence,
 not live DCS screenshots or headset tests. See the
 [preview record](evidence/new-jamming-preview-2026-12-07.md).
@@ -86,7 +106,7 @@ build. Before testing, commit/push the intended branch, then check local changes
 on every PC and pull with `git pull --ff-only`. Record the same revision on each
 machine. With a coordinated closed-DCS test window, run the existing server and
 client installers against an explicit test mission/profile. Verify mission
-adapter 1.19 and matching hook capabilities in the running mission's logs/STATUS.
+adapter 1.20 and matching hook capabilities in the running mission's logs/STATUS.
 Use the installer's previous mission/hook backups for rollback and reload to
 verify the restored version.
 

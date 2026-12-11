@@ -145,6 +145,10 @@ local actionValues = {
   esm_alerts="OFF FOCUSED ALL",esm_sound="OFF ON",esm_auto_release="OFF ON",
 }
 local function validAction(action, value)
+  if action=="pod_target" then
+    local id,slot,track=value:match("^(P[369]):([12]):([A-Z%d]+)$")
+    return #value<=24 and id~=nil and (track=="NONE" or track:match("^T%d+$")~=nil)
+  end
   local podValues={pod_mode="BARRAGE DECEPTION",pod_role="ATTACK PROTECT",
     pod_band="VHF_UHF L_S C X KU",pod_power="LOW NORM HIGH",pod_type="ALQ99_LOW ALQ99_HIGH"}
   if podValues[action] then
@@ -215,7 +219,7 @@ local function dispatchRequest(client, state, fields, now)
 
   if kind == "STATUS" and #fields == 3 then
     -- Advertise the limit enforced by this hook, even with an older mission adapter.
-    local prefix = '{"jammingTransportVersion":1,"esmSettingsTransportVersion":4,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
+    local prefix = '{"podAssignmentTransportVersion":1,"jammingTransportVersion":1,"esmSettingsTransportVersion":4,"targetPagingTransportVersion":1,"tacticalIntervalMs":' .. math.floor(MAP_INTERVAL * 1000) .. ','
     prefix = prefix .. '"commandContext":"' .. context .. '",'
     expression = "(function() local status = GROWLER_AEA_VR_API.status(" .. escapedPlayer
       .. slotArg .. "); return (status:gsub('^{', " .. string.format("%q",prefix) .. ", 1)) end)()"

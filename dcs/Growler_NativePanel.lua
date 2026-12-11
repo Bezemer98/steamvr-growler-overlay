@@ -145,6 +145,7 @@ local function boot()
     end
     if name~='ESM' then esm.popup=nil end
     page = name
+    jamming.popup=nil
     if mapOverlay then mapOverlay:hide() end
     if mapBackground then mapBackground:hide() end
     for _, entry in ipairs(groups) do
@@ -159,6 +160,7 @@ local function boot()
       if entry.esmFocus then visible=visible and (type(state.esm)=='table' and state.esm.task=='FOCUS') end
       if entry.esmPopup then visible=false end
       if entry.jammingNew then visible=visible and state.jammingVersion~=nil end
+      if entry.podPopup then visible=false end
       if entry.jammingLegacy then visible=visible and state.jammingVersion==nil end
       entry.item:setVisible(visible)
     end
@@ -201,6 +203,7 @@ local function boot()
       end
       if renderMap then renderMap() end
       if renderESM then renderESM() end
+      if jamming.render then jamming.render() end
     end)
     resizing = false
     if not ok then error(err) end
@@ -223,6 +226,7 @@ local function boot()
     if ready and not paused and not hsd.jetBusy then
       if action:sub(1,4)=='esm_' and (state.esmSettingsVersion~=4 or state.esmSettingsTransportVersion~=4) then return false end
       if action:sub(1,4)=='esm_' and (state.esm or {}).detailOmitted then return false end
+      if action=='pod_target' and (state.podAssignmentVersion~=1 or state.podAssignmentTransportVersion~=1) then return false end
       if action:sub(1,4)=='pod_' and (state.jammingVersion~=1 or state.jammingTransportVersion~=1) then return false end
       if action=='preset' and state.jammingVersion~=nil and (state.jammingVersion~=1 or state.jammingTransportVersion~=1) then return false end
       if action=='xmit' and value=='ON' and not jamming.canTransmit() then return false end
@@ -313,60 +317,274 @@ local function boot()
       jamming.selected=pods[index].id; jamming.render()
     end
   end
-  jamming.render=function()
-    if not jamming.detail then return end
-    local active=state.jammingVersion~=nil
-    local compatible=state.jammingVersion==1 and state.jammingTransportVersion==1
-    local pod=jamming.selectedPod()
-    for _,entry in ipairs(groups) do
-      if entry.jammingNew or entry.jammingLegacy then
-        entry.item:setVisible(shown and not hsd.jetBusy and entry.page==page and (entry.jammingNew and active or entry.jammingLegacy and not active))
-      end
+  function jamming.place(item,x,y,w,h)
+    local entry=byWidget[item]
+    entry.bounds={x,y,w,h}
+    item:setBounds(math.floor(x*currentScale+.5),math.floor(y*currentScale+.5),math.floor(w*currentScale+.5),math.floor(h*currentScale+.5))
+  end
+  function jamming.identity(pod)
+    return table.concat({tostring(state.missionGeneration),tostring(state.slotId),tostring(state.unit),
+      tostring((state.esm or {}).eventEpoch),pod.id,pod.type,pod.mode,pod.role,pod.band,tostring(pod.capacity)},'|')
+  end
+  function jamming.pod(id)
+    for _,pod in ipairs(state.jammingPods or {}) do if pod.id==id then return pod end end
+  end
+  function jamming.editable()
+    return ready and not paused and not hsd.jetBusy and state.jammingVersion==1 and state.jammingTransportVersion==1
+  end
+  function jamming.open(id,slot)
+    local pod=jamming.pod(id)
+    if not jamming.editable() or not pod or pod.role~='ATTACK' or slot>pod.capacity then return end
+    if state.podAssignmentVersion~=1 or state.podAssignmentTransportVersion~=1 then
+      messageLabel:setText('Update server mission and hook for pod channel assignments.'); return
     end
-    for _,entry in ipairs(jamming.selectors) do
-      local pods=type(state.jammingPods)=='table' and state.jammingPods or {}
-      local candidate=pods[entry.index]
-      entry.item:setText(candidate and (candidate.id..' | '..(jamming.names[candidate.type] or 'UNKNOWN POD')) or 'NO POD')
-      entry.item:setEnabled(ready and compatible and not paused and candidate~=nil)
-      entry.item._growlerPod=candidate and candidate.id or nil
-      style(entry.item,'button',candidate~=nil and candidate.id==jamming.selected)
-      entry.item:setTooltipText(candidate and (candidate.id..' | '..(jamming.names[candidate.type] or 'UNKNOWN POD')..' | '..tostring(candidate.state or 'STANDBY')) or 'No pod installed at this position')
-    end
-    local editable=ready and compatible and not paused and not hsd.jetBusy and pod~=nil
-    for _,entry in ipairs(jamming.controls) do
-      local enabled=editable and jamming.allowed(pod,entry.action,entry.value)
-      entry.item:setEnabled(enabled==true)
-      entry.item._growlerValue=pod and (pod.id..':'..entry.value) or ''
-      style(entry.item,entry.role,pod~=nil and pod[entry.field]==entry.value)
-      if entry.action=='pod_band' then
-        local bands=pod and jamming.bands[pod.type] or {}
-        local index
-        for i,band in ipairs(bands) do if band==entry.value then index=i end end
-        entry.item:setVisible(shown and not hsd.jetBusy and page=='OPERATE' and active and index~=nil)
-        if index then
-          local width=math.floor((620-(#bands-1)*8)/#bands)
-          local bounds=byWidget[entry.item].bounds
-          bounds[1]=20+(index-1)*(width+8); bounds[3]=width
-          entry.item:setBounds(math.floor(bounds[1]*currentScale+0.5),math.floor(bounds[2]*currentScale+0.5),
-            math.floor(bounds[3]*currentScale+0.5),math.floor(bounds[4]*currentScale+0.5))
+    if jamming.pending then return end
+    jamming.popup={pod=id,slot=slot,page=1,identity=jamming.identity(pod)}
+    jamming.render()
+  end
+  function jamming.reason(pod,target,slot)
+    local track=type(target.track)=='table' and target.track or {}
+    if not track.id then return 'NO ESM TRACK' end
+    if not target.jamSupported then return 'UNSUPPORTED' end
+    if target.band~=pod.band then return 'BAND '..(jamming.bandNames[target.band] or 'MISMATCH') end
+    if track.state~='FRESH' or (tonumber(track.age) or 100)>6 then return 'STALE' end
+    if (tonumber(track.quality) or 0)<(pod.mode=='DECEPTION' and 4 or (state.barrageMinQuality or 3)) then return 'QUALITY REQUIRED' end
+    for _,other in ipairs(state.jammingPods or {}) do
+      if other.role=='ATTACK' then
+        for index,ch in ipairs(other.channels or {}) do
+          if ch[1]==track.id and (other.id~=pod.id or index~=slot) then return 'IN '..other.id..' / CH'..index end
         end
       end
     end
-    local reason=not compatible and 'UPDATE SERVER AND CLIENT FOR POD CONTROLS' or not pod and 'NO JAMMER PODS AVAILABLE' or
-      ((jamming.names[pod.type] or 'UNKNOWN POD')..' | '..tostring(pod.state or 'STANDBY'):gsub('_',' '))
-    jamming.detail:setText(reason)
-    local omitted=tonumber(state.jamReportsOmitted) or 0
-    jamming.detail:setTooltipText((pod and string.format('%s | %s | %s | %s | %s',pod.id,pod.type,tostring(pod.role),tostring(pod.mode),tostring(pod.state)) or reason)..
-      (omitted>0 and (' | '..omitted..' additional radar reports exceed reply capacity') or ''))
-    jamming.summary:setText(pod and string.format('%s/%s CHANNELS | ANALYSIS %.0f%% | HEAT %.0f%%',
-      tostring(pod.used or 0),tostring(pod.capacity or 0),tonumber(pod.analysis) or 0,tonumber(pod.heat) or 0)..
-      (omitted>0 and (' | '..omitted..' REPORTS OMITTED') or '') or 'CHANNELS -- | ANALYSIS -- | HEAT --')
-    jamming.powerLabel:setText(pod and pod.mode=='DECEPTION' and 'POWER / DECEPTION USES FIXED OUTPUT' or 'BARRAGE POWER')
-    jamming.bandLabel:setText(pod and jamming.bands[pod.type] and 'SUPPORTED BAND' or 'BAND / NO SUPPORTED POD')
-    jamming.typeLabel:setText(pod and ('SIMULATED POD TYPE | '..pod.id) or 'SIMULATED POD TYPE')
-    jamming.hint:setText('BARRAGE Q'..tostring(state.barrageMinQuality or 3)..'+ | DECEPTION Q4 + ANALYSIS | SELECT TARGETS ON EMITTERS / HSD')
-    jamming.configHint:setText(state.loadoutSource=='MANUAL' and 'Manual simulation: choose installed pods above, then their low/high type here.' or
-      'Detected pod types follow the installed CJS loadout. Select a pod on OPERATE to inspect it.')
+  end
+  function jamming.choose(trackId)
+    local popup=jamming.popup
+    local pod=popup and jamming.pod(popup.pod)
+    if not pod or popup.identity~=jamming.identity(pod) or not jamming.editable() then return end
+    if trackId~='NONE' then
+      local valid=false
+      for _,t in ipairs(targets) do if t.track and t.track.id==trackId and not jamming.reason(pod,t,popup.slot) then valid=true end end
+      if not valid then return end
+    end
+    local value=pod.id..':'..popup.slot..':'..trackId
+    if command('pod_target',value) then
+      jamming.pending={pod=pod.id,slot=popup.slot,track=trackId,time=socket.gettime(),identity=jamming.identity(pod)}
+      jamming.popup=nil
+    end
+    jamming.render()
+  end
+  function jamming.make(kind,text,x,y,w,h,role,popup)
+    local item=widget(kind,text,x,y+72,w,h,'OPERATE',role)
+    byWidget[item].jammingNew=true
+    byWidget[item].podPopup=popup==true
+    return item
+  end
+  function jamming.createCards()
+    jamming.cards={}
+    for i=1,3 do
+      local card={items={},controls={},index=i}; jamming.cards[i]=card
+      local function make(kind,label,role)
+        local w=jamming.make(kind,label,20,140,200,30,role)
+        card.items[#card.items+1]=w; return w
+      end
+      card.bg=make('Button','','button')
+      card.bg._esmLayer=true
+      card.title=make('Static','','compactTitle')
+      card.role=make('Button','','button')
+      card.role:addChangeCallback(function()
+        local pod=jamming.pod(card.id)
+        if pod and jamming.editable() and pod.mode=='DECEPTION' then
+          command('pod_role',pod.id..':'..(pod.role=='ATTACK' and 'PROTECT' or 'ATTACK'))
+        end
+      end)
+      for _,spec in ipairs({{'pod_mode','mode',{'BARRAGE','DECEPTION'}},
+          {'pod_band','band',{'VHF_UHF','L_S','C','X','KU'}},{'pod_power','power',{'LOW','NORM','HIGH'}}}) do
+        for _,value in ipairs(spec[3]) do
+          local action,field,choice=spec[1],spec[2],value
+          local label=action=='pod_band' and jamming.bandNames[value] or value=='NORM' and 'MID' or value
+          local w=make('Button',label,'button')
+          w._growlerAction=action
+          w:addChangeCallback(function()
+            local pod=jamming.pod(card.id)
+            if jamming.editable() and jamming.allowed(pod,action,choice) and not jamming.popup then command(action,pod.id..':'..choice) end
+          end)
+          card.controls[#card.controls+1]={item=w,action=action,field=field,value=choice}
+        end
+      end
+      card.bandLabel=make('Static','BAND','section'); card.powerLabel=make('Static','POWER','section')
+      card.channelsLabel=make('Static','','section'); card.heat=make('Static','','muted')
+      card.channels={}
+      for slot=1,2 do
+        local index=slot
+        local w=make('Button','','button'); card.channels[slot]=w
+        w:addChangeCallback(function() jamming.open(card.id,index) end)
+      end
+    end
+    jamming.notice=jamming.make('Static','',20,132,620,48,'muted')
+    jamming.popupWidgets={}; jamming.popupRows={}
+    local function popup(kind,label,role)
+      local w=jamming.make(kind,label,20,140,306,30,role,true)
+      w._esmLayer=true; jamming.popupWidgets[#jamming.popupWidgets+1]=w; return w
+    end
+    jamming.popupBg=popup('Button','','focus')
+    jamming.popupTitle=popup('Static','','body')
+    jamming.popupClose=popup('Button','X','button')
+    jamming.popupClose:addChangeCallback(function() jamming.popup=nil; jamming.render() end)
+    for i=1,3 do
+      local w=popup('Button','','button'); jamming.popupRows[i]=w
+      w:addChangeCallback(function() if w._growlerTrack and w._growlerEligible then jamming.choose(w._growlerTrack) end end)
+    end
+    jamming.popupPrevious=popup('Button','<','button'); jamming.popupNext=popup('Button','>','button')
+    jamming.popupPage=popup('Static','','muted')
+    jamming.popupPrevious:addChangeCallback(function() if jamming.popup then jamming.popup.page=math.max(1,jamming.popup.page-1); jamming.render() end end)
+    jamming.popupNext:addChangeCallback(function() if jamming.popup then jamming.popup.page=jamming.popup.page+1; jamming.render() end end)
+    jamming.popupClear=popup('Button','CLEAR CHANNEL','button')
+    jamming.popupClear:addChangeCallback(function() jamming.choose('NONE') end)
+  end
+  function jamming.renderPopup()
+    local popup=jamming.popup
+    local pod=popup and jamming.pod(popup.pod)
+    if not jamming.editable() or page~='OPERATE' or not shown or not pod or popup.identity~=jamming.identity(pod) then
+      popup=nil; jamming.popup=nil
+    end
+    for _,w in ipairs(jamming.popupWidgets) do w:setVisible(popup~=nil) end
+    if not popup then return end
+    local choices={}
+    for i,t in ipairs(targets) do if i<=180 then choices[#choices+1]={target=t,reason=jamming.reason(pod,t,popup.slot)} end end
+    table.sort(choices,function(a,b)
+      if (a.reason==nil)~=(b.reason==nil) then return a.reason==nil end
+      return tostring((a.target.track or {}).id or a.target.name)<tostring((b.target.track or {}).id or b.target.name)
+    end)
+    local total=math.max(1,math.ceil(#choices/3)); popup.page=math.max(1,math.min(total,popup.page))
+    local x=20
+    for _,card in ipairs(jamming.cards) do if card.id==pod.id then x=math.min(334,byWidget[card.bg].bounds[1]) end end
+    local y=230
+    jamming.place(jamming.popupBg,x,y,306,300)
+    jamming.place(jamming.popupTitle,x+10,y+8,236,26)
+    jamming.popupTitle:setText(pod.id..' / CH'..popup.slot..' / SELECT TARGET')
+    jamming.place(jamming.popupClose,x+258,y+8,38,26)
+    for i,w in ipairs(jamming.popupRows) do
+      local choice=choices[(popup.page-1)*3+i]
+      jamming.place(w,x+10,y+44+(i-1)*54,286,48)
+      w:setVisible(choice~=nil)
+      if choice then
+        local t=choice.target; local tr=t.track or {}
+        local estimate=tonumber(tr.rangeNm)
+        local detail=choice.reason or ('Q'..tostring(tr.quality or 0)..' / '..(jamming.bandNames[t.band] or '?')..(estimate and string.format(' / EST %.0f NM',estimate) or ''))
+        w:setText(tostring(tr.id or '?')..' / '..tactical.shortName(t.displayName or t.name,24)..'\n'..detail)
+        w._growlerTrack=tr.id; w._growlerEligible=choice.reason==nil
+        w:setEnabled(choice.reason==nil); w:setTooltipText((t.displayName or t.name)..' | '..detail)
+        style(w,'button',false)
+      end
+    end
+    jamming.place(jamming.popupPrevious,x+10,y+214,42,28); jamming.popupPrevious:setEnabled(popup.page>1)
+    jamming.place(jamming.popupPage,x+60,y+214,176,28); jamming.popupPage:setText('PAGE '..popup.page..' / '..total)
+    jamming.place(jamming.popupNext,x+254,y+214,42,28); jamming.popupNext:setEnabled(popup.page<total)
+    jamming.place(jamming.popupClear,x+10,y+254,286,32)
+  end
+  jamming.render=function()
+    if not jamming.cards then return end
+    local active=state.jammingVersion~=nil
+    local pods=type(state.jammingPods)=='table' and state.jammingPods or {}
+    local compatible=state.jammingVersion==1 and state.jammingTransportVersion==1
+    if jamming.pending then
+      local pending=jamming.pending; local pod=jamming.pod(pending.pod)
+      local ch=pod and (pod.channels or {})[pending.slot] or {}
+      if not ready or not pod or pending.identity~=jamming.identity(pod) or socket.gettime()-pending.time>5 or
+          ch[1]==(pending.track=='NONE' and '' or pending.track) then jamming.pending=nil end
+    end
+    for _,card in ipairs(hsd.jamCards) do
+      card.title:setVisible(shown and not hsd.jetBusy and not active)
+      card.status:setVisible(shown and not hsd.jetBusy and not active)
+    end
+    for _,tab in pairs(tabs) do local b=byWidget[tab].bounds; jamming.place(tab,b[1],active and 68 or 94,b[3],b[4]) end
+    -- Retain the existing manual subtype selector on CONFIGURE.
+    for _,entry in ipairs(jamming.selectors) do
+      local pod=pods[entry.index]
+      entry.item:setText(pod and (pod.id..' | '..(jamming.names[pod.type] or pod.type)) or 'NO POD')
+      entry.item:setEnabled(jamming.editable() and pod~=nil)
+      style(entry.item,'button',pod~=nil and pod.id==jamming.selected)
+    end
+    local selected=jamming.selectedPod()
+    for _,entry in ipairs(jamming.controls) do
+      entry.item:setEnabled(jamming.editable() and jamming.allowed(selected,entry.action,entry.value))
+      entry.item._growlerValue=selected and selected.id..':'..entry.value or ''
+      style(entry.item,'button',selected~=nil and selected[entry.field]==entry.value)
+    end
+    jamming.typeLabel:setText(selected and ('SIMULATED POD TYPE | '..selected.id) or 'SIMULATED POD TYPE')
+    jamming.configHint:setText(state.loadoutSource=='MANUAL' and 'Manual simulation: choose installed pods above, then their low/high type here.' or 'Detected pod types follow the installed CJS loadout.')
+    local visible=shown and page=='OPERATE' and active and not hsd.jetBusy
+    local narrow=#pods>=3
+    for i,card in ipairs(jamming.cards) do
+      local pod=pods[i]; card.id=pod and pod.id
+      for _,w in ipairs(card.items) do w:setVisible(visible and pod~=nil) end
+      if pod then
+        local width=narrow and 200 or #pods==1 and 620 or 306
+        local x=20+(i-1)*(width+8); local inner=width-24
+        jamming.place(card.bg,x,118,width,narrow and 510 or 410)
+        jamming.place(card.title,x+10,128,inner,24); card.title:setText(pod.id..' / '..(jamming.names[pod.type] or pod.type))
+        style(card.title,narrow and 'body' or 'compactTitle',false)
+        jamming.place(card.role,narrow and x+12 or x+width-96,narrow and 164 or 154,narrow and inner or 84,26)
+        card.role:setText(pod.role..' v'); card.role:setEnabled(jamming.editable() and pod.mode=='DECEPTION')
+        card.role:setTooltipText('PROTECT uses automatic DECEPTION channels. Select DECEPTION before changing role.')
+        card.role._growlerAction='pod_role'; card.role._growlerValue=pod.id..':'..(pod.role=='ATTACK' and 'PROTECT' or 'ATTACK')
+        local modeY=narrow and 204 or 182; local bandY=narrow and 264 or 232; local powerY=narrow and 326 or 288
+        local modes=0; local powers=0
+        for _,entry in ipairs(card.controls) do
+          local index,count,y
+          if entry.action=='pod_mode' then modes=modes+1; index=modes; count=2; y=modeY
+          elseif entry.action=='pod_power' then powers=powers+1; index=powers; count=3; y=powerY
+          else
+            local bands=jamming.bands[pod.type] or {}
+            count=#bands; y=bandY
+            for n,band in ipairs(bands) do if band==entry.value then index=n end end
+          end
+          entry.item:setVisible(visible and index~=nil)
+          if index then
+            local bw=(inner-(count-1)*6)/count
+            jamming.place(entry.item,x+12+(index-1)*(bw+6),y,bw,28)
+          end
+          entry.item:setEnabled(jamming.editable() and jamming.allowed(pod,entry.action,entry.value))
+          entry.item._growlerValue=pod.id..':'..entry.value
+          style(entry.item,'button',pod[entry.field]==entry.value)
+        end
+        jamming.place(card.bandLabel,x+12,bandY-22,inner,18)
+        jamming.place(card.powerLabel,x+12,powerY-22,inner,18)
+        card.powerLabel:setText(pod.mode=='DECEPTION' and 'POWER / FIXED OUTPUT' or 'BARRAGE POWER')
+        jamming.place(card.channelsLabel,x+12,narrow and 370 or 328,inner,20)
+        card.channelsLabel:setText(pod.role=='PROTECT' and 'GUARD / AUTOMATIC' or 'TARGET CHANNELS')
+        for slot,w in ipairs(card.channels) do
+          local ch=(pod.channels or {})[slot] or {''}
+          local assigned=type(ch[1])=='string' and ch[1]~=''
+          local limit=narrow and math.max(8,17-#tostring(ch[1] or '')) or 25
+          local title=assigned and (ch[1]..' / '..tactical.shortName(ch[2] or 'UNKNOWN',limit)) or pod.role=='PROTECT' and 'AUTO / WAITING' or 'SELECT TARGET'
+          local stateText=assigned and tostring(ch[3] or 'STANDBY') or pod.role=='PROTECT' and 'NO QUALIFIED THREAT' or 'CLICK TO ASSIGN'
+          local quality=assigned and (' / Q'..tostring(ch[4] or 0)) or ''
+          if stateText=='ANALYSING' then stateText=stateText..' '..tostring(ch[5] or 0)..'%' end
+          local estimate=tonumber(ch[6]); local range=estimate and string.format('EST %.0f NM',estimate) or ''
+          local detail=stateText..quality
+          w:setText(slot..'  '..title..(pod.role=='ATTACK' and ' v' or '')..'\n'..detail..(range~='' and ((narrow and '\n' or ' / ')..range) or ''))
+          jamming.place(w,x+12,(narrow and 400 or 360)+(slot-1)*(narrow and 84 or 64),inner,narrow and 74 or 56)
+          w:setVisible(visible and slot<=(tonumber(pod.capacity) or 0))
+          w._growlerPodChannel=pod.id..':'..slot
+          w:setEnabled(jamming.editable() and (pod.role=='PROTECT' or (state.podAssignmentVersion==1 and state.podAssignmentTransportVersion==1 and not jamming.pending)))
+          w:setTooltipText(pod.id..' / CHANNEL '..slot..' | '..title..' | '..detail..' | '..range..(pod.role=='ATTACK' and ' | Click to select or clear this channel.' or ' | Automatically prepared guard threat.'))
+          style(w,pod.role=='PROTECT' and 'pod_guard' or assigned and ch[3]=='JAMMED' and 'pod_jammed' or assigned and ch[3]=='REACQ' and 'pod_reacq' or 'button',false)
+        end
+        jamming.place(card.heat,x+12,narrow and 582 or 492,inner,22)
+        card.heat:setText(string.format('HEAT %.0f%% / %d OF %d',tonumber(pod.heat) or 0,tonumber(pod.used) or 0,tonumber(pod.capacity) or 0))
+      end
+    end
+    local notice=not compatible and 'UPDATE SERVER AND CLIENT FOR POD CONTROLS' or #pods==0 and 'NO JAMMER PODS AVAILABLE' or
+      (state.podAssignmentVersion~=1 or state.podAssignmentTransportVersion~=1) and 'UPDATE SERVER MISSION AND HOOK FOR CHANNEL TARGET SELECTION' or ''
+    jamming.notice:setText(notice); jamming.notice:setVisible(visible and notice~='')
+    if #pods>0 then jamming.place(jamming.notice,20,102,620,16) end
+    heatLabel:setTooltipText((tonumber(state.jamReportsOmitted) or 0)>0 and (tostring(state.jamReportsOmitted)..' REPORTS OMITTED from supplemental jam text; pod channel state remains authoritative.') or 'Hottest pod heat')
+    jamming.renderPopup()
+    local height=active and page=='OPERATE' and not hsd.jetBusy and (#pods>=3 and 680 or 570) or 720
+    if active and page=='OPERATE' and not hsd.jetBusy then jamming.place(messageLabel,20,height-46,620,18)
+    else jamming.place(messageLabel,20,674,620,18) end
+    if baseHeight~=height and not resizing then baseHeight=height; resize(currentScale) end
   end
 
   renderMap=function(frameTime)
@@ -820,7 +1038,7 @@ local function boot()
     style(statusLabel,ready and not paused and 'badgegood' or 'badgewarning',false)
     local fixNotice=ready and (state.esm or {}).alerts~='OFF' and socket.gettime()<(esm.noticeUntil or 0) and esm.notice
     contextLabel:setText(fixNotice or (hsd.notice and hsd.notice~='' and socket.gettime()<(hsd.noticeUntil or 0)) and (fixNotice or hsd.notice) or (ready and (tostring(state.player or 'Pilot')..'  /  '..tostring(state.unit or 'Growler'))
-      or (linkUp and state.message) or 'Connect to the server and occupy your Growler slot.'))
+      or (linkUp and state.message) or 'Connect / occupy your Growler slot.'))
     if contextLabel.setTooltipText then contextLabel:setTooltipText(fixNotice and esm.noticeDetail or (not ready and linkUp and state.message) or hsd.notice or tostring(state.player or '')..' / '..tostring(state.unit or '')) end
     local cooling=tonumber(state.lockoutSeconds) or 0
     transmissionLabel:setText(not ready and 'TX --' or (cooling>0 and 'COOLDOWN'
@@ -1103,9 +1321,9 @@ local function boot()
     local cancel=popupWidget('Button','CANCEL',488,620,144,32,'button')
     cancel:addChangeCallback(function() esm.popup=nil; renderESM() end)
 
+    local legacyStart=jamming.legacyStart()
     row('OPERATE',206,'TRANSMISSION','xmit','xmit',{
       {'TRANSMIT','ON',role='primary'},{'STOP TRANSMISSION','OFF',role='danger'}})
-    local legacyStart=jamming.legacyStart()
     widget('Static','Heat and cooldown follow the live jammer state.',20,278,620,22,'OPERATE','muted')
     row('OPERATE',310,'EMISSION POWER','power','power',{{'LOW','LOW'},{'NORMAL','NORM'},{'HIGH','HIGH'}})
     row('OPERATE',384,'POD STRATEGY','preset','preset',{
@@ -1121,27 +1339,6 @@ local function boot()
       byWidget[item].jammingNew=true
       return item
     end
-    local function jamButton(label,x,y,w,action,value,field)
-      local item=jamWidget('Button',label,x,y,w,32,'OPERATE','button')
-      item._growlerAction=action
-      item:addChangeCallback(function()
-        local pod=jamming.selectedPod()
-        if jamming.allowed(pod,action,value) then command(action,pod.id..':'..value) end
-      end)
-      jamming.controls[#jamming.controls+1]={item=item,action=action,value=value,field=field,role='button'}
-      return item
-    end
-    jamming.hint=jamWidget('Static','',20,278,620,20,'OPERATE','muted')
-    jamming.hint:setTooltipText('Selected radars are allocated automatically to compatible ATTACK pods. Two barrage targets share one pod\'s output equally. PROTECT reserves deception channels for eligible incoming missiles.')
-    jamWidget('Static','POD STRATEGY PRESET',20,303,620,18,'OPERATE','section')
-    for i,option in ipairs({{'ATTACK','OFFENSIVE'},{'BALANCED','BALANCED'},{'PROTECT','DEFENSIVE'}}) do
-      local value=option[2]
-      local item=jamWidget('Button',option[1],20+(i-1)*210,324,200,32,'OPERATE','button')
-      item._growlerAction='preset'; item._growlerValue=value
-      item:addChangeCallback(function() command('preset',value) end)
-      item:setTooltipText('Apply this strategy to every pod. PROTECT pods use DECEPTION; per-pod controls below can then refine the assignment.')
-      controls[#controls+1]={item=item,label=option[1],action='preset',value=value,field='preset',role='button'}
-    end
     local function podSelectors(group,labelY,buttonY)
       jamWidget('Static','SELECT POD',20,labelY,620,18,group,'section')
       for i=1,3 do
@@ -1151,21 +1348,7 @@ local function boot()
         jamming.selectors[#jamming.selectors+1]={item=item,index=index}
       end
     end
-    podSelectors('OPERATE',366,387)
-    jamming.detail=jamWidget('Static','',20,435,620,20,'OPERATE','body')
-    jamming.summary=jamWidget('Static','',20,459,620,20,'OPERATE','muted')
-    jamWidget('Static','POD MODE',20,489,306,18,'OPERATE','section')
-    jamWidget('Static','CHANNEL ROLE',334,489,306,18,'OPERATE','section')
-    jamButton('BARRAGE',20,510,149,'pod_mode','BARRAGE','mode')
-    jamButton('DECEPTION',177,510,149,'pod_mode','DECEPTION','mode')
-    jamButton('ATTACK',334,510,149,'pod_role','ATTACK','role')
-    jamButton('PROTECT',491,510,149,'pod_role','PROTECT','role'):setTooltipText('Protection requires DECEPTION. Select that mode first.')
-    jamming.bandLabel=jamWidget('Static','SUPPORTED BAND',20,552,620,18,'OPERATE','section')
-    for _,band in ipairs({'VHF_UHF','L_S','C','X','KU'}) do jamButton(jamming.bandNames[band],20,573,117,'pod_band',band,'band') end
-    jamming.powerLabel=jamWidget('Static','BARRAGE POWER',20,615,620,18,'OPERATE','section')
-    for i,option in ipairs({{'LOW','LOW'},{'MID','NORM'},{'HIGH','HIGH'}}) do
-      jamButton(option[1],20+(i-1)*210,636,200,'pod_power',option[2],'power')
-    end
+    jamming.createCards()
     for i,option in ipairs({{'PICK MANUALLY','MANUAL'}}) do
       local value=option[2]
       local button=widget('Button',option[1],20,206,380,32,'EMITTERS')
@@ -1474,6 +1657,7 @@ local function boot()
     hsd.jetMode=false; hsd.jetBusy=false; hsd.jetSelection={}
     mapError=nil; hsd.focus=nil; hsd.expandName=nil; hsd.expandMode=false; hsd.pending={}
     hsd.dlink={}; hsd.dlinkInspect=nil
+    jamming.popup=nil; jamming.pending=nil
     running=false; ready=false; linkUp=false; shown=false; state={}; targets={}; mapData={available=false,message='No active mission'}
     resetSession()
     if uiReady then setShown(false); render() end

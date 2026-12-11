@@ -1,5 +1,42 @@
 # Pilot control protocol
 
+## Explicit pod channels (adapter 1.20)
+
+STATUS adds `podAssignmentVersion=1`; the server hook adds
+`podAssignmentTransportVersion=1`. Both are required for `SET pod_target`.
+Existing `jammingVersion=1`, `jammingTransportVersion=1`, effect-model v2,
+ESM schemas and numeric DCS session protocol v1 remain unchanged. Update the
+embedded mission, hook, native panel/theme/dialog and relay together.
+
+`pod_target` values are `<P3|P6|P9>:<1|2>:<localTrackId|NONE>`, at most 24 bytes.
+The mission rechecks live pod inventory, ATTACK role, channel capacity, current
+occupant, receiver-local track identity, radar object/runtime ID, hostile radar
+eligibility, current quality/freshness and selected band. A duplicate target on
+another ATTACK channel is rejected. NONE clears only the specified channel.
+The selected track stays pinned to its channel; unavailable/replaced tracks do
+not acquire a different same-name radar. F10 invokes the same validation.
+
+Each pod gains a `channels` array, with at most its current capacity (one/two).
+Entries are compact tuples `[trackId,label,state,quality,analysisPercent,estimatedRangeNm]`.
+An empty channel is `[""]`; the UI derives SELECT TARGET or AUTO/WAITING from
+role. Labels are UTF-8 bounded to 24 bytes. An unavailable estimate is `false`.
+PROTECT channels describe automatic radar preparation; they are not user picks.
+JAMMED still requires emission-off readback. Analysis and channel state are
+reported separately per channel, rather than inferred from the global report order.
+
+TARGETS records add `band` and `jamSupported` from the reviewed simulation
+profile library. Existing estimated track quality/age/range drives the bounded
+picker. The relay checks that the chosen ID occurs in its current target cache;
+the mission performs the authoritative validation again. The target page budget
+reserves room for the advancing next-offset counter. STATUS remains <=3800 bytes
+with the existing explicit overflow response for pathological mandatory names.
+Selections, reports and pins are not mutated by wire-size trimming.
+
+Cards retain the previous target while a command is pending. Popup context
+captures mission, slot, receiver epoch, pod type/mode/role/band/capacity. Context
+changes close the popup. One selection sends one SET; no timeout retransmission
+or optimistic target change is introduced.
+
 ## Per-pod jamming (adapter 1.19)
 
 STATUS advertises `jammingVersion=1` and `barrageMinQuality=3`; the matching

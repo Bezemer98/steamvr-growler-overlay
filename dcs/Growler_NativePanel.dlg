@@ -2,7 +2,7 @@ dialog = {
     type = "Window",
     params = {
         bounds = {x = 60, y = 100, w = 660, h = 720},
-        text = "GROWLER | EW CONTROL", visible = false, enabled = true,
+        text = "", visible = false, enabled = true,
         draggable = true, resizable = true, hasCursor = true,
         modal = false, offscreen = false, lockFlow = false,
     },

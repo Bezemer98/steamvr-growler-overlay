@@ -22,9 +22,10 @@ def color(value):
     return result
 
 
-def render(fixture, page, output):
+def render(fixture, page, output, select_page=True):
     tab="HSD" if page=="MAP" else page
-    fixture.lua.execute(f"findButton('{tab}').click()")
+    if select_page:
+        fixture.lua.execute(f"findButton('{tab}').click()")
     width,height=fixture.lua.eval('window.width'),fixture.lua.eval('window.height')
     header=round(20*width/660)
     image=QImage(width,height,QImage.Format.Format_ARGB32)
@@ -35,7 +36,7 @@ def render(fixture, page, output):
     painter.drawRect(0,0,width-1,height-1)
     font=QFont('Segoe UI'); font.setPixelSize(11); painter.setFont(font)
     painter.setPen(QColor('#9aafbd'))
-    painter.drawText(QRect(12,0,width-24,header),Qt.AlignmentFlag.AlignVCenter,'GROWLER | EW CONTROL')
+    # The native dialog keeps a blank draggable title strip.
     visible=[]
     transfer=any(w['visible'] and w['text']=='DATA TRANSFER IN PROGRESS'
                  for _,w in fixture.lua.globals().widgets.items())
@@ -43,7 +44,7 @@ def render(fixture, page, output):
         if not widget['visible']: continue
         b=widget['bounds']
         rect=QRect(b['x'],b['y']+header,b['w'],b['h'])
-        assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height
+        assert 0<=b['x'] and 0<=b['y'] and rect.right()<width and rect.bottom()<height, f'Outside window: {widget["text"]} {rect} ({width}x{height})'
         if widget['_mapLine']:
             # Preview the actual Static picture transform, not ideal scene endpoints.
             picture=widget['skin']['skinData']['states']['released'][1]['picture']
@@ -461,6 +462,65 @@ def render_jamming_views(fixture, status, output):
     print('PASS: pod-control layouts rendered with bounds/overlap checks.')
 
 
+def render_pod_card_views(fixture, status, output):
+    """Render the production two/three-card layout, including channel popovers."""
+    import copy
+    base={**status, **fixture.jamming_status(), 'missionVersion':'1.20',
+          'missionGeneration':'preview', 'slotId':'21', 'heat':10, 'offPods':1, 'defPods':1,
+          'loadout':'2xALQ249', 'jammedSams':[], 'loadoutMessage':'Installed CJS pods: 2xALQ249'}
+    p3=dict(id='P3',type='ALQ249_MID',mode='BARRAGE',role='ATTACK',band='X',power='NORM',
+        heat=10,capacity=2,used=2,state='ACTIVE',analysis=0,
+        channels=[['T11','Flap Lid','JAMMED',4,0,24],['T12','Clam Shell','REACQ',4,0,31]])
+    p6=dict(id='P6',type='ALQ99_LOW',mode='BARRAGE',role='ATTACK',band='L_S',power='NORM',
+        heat=12,capacity=2,used=2,state='ACTIVE',analysis=0,
+        channels=[['T17','Big Bird','JAMMED',4,0,35],['T19','Dog Ear','SUPPRESSING',3,0,20]])
+    p9=dict(id='P9',type='ALQ249_MID',mode='DECEPTION',role='PROTECT',band='X',power='NORM',
+        heat=9,capacity=2,used=1,state='READY',analysis=100,
+        channels=[['T21','Fire Dome','ARMED',4,100,32],['']])
+    base['jammingPods']=[p3,p9]
+    targets=[]
+    for tid,label,band,quality,age,distance in [('T13','Hawk TR','X',4,0,28),('T12','Clam Shell','X',4,0,31),
+            ('T17','Big Bird','L_S',5,0,35),('T28','Tor','X',4,18,19),('T31','Flap Lid','X',4,0,42)]:
+        targets.append(dict(name='Radar '+tid,displayName=label,band=band,jamSupported=True,
+            track=dict(id=tid,quality=quality,age=age,state='STALE' if age>6 else 'FRESH',rangeNm=distance)))
+    names=[]
+    def snapshot(name, report, ready=True, width=660, picker=False, page='OPERATE'):
+        fixture.lua.execute(f"findButton('HSD').click(); window:setSize({width},{round(width*720/660)}); now=now+.3; hook.onSimulationFrame()")
+        fixture.update(ready=ready,status=report,targets=targets,message='')
+        fixture.lua.execute(f"findButton('{page}').click()")
+        if picker:
+            fixture.lua.execute("for _,w in ipairs(widgets) do if w._growlerPodChannel=='P3:2' then w.click(); break end end")
+        render(fixture,page,output/name,select_page=not picker); names.append(name)
+    snapshot('01-two-pods.png',base)
+    three=copy.deepcopy(base); three.update(jammingPods=[p3,p6,p9],heat=12,offPods=2,loadout='2xALQ249_1xALQ99')
+    snapshot('02-three-pods.png',three)
+    snapshot('03-channel-picker.png',base,picker=True)
+    snapshot('04-three-pod-picker.png',three,picker=True)
+    snapshot('05-small-two-pods.png',base,width=396)
+    snapshot('06-small-three-pods.png',three,width=396)
+    snapshot('07-unavailable.png',base,ready=False)
+    empty=copy.deepcopy(base); empty['jammingPods']=[]; empty.update(offPods=0,defPods=0,xmit=False)
+    snapshot('08-no-pods.png',empty)
+    one=copy.deepcopy(base); one['jammingPods']=[copy.deepcopy(p3)]; one['jammingPods'][0]['channels']=[[''],['']]
+    one['jammingPods'][0]['used']=0; one.update(xmit=False,defPods=0)
+    snapshot('09-one-pod-empty.png',one)
+    blocked=copy.deepcopy(base); blocked['podAssignmentTransportVersion']=0
+    snapshot('10-update-required.png',blocked)
+    long=copy.deepcopy(three)
+    long['jammingPods'][0]['channels'][0]=['T1111','Experimental radar long name','ANALYSING',4,65,41]
+    long['jammingPods'][1]['channels'][1]=['T2222','Replacement emitter','TARGET LOST',0,0,False]
+    snapshot('11-long-labels-and-lost.png',long)
+    snapshot('12-configure.png',three,page='CONFIGURE')
+    links='\n'.join(f'- [{name}]({name})' for name in names)
+    (output/'README.md').write_text('# Pod channel card previews\n\n'
+        'Generated from the production Lua widget tree and native skins with fictional server reports. '
+        'Qt layout previews; not live DCS or headset captures. Two-pod OPERATE is 660 x 570, '
+        'three-pod OPERATE is 660 x 680; minimum width is 396. Other pages retain their height. '
+        'The blank title strip is retained for native window dragging.\n\n'+links+'\n\n'
+        'Regenerate: `python docs/render_native_ui.py --pod-cards --output-dir screenshots/pod-channel-cards`.\n',encoding='utf-8')
+    print('PASS: twelve production pod-card views rendered with bounds/overlap assertions.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
@@ -470,6 +530,7 @@ def main():
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')
     track_views.add_argument('--esm-settings',action='store_true',help='Render the separate ESM settings tab')
     track_views.add_argument('--jamming',action='store_true',help='Render per-pod jamming controls and disabled states')
+    track_views.add_argument('--pod-cards',action='store_true',help='Render two/three pod cards and channel target selection')
     args=parser.parse_args()
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
@@ -502,6 +563,9 @@ def main():
     connected=dict(available=True,busy=False,message='Waypoint export connected')
     fixture.update(status=status,tactical=tactical,message='',locations={**tactical,'page':1,'filter':'ALL'},targets=targets,jet=connected)
     fixture.lua.execute('window.hotkey()')
+    if args.pod_cards:
+        render_pod_card_views(fixture,status,output)
+        return
     if args.jamming:
         render_jamming_views(fixture,status,output)
         return

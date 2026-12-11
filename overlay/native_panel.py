@@ -86,6 +86,34 @@ def valid_pod_action(status, action, value):
     return True
 
 
+def valid_pod_target(status, targets, value):
+    if status.get('podAssignmentVersion') != 1 or status.get('podAssignmentTransportVersion') != 1:
+        return False
+    parts = value.split(':')
+    if len(parts) != 3 or len(value) > 24 or parts[1] not in {'1', '2'}:
+        return False
+    pods = status.get('jammingPods', [])
+    if not isinstance(pods, list):
+        return False
+    pod = next((p for p in pods if isinstance(p, dict) and p.get('id') == parts[0]), None)
+    slot = int(parts[1])
+    if not pod or pod.get('role') != 'ATTACK' or slot > pod.get('capacity', 0):
+        return False
+    track_id = parts[2]
+    if track_id == 'NONE':
+        return True
+    for other in pods:
+        if isinstance(other, dict) and other.get('role') == 'ATTACK':
+            for index, channel in enumerate(other.get('channels', []), 1):
+                if channel and channel[0] == track_id and (other['id'], index) != (pod['id'], slot):
+                    return False
+    return any(t.get('jamSupported') is True and t.get('band') == pod.get('band')
+               and isinstance(t.get('track'), dict) and t['track'].get('id') == track_id
+               and t['track'].get('state') == 'FRESH' and t['track'].get('age', 100) <= 6
+               and t['track'].get('quality', 0) >= (4 if pod.get('mode') == 'DECEPTION' else status.get('barrageMinQuality', 3))
+               for t in targets)
+
+
 class NativePanelRelay:
     PORT = 44324
 
@@ -350,6 +378,8 @@ class NativePanelRelay:
                             and any(t.get("name") == value for t in self.targets))
                         if action in POD_VALUES:
                             valid = valid_pod_action(self.status, action, value)
+                        if action == 'pod_target':
+                            valid = valid_pod_target(self.status, self.targets, value)
                         if action in {"esm_focus", "esm_focus1", "esm_focus2", "esm_tdoa1", "esm_tdoa2"}:
                             esm = self.status.get("esm", {})
                             choices = esm.get("options", []) if isinstance(esm, dict) else []

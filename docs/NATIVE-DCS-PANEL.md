@@ -14,6 +14,20 @@ default. **1:1** in the top bar restores the default without issuing a jammer co
 The size applies to the current DCS session; reopening the panel keeps it, while
 restarting DCS restores the default. Hidden panels have no active resize handles.
 
+On the new-jamming branch, OPERATE uses one native card per current pod. Two pods
+use two columns; three pods use three. Each card owns its configuration, heat
+and channel rows. Click a target channel to choose a current compatible track or
+clear that channel. The picker is temporary and paged, with quality, band and
+stale/unavailable reasons. Server-confirmed assignments stay visible while a
+change is pending. Guard channels display automatic preparation targets.
+
+The old three numbered global report cards are hidden for pod-capable missions,
+and the duplicate dialog caption is blank. The native draggable title strip is
+retained. OPERATE height is 570 for one/two pods and 680 for three at 1:1; other
+pages retain 720. Page/pod-count changes preserve proportional scaling. See the
+[current card previews](../screenshots/pod-channel-cards/README.md). Live VR
+readability and native DCS hit-testing remain pending for this revision.
+
 ## Update the VR PC
 
 Close DCS and any manually launched relay. Update the checkout, then rerun the

@@ -1,5 +1,10 @@
 # HSD jammer panel
 
+On the `new-jamming` branch, adapter 1.20 uses [per-pod channel cards](NEW-JAMMING.md#pod-controls)
+on OPERATE and hides the three legacy global header reports. HSD/EMITTERS picks
+remain compatible, including deselection of an explicitly assigned channel.
+The fixed-card description below records the earlier layout.
+
 **HSD** is the default native DCS page. Its 620 x 528 tactical plot is 26% taller
 than the previous 620 x 420 plot, using the space recovered from the footer. The compact header stays visible on every tab:
 transmit/stop, heat, offensive/defensive pod allocation, link/slot readiness and

@@ -42,6 +42,9 @@ function theme.skin(kind, role, selected)
   if role=='danger' then fill=colors.dangerFill; color=colors.danger end
   if selected then fill=colors.selected; border=colors.accent; color=colors.accent end
   if role=='focus' then border='0x59ccffff' end
+  if role=='pod_jammed' then fill=colors.selected; border=colors.accent; color=colors.accent end
+  if role=='pod_reacq' then fill='0x3b3324ff'; border=colors.warning; color=colors.warning end
+  if role=='pod_guard' then color='0xc1a7ffff' end
   if isTrack then
     size=12
     if role:find('jammed',1,true) then fill=colors.selected; color=colors.accent

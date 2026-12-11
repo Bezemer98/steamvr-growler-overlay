@@ -178,6 +178,20 @@ class NativeRelayTests(unittest.TestCase):
         self.relay._state_time -= 5
         self.assertFalse(self.call(id=23, kind='set', action='pod_mode', value='P3:BARRAGE')['accepted'])
 
+    def test_channel_selection_is_bound_to_current_pod_track_and_capabilities(self):
+        status=dict(ready=True,targetingMode='MANUAL',podAssignmentVersion=1,podAssignmentTransportVersion=1,
+            jammingPods=[dict(id='P3',role='ATTACK',mode='BARRAGE',band='X',capacity=2,channels=[['T11']]),
+                         dict(id='P9',role='PROTECT',mode='DECEPTION',band='X',capacity=2,channels=[])])
+        self.relay.status_received(status)
+        self.relay.targets_received([dict(name='Hawk',band='X',jamSupported=True,
+            track=dict(id='T13',state='FRESH',quality=4,age=0))])
+        cases=[('P3:2:T13',True),('P3:2:NONE',True),('P3:2:T11',False),('P9:1:T13',False),
+               ('P3:3:T13',False),('P6:1:T13',False),('P3:2:T999',False),('P3:2:T13:EXTRA',False)]
+        for sequence,(value,expected) in enumerate(cases,1):
+            self.assertEqual(self.call(id=sequence,kind='set',action='pod_target',value=value)['accepted'],expected,value)
+        self.relay.status_received(dict(status,podAssignmentTransportVersion=0))
+        self.assertFalse(self.call(id=20,kind='set',action='pod_target',value='P3:2:T13')['accepted'])
+
     def test_only_known_manual_targets_can_be_toggled(self):
         self.assertTrue(self.call(kind='set', action='target', value='SA-10 Group')['accepted'])
         self.relay.status_received({'ready': True, 'targetingMode': 'AUTO'})

@@ -42,6 +42,13 @@ jamming, heat, missile logic or cockpit transfer eligibility.
 
 ## Gameplay compatibility
 
+Adapter 1.20 exposes compact authoritative channel tuples and a bounded
+receiver-local `pod_target` action for the native card layout. Explicit selections
+pin one pod/channel to the radar object/runtime ID and ESM track ID; the existing
+global selection paths continue to feed unreserved channels. Each channel's
+state is reported directly. Scoring, analysis requirements, power sharing,
+thermal rates and defensive eligibility are unchanged by this layout revision.
+
 On `new-jamming`, adapter 1.19 replaces the legacy global attack/defence model
 with per-pod barrage and analysed deception. The existing server ESM tracker
 provides authoritative quality and freshness. A bounded allocator maps the

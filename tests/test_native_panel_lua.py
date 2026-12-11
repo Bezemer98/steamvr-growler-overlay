@@ -527,7 +527,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers" and not k.startswith(("esm_", "pod_"))})
 
     def jamming_status(self, pods=None, **extra):
-        status=dict(jammingVersion=1,jammingTransportVersion=1,barrageMinQuality=3,
+        status=dict(jammingVersion=1,jammingTransportVersion=1,podAssignmentVersion=1,podAssignmentTransportVersion=1,barrageMinQuality=3,
             loadoutSource='LIVE',loadoutAuto=True,preset='OFFENSIVE',
             jammingPods=pods if pods is not None else [
                 dict(id='P3',type='ALQ249_MID',band='X',mode='BARRAGE',role='ATTACK',
@@ -535,7 +535,7 @@ class NativePanelLuaTests(unittest.TestCase):
                 dict(id='P6',type='ALQ99_LOW',band='L_S',mode='BARRAGE',role='ATTACK',
                     power='LOW',heat=25,capacity=2,used=1,state='READY',analysis=0),
                 dict(id='P9',type='ALQ99_HIGH',band='X',mode='DECEPTION',role='PROTECT',
-                    power='HIGH',heat=31,capacity=1,used=1,state='ANALYSING',analysis=65)])
+                    power='HIGH',heat=31,capacity=1,used=1,state='ANALYSING',analysis=65,channels=[['T21','Fire Dome','ANALYSING',4,65,32]])])
         status.update(extra)
         return status
 
@@ -544,13 +544,13 @@ class NativePanelLuaTests(unittest.TestCase):
         self.update(status=status)
         self.lua.execute("window.hotkey(); findButton('OPERATE').click()")
         bands={w['text'] for _,w in self.lua.globals().widgets.items()
-               if w['visible'] and w['_growlerAction']=='pod_band'}
+               if w['visible'] and w['_growlerAction']=='pod_band' and str(w['_growlerValue']).startswith('P3:')}
         self.assertEqual(bands,{'L / S','C','X'})
         before=len(self.requests)
-        self.lua.execute("findButton('P6 | ALQ-99 LOW').click()")
+        self.lua.execute("findButton('CONFIGURE').click(); findButton('P6 | ALQ-99 LOW').click(); findButton('OPERATE').click()")
         self.assertEqual(len(self.requests),before)
         bands={w['text'] for _,w in self.lua.globals().widgets.items()
-               if w['visible'] and w['_growlerAction']=='pod_band'}
+               if w['visible'] and w['_growlerAction']=='pod_band' and str(w['_growlerValue']).startswith('P6:')}
         self.assertEqual(bands,{'VHF / UHF','L / S'})
         self.lua.execute("findControl('pod_band','P6:VHF_UHF').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_band','P6:VHF_UHF'))
@@ -572,7 +572,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(len(self.requests),before)
         self.lua.execute("findControl('pod_role','P9:ATTACK').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_role','P9:ATTACK'))
-        self.assertTrue(any('ANALYSIS 65%' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.assertTrue(any('ANALYSING 65%' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
 
     def test_pod_controls_require_both_capabilities_and_hide_legacy_band(self):
         self.update(status=self.jamming_status(jammingTransportVersion=0))
@@ -634,7 +634,7 @@ class NativePanelLuaTests(unittest.TestCase):
         status['esm'].pop('focus',None)
         self.update(status=status)
         self.lua.execute("window.hotkey(); findButton('OPERATE').click()")
-        self.assertTrue(any(w['visible'] and '4 REPORTS OMITTED' in str(w['text'])
+        self.assertTrue(any(w['visible'] and '4 REPORTS OMITTED' in str(w['tooltip'])
                             for _,w in self.lua.globals().widgets.items()))
         self.lua.execute("findButton('ESM').click()")
         self.assertTrue(any(w['visible'] and 'Detail exceeds reply capacity' in str(w['text'])

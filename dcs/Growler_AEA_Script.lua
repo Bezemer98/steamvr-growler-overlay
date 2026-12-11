@@ -492,6 +492,7 @@ local function computeAllocation(st)
         st._offChannels=st._offChannels+pod.capacity
       elseif pod.mode=="DECEPTION" then st._defPods=st._defPods+1 end
     end
+    if vrJam.prune then vrJam.prune(st) end
     return
   end
   local pods=loadoutPods(st.loadout)
@@ -1104,12 +1105,18 @@ end
 local function manualRemoveTarget(st,targetName)
   ensureManualTargetState(st)
   st.manualTargets[targetName]=nil
+  for _,pod in ipairs(st.jammingPods or {}) do
+    for slot,pick in pairs(pod.picks or {}) do if pick and pick.name==targetName then pod.picks[slot]=false end end
+  end
   local newOrder={}
   for _,name in ipairs(st.manualOrder) do if name~=targetName and st.manualTargets[name] then newOrder[#newOrder+1]=name end end
   st.manualOrder=newOrder
 end
 
-local function manualClearTargets(st) st.manualTargets={} st.manualOrder={} end
+local function manualClearTargets(st)
+  st.manualTargets={} st.manualOrder={}
+  for _,pod in ipairs(st.jammingPods or {}) do pod.picks={}; pod.slots={} end
+end
 
 local function manualAddTarget(st,targetName)
   ensureManualTargetState(st)
@@ -1130,6 +1137,11 @@ local function manualToggleTarget(unit,st,targetName)
     msgToUnit(unit,"[AEA] MANUAL TARGET REMOVED: "..targetName,4)
   else
     local ok=manualAddTarget(st,targetName)
+    if ok then
+      for _,pod in ipairs(st.jammingPods or {}) do
+        for i=1,2 do if pod.picks and pod.picks[i]==false then pod.picks[i]=nil end end
+      end
+    end
     if ok then msgToUnit(unit,"[AEA] MANUAL TARGET ADDED: "..targetName,4)
     else msgToUnit(unit,string.format("[AEA] MANUAL TARGET LIST FULL (%d)",effMaxTargets(st)),4) end
   end
@@ -1172,6 +1184,7 @@ local function rebuildManualTargetMenu(unit,st)
   missionCommands.addCommandForGroup(gid,"CLEAR SELECTED TARGETS",st.manualTargetsMenu,function()
     manualClearTargets(st) msgToUnit(unit,"[AEA] MANUAL TARGETS CLEARED",4) st.nextManualMenuRefresh=0 pushStatus(st,unit,true)
   end)
+  if vrJam.addChannelMenus then vrJam.addChannelMenus(unit,st,st.manualTargetsMenu) end
   local groupMap=emitterTargetMapForJammer(unit,st)
   local list=sortedTargetsForMenu(groupMap,st)
   local shown=0
@@ -1584,6 +1597,7 @@ function vrJam.ensure(st)
   for _,pod in ipairs(pods) do current[pod.id]=pod.type end
   for id,pod in pairs(old) do
     if current[id]~=pod.type then
+      for _,pick in pairs(pod.picks or {}) do if pick then manualRemoveTarget(st,pick.name) end end
       st.menusBuilt=false
       if vrJam.releasePod and st.unitName then vrJam.releasePod(st,id,timer.getTime()) end
     end
@@ -1610,6 +1624,7 @@ local function refreshJammerLoadout(unit,st,reset)
   if st._podLayout~=layout then st._podLayout=layout; st.menusBuilt=false end
   computeAllocation(st)
 end
+vrJam.refresh=refreshJammerLoadout
 function vrJam.summary(st,name,now)
   local track=st.esm and st.esm.tracks and st.esm.tracks[name]
   if not track or not vrJam.trackSummary then return nil end
@@ -1722,17 +1737,40 @@ function vrJam.run(now,jammer,st)
     return an<bn
   end)
   local keep,claimed={},{}
+  local reserved={}
   for _,pod in ipairs(st.jammingPods) do
+    for slot,pick in pairs(pod.picks or {}) do
+      if pick and slot<=pod.capacity and pod.role=="ATTACK" and st.manualTargets[pick.name] then
+        reserved[pick.name]=pod.id..":"..slot
+      end
+    end
+  end
+  for _,pod in ipairs(st.jammingPods) do
+    pod.channelStates={}; pod.slotAnalysis={}; pod.slots={}
     pod.used=0; pod.analysis=0; pod.state=not st.xmit and "OFF" or "IDLE"
     if now<(pod.coolingUntil or 0) then pod.state="COOLING"
     elseif pod.role=="ATTACK" then
       local selected={}; local analyses={}
-      for _,u in ipairs(candidates) do
-        if #selected>=pod.capacity then break end
-        if not claimed[u:getName()] and (st.targetingMode~="MANUAL" or st.manualTargets[u:getName()]) then
-          local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
-          if t then selected[#selected+1]=t; claimed[u:getName()]=true; analyses[u:getName()]=pod.analysisTracks[u:getName()]
-          elseif pod.state=="IDLE" then pod.state=reason end
+      for slot=1,pod.capacity do
+        local pick=pod.picks and pod.picks[slot]
+        if pick and not st.manualTargets[pick.name] then pod.picks[slot]=false; pick=false end
+        if pick then pod.slots[slot]=pick.name end
+        for _,u in ipairs(candidates) do
+          local name=u:getName()
+          local current=st.esm and st.esm.tracks[name]
+          local pinned=pick and name==pick.name and u==pick.object and tostring(u:getID())==pick.unitId
+            and current and current.id==pick.trackId
+          if pick~=false and (pick==nil or pinned) and not claimed[name] and
+              (not reserved[name] or reserved[name]==pod.id..":"..slot) and
+              (st.targetingMode~="MANUAL" or st.manualTargets[name]) then
+            local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
+            if t then
+              t.channel=slot; selected[#selected+1]=t; claimed[name]=true; pod.slots[slot]=name
+              pod.slotAnalysis[slot]=pod.analysis or 0; analyses[name]=pod.analysisTracks[name]
+              break
+            elseif pinned then pod.channelStates[slot]=reason end
+            if pod.state=="IDLE" then pod.state=reason end
+          end
         end
       end
       if #selected==0 then
@@ -1749,6 +1787,7 @@ function vrJam.run(now,jammer,st)
           ts=engageRadar(now,jammer,st,t)
           pod.state=ts and ts.jammer and ts.jammer~=st.unitName and "IN USE" or "ACTIVE"
         else pod.state="ANALYSING" end
+        pod.channelStates[t.channel]=t.ready and "READY" or "ANALYSING"
         local line=t.ready and jammedSamLine(now,jammer,t,ts) or t.targetName.." ANALYSING "..pod.analysis.."%"
         if line then st.jammedSams[#st.jammedSams+1]=line end
       end
@@ -1771,7 +1810,11 @@ function vrJam.run(now,jammer,st)
       for _,u in ipairs(guardCandidates) do
         if pod.used>=pod.capacity then break end
         local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
-        if t then retained[u:getName()]=pod.analysisTracks[u:getName()]; pod.used=pod.used+1; pod.state=reason end
+        if t then
+          retained[u:getName()]=pod.analysisTracks[u:getName()]; pod.used=pod.used+1; pod.state=reason
+          pod.slots[pod.used]=u:getName(); pod.channelStates[pod.used]=t.ready and "ARMED" or "ANALYSING"
+          pod.slotAnalysis[pod.used]=pod.analysis or 0
+        end
       end
       pod.analysisTracks=retained
     end
@@ -1921,11 +1964,151 @@ function vrJam.command(st,action,value,now)
   end
   return false,"Pod no longer installed"
 end
+function vrJam.prune(st)
+  for _,pod in ipairs(st.jammingPods) do
+    local remove={}
+    for slot,pick in pairs(pod.picks or {}) do
+      if pick and (slot>pod.capacity or pod.role~="ATTACK") then remove[#remove+1]={slot,pick.name} end
+    end
+    for _,entry in ipairs(remove) do
+      manualRemoveTarget(st,entry[2]); pod.picks[entry[1]]=nil
+      if pod.slots then pod.slots[entry[1]]=nil end
+      pod.analysisTracks[entry[2]]=nil
+      local ts=AEA.targets[entry[2]]
+      if ts and ts.jammer==st.unitName and ts.podId==pod.id then releaseJam(ts,timer.getTime(),0) end
+    end
+  end
+end
+function vrJam.select(unit,st,value,now)
+  if not safeExists(unit) or not st.pilot or unit:getPlayerName()~=st.pilot or tostring(unit:getID())~=st.unitId then
+    return false,"Aircraft occupant changed" end
+  vrJam.refresh(unit,st)
+  local id,index,trackId=value:match("^(P[369]):([12]):([A-Z%d]+)$")
+  if not id or #value>24 then return false,"Invalid channel selection" end
+  computeAllocation(st)
+  local pod
+  for _,p in ipairs(st.jammingPods) do if p.id==id then pod=p end end
+  index=tonumber(index)
+  if not pod or index>pod.capacity then return false,"Channel no longer available" end
+  if pod.role~="ATTACK" then return false,"PROTECT channels are automatic" end
+  local target,object
+  if trackId~="NONE" then
+    for name,track in pairs(st.esm and st.esm.tracks or {}) do
+      if track.id==trackId then
+        local summary=vrJam.summary(st,name,now)
+        object=Unit.getByName(name)
+        local profile=vrJam.profile(object)
+        if not summary or summary.quality<(pod.mode=="DECEPTION" and 4 or vrJam.barrageMinQuality) then return false,"Track quality or freshness insufficient" end
+        if not profile.effects or profile.band~=pod.band then return false,"Target band unsupported by this pod setting" end
+        if not radarAvailable(object) or object:getCoalition()~=enemySideOf(unit) then return false,"Target no longer eligible" end
+        target={name=name,trackId=trackId,unitId=tostring(object:getID()),object=object}
+      end
+    end
+    if not target then return false,"Track no longer available" end
+    for _,other in ipairs(st.jammingPods) do
+      if other.role=="ATTACK" then
+        for slot=1,other.capacity do
+          local pick=other.picks and other.picks[slot]
+          local name=pick and pick.name or other.slots and other.slots[slot]
+          if name==target.name and st.manualTargets[name] and not (other==pod and slot==index) then return false,"Target already assigned to another channel" end
+        end
+      end
+    end
+  end
+  pod.picks=pod.picks or {}; pod.slots=pod.slots or {}
+  local old=pod.picks[index] and pod.picks[index].name or pod.slots[index]
+  local after=manualSelectedCount(st)-(old and st.manualTargets[old] and (not target or target.name~=old) and 1 or 0)
+  if target and not st.manualTargets[target.name] and after>=effMaxTargets(st) then
+    return false,"No free attack channel" end
+  if old and (not target or target.name~=old) then
+    manualRemoveTarget(st,old); pod.analysisTracks[old]=nil
+    local ts=AEA.targets[old]
+    if ts and ts.jammer==st.unitName and ts.podId==id then releaseJam(ts,now,0) end
+  end
+  if target then
+    if not manualAddTarget(st,target.name) then return false,"Attack selection capacity exceeded" end
+    st.targetingMode="MANUAL"
+  end
+  pod.picks[index]=target or false; pod.slots[index]=target and target.name or nil
+  pod.channelStates=pod.channelStates or {}; pod.channelStates[index]="STANDBY"
+  st.nextManualMenuRefresh=0
+  return true,"Applied "..id.." channel "..index
+end
+function vrJam.addChannelMenus(unit,st,parent)
+  local gid=unit:getGroup():getID()
+  for _,pod in ipairs(st.jammingPods or {}) do
+    if pod.role=="ATTACK" then
+      for slot=1,pod.capacity do
+        local id,index=pod.id,slot
+        local menu=missionCommands.addSubMenuForGroup(gid,id.." / CHANNEL "..index,parent)
+        local function add(label,trackId)
+          missionCommands.addCommandForGroup(gid,label,menu,function()
+            local ok,message=vrJam.select(unit,st,id..":"..index..":"..trackId,timer.getTime())
+            msgToUnit(unit,"[AEA] "..message,4)
+          end)
+        end
+        add("CLEAR CHANNEL","NONE")
+        local choices={}
+        for name,track in pairs(st.esm and st.esm.tracks or {}) do
+          local summary=vrJam.summary(st,name,timer.getTime())
+          local profile=vrJam.profile(Unit.getByName(name))
+          if summary and summary.quality>=(pod.mode=="DECEPTION" and 4 or vrJam.barrageMinQuality) and profile.effects and profile.band==pod.band then
+            choices[#choices+1]={id=track.id,label=track.id.." "..vrRadarLabel(Unit.getByName(name)).." Q"..summary.quality}
+          end
+        end
+        table.sort(choices,function(a,b) return a.id<b.id end)
+        for i=1,math.min(8,#choices) do add(choices[i].label,choices[i].id) end
+      end
+    end
+  end
+end
+function vrJam.channelReport(st,pod,slot,now)
+  local pick=pod.picks and pod.picks[slot]
+  local name=pod.role=="ATTACK" and pick and pick.name or pod.slots and pod.slots[slot]
+  if not name or (pod.role=="ATTACK" and not st.manualTargets[name]) then
+    return {""}
+  end
+  local track=st.esm and st.esm.tracks[name]
+  local u=Unit.getByName(name)
+  local valid=track and safeExists(u) and track.object==u and track.unitId==tostring(u:getID())
+    and (not pick or (pick.object==u and pick.unitId==tostring(u:getID()) and pick.trackId==track.id))
+  local summary=valid and vrJam.trackSummary(track,now)
+  local label=vrRadarLabel and vrRadarLabel(u) or name
+  label=tostring(label)
+  local count=math.min(24,#label)
+  while count>0 and label:byte(count+1) and label:byte(count+1)>=128 and label:byte(count+1)<192 do count=count-1 end
+  label=label:sub(1,count)
+  local state=pod.channelStates and pod.channelStates[slot] or "STANDBY"
+  if not valid then state="TARGET LOST"
+  elseif not st.xmit then state="STANDBY"
+  elseif now<(pod.coolingUntil or 0) then state="COOLING"
+  else
+    local ts=AEA.targets[name]
+    if ts and ts.jammer and ts.jammer~=st.unitName then state="IN USE"
+    elseif pod.role=="ATTACK" and ts and ts.podId==pod.id then
+      if ts.state=="JAMMED" then
+        local ok,on=pcall(function() return u:getRadar() end)
+        state=ok and on==false and "JAMMED" or "SUPPRESSING"
+      elseif ts.state=="WINDOW" then state="REACQ"
+      elseif ts.state=="RELEASING" then state="RESTORE PENDING"
+      elseif ts.state=="UNAVAILABLE" then state="CTRL FAILED" end
+    end
+  end
+  local range=false
+  local own=Unit.getByName(st.unitName)
+  if summary and summary.northM and safeExists(own) then
+    local p=own:getPoint(); range=math.floor(math.sqrt((p.x-summary.northM)^2+(p.z-summary.eastM)^2)/1852*10+.5)/10
+  end
+  return {valid and track.id or pick and pick.trackId or "",label,state,summary and summary.quality or 0,
+    pod.slotAnalysis and pod.slotAnalysis[slot] or 0,range}
+end
 function vrJam.report(st)
   computeAllocation(st)
   local out={}
   for _,pod in ipairs(st.jammingPods) do
-    out[#out+1]={id=pod.id,type=pod.type,band=pod.band,mode=pod.mode,role=pod.role,power=pod.power,
+    local channels={}
+    for slot=1,pod.capacity do channels[slot]=vrJam.channelReport(st,pod,slot,timer.getTime()) end
+    out[#out+1]={id=pod.id,type=pod.type,band=pod.band,mode=pod.mode,role=pod.role,power=pod.power,channels=channels,
       heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=pod.used or 0,state=pod.state or "IDLE",analysis=pod.analysis or 0}
   end
   return out
@@ -2294,7 +2477,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.19"
+local VR_MISSION_VERSION = "1.20"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -3682,6 +3865,10 @@ local function vrCommand(playerName,action,value,slotUnit)
       coordinateSource="ESM_ESTIMATE",trackId=estimate.id,trackQuality=estimate.quality,observationAge=estimate.age,
       missionVersion=VR_MISSION_VERSION})
   elseif action:match("^pod_") then
+    if action=="pod_target" then
+      local ok,message=vrJam.select(unit,st,value,now)
+      return vrResult(ok,message)
+    end
     local ok,message=vrJam.command(st,action,value,now)
     return vrResult(ok,message)
   elseif action=="xmit" and value=="ON" then
@@ -3865,6 +4052,10 @@ local function vrTargetRecord(target,targetMap,st,unit)
   local entry=targetMap[target.targetName]
   local record={name=target.targetName,rangeNm=target.rangeNm,selected=target.selected,
     category=entry.uiCategory,harmCodes=entry.uiHarmCodes,displayName=entry.uiDisplayName,parentGroup=entry.parentGroup}
+  if vrJam and vrJam.profile then
+    local profile=vrJam.profile(entry.bestUnit)
+    record.band=profile.band; record.jamSupported=profile.effects==true
+  end
   local track=st.esm and st.esm.tracks[target.targetName]
   if track and track.object==entry.bestUnit and track.unitId==tostring(entry.bestUnit:getID()) then
     record.track=vrTracks.summary(track,timer.getTime())
@@ -3888,7 +4079,7 @@ local function vrStatus(playerName,slotUnit)
     targetScope="RADAR",targetPagingVersion=1,selectedTargets={},ready=true,player=playerName,unit=st.unitName,xmit=st.xmit==true,rwr=st.rwr==true,
     missionVersion=VR_MISSION_VERSION,
     jammingModel="TRACK_POD",jammingModelVersion=2,
-    jammingVersion=1,jammingPods=vrJam.report(st),barrageMinQuality=vrJam.barrageMinQuality,
+    jammingVersion=1,podAssignmentVersion=1,jammingPods=vrJam.report(st),barrageMinQuality=vrJam.barrageMinQuality,
     ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
     coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
     f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
@@ -4006,11 +4197,11 @@ local function vrTargets(playerName,slotUnit,offset)
   for index=offset or 1,#targetList do
     local record=vrTargetRecord(targetList[index],targetMap,st,unit)
     page.items[#page.items+1]=record
-    if #vrJson(page)>3800 then
+    if #vrJson(page)>3770 then
       page.items[#page.items]=nil
       local kept=page.items
       page.items={record}
-      local oversized=#vrJson(page)>3800
+      local oversized=#vrJson(page)>3770
       page.items=kept
       if oversized then
         page.omitted=page.omitted+1

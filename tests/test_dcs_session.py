@@ -110,7 +110,7 @@ class SessionHookTests(unittest.TestCase):
         for sequence, (action, value) in enumerate([
                 ('pod_mode', 'P3:DECEPTION'), ('pod_role', 'P3:PROTECT'),
                 ('pod_band', 'P6:VHF_UHF'), ('pod_power', 'P9:HIGH'),
-                ('pod_type', 'P1:ALQ99_HIGH')], 2):
+                ('pod_type', 'P1:ALQ99_HIGH'),('pod_target','P3:2:T13'),('pod_target','P3:2:NONE')], 2):
             self.g.now += .25
             self.request(2, 1, generation, sequence, 'SET', action, value, context)
             self.flush()
@@ -122,7 +122,8 @@ class SessionHookTests(unittest.TestCase):
         for sequence, (action, value) in enumerate([
                 ('pod_mode', 'P3:BARRAGE;error("bad")'), ('pod_role', 'P3:GUARD'),
                 ('pod_band', 'P33:X'), ('pod_power', 'P0:HIGH'),
-                ('pod_type', 'P1:ALQ249_MID'), ('pod_unknown', 'P3:LOW')], 10):
+                ('pod_type', 'P1:ALQ249_MID'), ('pod_unknown', 'P3:LOW'),
+                ('pod_target','P3:3:T13'),('pod_target','P3:2:T13;error()')], 10):
             self.g.now += .25
             self.request(2, 1, generation, sequence, 'SET', action, value, context)
             self.flush()
