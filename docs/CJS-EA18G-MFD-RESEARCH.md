@@ -1,10 +1,10 @@
 # CJS EA-18G cockpit pages
 
-**Feasibility study · 14 December 2026 · project revision `dbbe396fee82`**
+**Feasibility study · 14 December 2026 · runtime revision `dbbe396fee82` · includes PoBIT F-16V 3.1 comparison**
 
 The supplied CJS Player Module has enough Lua display code to justify a prototype. Aim for five separately selectable Growler pages inside the existing TAC menu on the left DDI, right DDI and center AMPCD. Start with **HSD on the left DDI**. Keep the native panel available on Ctrl+Shift+J until the cockpit covers every workflow.
 
-The main uncertainty is whether a cockpit device can reliably tell which display is showing TAC and receive a button press without another Hornet action firing. That is the first live test. The supplied files do not establish that the Hornet supports five additional top-level avionics formats.
+**Revised recommendation.** Route selected bezel inputs through an EA-18G Lua device. Give each press and release to one recipient, either the Growler page or the original Hornet display. Use the existing TAC format to host the five pages. First prove that the correct display can be identified and that stock buttons still work outside TAC. The supplied files do not establish support for five additional compiled Hornet formats.
 
 ## What the pilot would see
 
@@ -19,7 +19,7 @@ The supplied `Menu_TAC.lua` leaves six positions unlabeled. I would use five of 
 | PB16 | CONFIGURE | Group setup and display options. Preserve the five-second reset confirmation and capability checks. |
 | PB19 | Spare | Leave available while testing for conflicts and crowded labels. |
 
-Inside a Growler page, reuse only verified idle positions for BACK, PREV, NEXT, SELECT and context actions. Keep working Hornet shortcuts visible and allow normal navigation away. Clear the custom view on loss of TAC, power, valid aircraft or display identity. If too few positions are free, use one AEA entry with a page index and dedicated EA-18G bindings. Avoid replacing a working Hornet page.
+Inside a Growler page, use the same positions for BACK, PREV, NEXT, SELECT and context actions. Keep working Hornet shortcuts visible and allow normal navigation away. Clear the custom view on loss of TAC, power, valid aircraft or display identity. If too few positions are free, use one AEA entry with a page index and dedicated EA-18G bindings. Avoid replacing a working Hornet page.
 
 Each display should remember its own page, scroll position and inspection focus. The goal is to keep HSD open on one display while using another page on a second display. Whether DCS permits the same underlying TAC format on multiple displays needs a live test. If it enforces exclusivity, support one active display first and test SUPT as a second host.
 
@@ -39,11 +39,30 @@ Paths below are relative to the Player Module's `Cockpit/Scripts/` unless stated
 
 Cockpit devices run in separate Lua environments. Use named parameters for display state, with a different prefix per screen. CJS already selects display-specific materials through `MDG_init_specifics`. Resolve the display at page construction and test that each screen responds only to its own prefix. See the community references for [Lua device lifecycle](https://modding.caffeinesimulations.com/Aircraft/Lua/Devices/avLuaDevice/) and [shared parameters](https://modding.caffeinesimulations.com/Aircraft/Lua/BasicPrinciples/).
 
-### Button routing
+## What changed after inspecting PoBIT F-16V 3.1
+
+The useful example is how PoBIT handles the **two existing side displays**. Its optional center display also has a custom model and its own controls. The Growler already has a center AMPCD. There is no reason to add another cockpit model for this project.
+
+The following paths refer to the supplied PoBIT `Repository/F16V_CORE_3.1/files/` tree. Cockpit paths start under `Mods/aircraft/F-16C/Cockpit/Scripts/`.
+
+| PoBIT evidence | Decision for the EA-18G |
+| --- | --- |
+| `F16V_Core/Input/navpod_ddi.lua` lines 3–181, 565–629 and 762–841 | Validate connector, device, command and argument before redirecting a button. Remember who handled the press until release, ignore duplicate downs and clean up held buttons on unload. This is stronger than observing button animations. |
+| The same file, lines 210–310, 338–451 and 718–752 | PoBIT tracks display selections separately and checks the resulting native slot before accepting a page change. CJS labels `PAGE_NONE` as display off and provides no equivalent selectable blank slot in the supplied menus. Keep TAC as the host and verify it independently on each screen. |
+| `Displays/MFD/indicator/MFD_left_init.lua` lines 50–55 and `MFD_right_init.lua` lines 51–56 | Each side calls an adapter with its own identity. Give each CJS display its own page state and parameter prefix. Keep the existing cautions, brightness and power behavior. |
+| `Scripts/Input/Loader.lua` lines 59–76 and cockpit `F16V_Core/Input/router_config.lua` | PoBIT processes resolved bindings before registering them with DCS. Avoid changing the global input loader. Provide opt-in Growler bindings only under the Player Module's `Input/EA-18G/`. |
+
+PoBIT ships a native DLL, a separate connector and protected Lua loaders, including the display adapter. The readable routing code takes a display snapshot and callbacks as inputs. It does not show how to obtain equivalent Hornet state. The proposed EA-18G implementation would use original Lua and the existing Growler transport. It would have no PoBIT dependency.
+
+### EA-18G input and display ownership
 
 The left, right and center devices are 35, 36 and 37 in this copy. All three use commands 3011–3030. A command number by itself cannot identify the display. The corresponding PB2 draw arguments are 55, 80 and 184. Obtain the actual mapping from `clickabledata.lua` and `command_defs.lua`. Some draw argument sequences skip numbers. Keyboard and joystick profiles in the Player Module’s `Input/EA-18G/` also address the original devices directly.
 
-Test for a named TAC-only text element on each display with `list_indication` or an equivalent indication check. Use the indicator indices published in `device_init.lua`, which differ from device IDs. Check for false positives when the display is off or another format opens. Compare physical and bound press/release events with the corresponding draw arguments. Polling can miss short presses. A listener alone gives no guarantee of consuming a stock action. If ownership is uncertain, disable Growler input and test custom bindings. The [device API reference](https://modding.caffeinesimulations.com/Aircraft/Lua/Stubs/DeviceStubs/) describes these inspection functions.
+1. **Identify the aircraft.** Check the exact aircraft type in the running device. Verify whether the earlier clickable setup also has a reliable G-only identifier. If it cannot distinguish the G, leave shared clickables untouched and start with EA-18G-only bindings. Never redirect E/F inputs based on the shared cockpit path.
+2. **Confirm the active format.** Probe a named TAC-only element with `list_indication` using the indicator indices published by `device_init.lua`. These differ from device IDs. Compare with `get_page_by_mode` during page and power changes to determine whether that callback reflects the current screen or just initialization. A pressed button alone cannot establish the active format. See the [device API reference](https://modding.caffeinesimulations.com/Aircraft/Lua/Stubs/DeviceStubs/).
+3. **Prove one button.** Left PB2 uses `pnt_55`, device 35, command 3012 and argument 55. Validate both `action` and `stop_action` before assigning the clickable to the Growler controller. On confirmed left TAC, consume the input locally and show a test page. For stock formats, forward the original down and up once to the original device. Test that forwarding still works after reassignment without recursion, repeated clicks or lost animation. If it fails, restore the stock definition before expanding the test.
+4. **Preserve hardware profiles.** Five bundled EA-18G joystick profiles contain 99 entries keyed to original display device/command pairs. Replacing the default command IDs can strand saved bindings. Keep the stock actions available and add separate Growler-aware bindings. Existing direct hardware or export calls may bypass the router. Verify each supported input path and prevent a single physical key from invoking both routes.
+5. **Expand gradually.** Test the six proposed positions on one screen, then the right DDI and AMPCD. Leave PB17 and PB18 with the Hornet. On loss of confirmed ownership, stop accepting new Growler actions and release held inputs to their original recipient. A page switch during a press must never turn a local release into a stock command.
 
 ## Keep one client session
 
@@ -69,6 +88,10 @@ The line between the Lua device and client hook is the proposed connection. The 
 
 ## Evidence and next decision
 
+The follow-up Lua 5.1 check loaded the readable PoBIT input helpers with a temporary mapping built from the CJS clickable definitions and EA-18G input profiles. All 60 clickables and 120 default keyboard/joystick entries mapped to distinct buttons with paired down/up events. An intentionally mismatched argument rejected the clickable set before any changes. A separate simulation with synthetic F-16 display state checked menu handoff, duplicate presses, independent right-side forwarding, release across a page change and cleanup. No PoBIT executable, DLL or protected module was run.
+
+With the CJS page tables in memory, a mock aircraft check selected five placeholder views for each of the three G screens, preserved the common layers and excluded E, F and unknown types. The test supplied the aircraft identity. It cannot establish when DCS exposes that identity, whether native forwarding works or whether a physical binding reaches the controller.
+
 Offline checks used Lua 5.1 with stubbed DCS functions. Both DDI and AMPCD configurations resolved TAC and SUPT with their expected layers. The TAC label check found the six positions above. SUPT lacked labels at PB4, 5, 7, 9, 13, 14 and 17 after reserving MENU. Source checks matched all 60 clickable buttons and 120 keyboard/joystick routes. A separate stub test checked parameter and parent metadata for 45 placeholder, text and circle elements across five groups and three screen prefixes. A two-peer in-memory test reproduced session retirement. **Live rendering, input handling and multiplayer compatibility remain unverified.**
 
 All 182 tests in the following suites passed against the current implementation. They establish the baseline for future cockpit work.
@@ -79,7 +102,7 @@ python -m unittest tests.test_native_panel_lua tests.test_tactical_map tests.tes
 
 | Live test, in order | Pass condition |
 | --- | --- |
-| 1. Desktop on the VR PC, isolated test installation | Confirm loaded versions and baseline CJS behavior. Show one changing test value on left TAC only. Test PB2 with mouse and bindings, BACK, MENU, rapid input, power cycles and format changes. No stock side effects or E/F changes. |
+| 1. Desktop on the VR PC, isolated test installation | Confirm loaded versions and baseline CJS behavior. Show one changing test value on left TAC only. Test PB2 with mouse and bindings, including its stock HSI function on SUPT. Test release after a page switch, BACK, MENU, rapid input and power cycles. No stock side effects or E/F changes. |
 | 2. Read-only data | Confirm the round trip, then HSD with the dialog closed. Verify correct display identity, two simultaneous pages, loss of feed and clean recovery. |
 | 3. Interaction and multiplayer | Add the other four pages and enable actions incrementally. Verify one press produces at most one action. Test late replies, transfers, slot changes, reconnects and mission restarts. Use both clients for pilot isolation. Compare multiplayer integrity results to unmodified CJS under the same server settings. |
 | 4. VR and rollback | Inspect both eyes, day/night, bezel reach, caution overlap, display exports and frame time with one and multiple pages. Save previews and live evidence separately. Restore the original files and verify normal CJS and panel behavior. |
