@@ -24,17 +24,18 @@ class ESMTrackTests(unittest.TestCase):
           for t=0,120,2 do jet.z=-18000+t*300; sampleTracks(100+t) end
         ''')
 
-    def fly_radial(self, direction):
+    def fly_radial(self, direction, speed=100):
+        self.lua.globals().speed=speed
         self.lua.globals().direction=direction
         self.lua.execute("""
           state.xmit=false
           for t=0,200,2 do jet.z=(t-200)*220; sampleTracks(100+t) end
-          function jet:getVelocity() return {x=direction*100,z=0} end
+          function jet:getVelocity() return {x=direction*speed,z=0} end
           tracked=state.esm.tracks['Flap Lid']
           initial=tracker.summary(tracked,now).quality
           minimum=initial
           for t=2,220,2 do
-            jet.x=direction*t*100; sampleTracks(300+t)
+            jet.x=direction*t*speed; sampleTracks(300+t)
             minimum=math.min(minimum,tracker.summary(tracked,now).quality)
           end
         """)
@@ -42,6 +43,55 @@ class ESMTrackTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('minimum'),self.lua.eval('initial'))
         self.assertLess(self.lua.eval('tracker.measured(tracked,now).quality'),4)
         self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],self.lua.eval('initial'))
+
+    def check_radial_jam(self,direction):
+        self.fly_radial(direction,80)
+        self.lua.execute("""
+          attack.summary=realJamSummary
+          state.loadout='2xALQ249'; state.dir='AUTO'; state.xmit=true
+          attack.ensure(state); pick(state,a.name)
+          assert(attack.command(state,'pod_mode','P3:DECEPTION',now))
+          run()
+        """)
+        self.assertFalse(self.lua.eval('a.radar'))
+        self.lua.execute("""
+          for t=522,546,2 do
+            jet.x=jet.x+direction*160; sampleTracks(t); run()
+          end
+        """)
+        contact=self.contacts()['Flap Lid']['track']
+        self.assertEqual((contact['age'],contact['state']),(26,'STALE'))
+        self.assertEqual(contact['quality'],4)
+        self.assertEqual(self.lua.eval('attack.report(state)[1].channels[1][4]'),4)
+        self.assertIsNone(self.lua.eval('attack.summary(state,a.name,now)'))
+        self.lua.execute('service(548); sampleTracks(548)')
+        self.assertTrue(self.lua.eval('a.radar'))
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],4)
+
+    def test_inbound_q4_survives_own_jam(self):
+        self.check_radial_jam(1)
+
+    def test_outbound_q4_survives_own_jam(self):
+        self.check_radial_jam(-1)
+
+    def test_single_noisy_radial_bearing_does_not_replace_q4_with_q3(self):
+        self.fly_radial(1)
+        self.lua.execute("""
+          local fix=tracked.lastFix
+          local sample=tracked.localObservation
+          sample.angle=math.atan2(fix.eastM-sample.e,fix.northM-sample.n)+math.rad(0.9)
+          tracked.estimate={n=fix.northM,e=fix.eastM,nn=200000,ne=0,ee=200000,geometry=10,looks=8}
+          tracked.fitTime=now
+          function noisySample()
+            now=now+2; tracked.lastObserved=now; sample.time=now
+            tracker.updateRadial(tracked,state,now,tracker.measured(tracked,now))
+          end
+          noisySample()
+        """)
+        self.assertEqual(self.lua.eval('tracker.measured(tracked,now).quality'),3)
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],4)
+        self.lua.execute('noisySample(); noisySample()')
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],3)
 
     def test_steady_quality_across_course_jitter_and_brief_dropout(self):
         self.fly_radial(1)

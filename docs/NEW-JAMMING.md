@@ -53,7 +53,12 @@ with the prior position within measurement uncertainty. A straight-in approach
 alone cannot create a fix. Turning away from alignment, inconsistent bearings,
 a rebuilt track or a new identity ends the hold. Ship tracks use normal ageing.
 
-Missed samples do not renew the six-second hold freshness window. Accumulated dwell and the previous fix can be
+A small bearing discrepancy of up to one degree can no longer replace Q4
+with Q3 on a single sample. The receiver bridges up to two samples within
+six seconds of the accepted fix. While this aircraft suppresses the same
+emitter, the receiver checks alignment against its saved estimate every two
+seconds and retains Q4 through the next sampling interval. Observation age
+continues to increase and stale tracks remain ineligible for new assignments. Accumulated dwell and the previous fix can be
 reused on a consistent return within 180 seconds. Silence earns no progress.
 ESM fix completion and cockpit transfer still require the measured solution.
 See the [deception channel preview](../screenshots/pod-channel-cards/11-long-labels-and-lost.png).
@@ -122,7 +127,7 @@ build. Before testing, commit/push the intended branch, then check local changes
 on every PC and pull with `git pull --ff-only`. Record the same revision on each
 machine. With a coordinated closed-DCS test window, run the existing server and
 client installers against an explicit test mission/profile. Verify mission
-adapter 1.23 and matching hook capabilities in the running mission's logs/STATUS.
+adapter 1.24 and matching hook capabilities in the running mission's logs/STATUS.
 Use the installer's previous mission/hook backups for rollback and reload to
 verify the restored version.
 

@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.23"
+local VR_MISSION_VERSION = "1.24"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.23 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.24 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.24** | 14 December 2026 | Preserve earned Q4 on aligned inbound and outbound legs during own suppression and brief bearing discrepancies. Keep observation age and measured fix requirements unchanged. |
 | **1.23** | 14 December 2026 | Use fresh Q2+ ESM estimates on F10, stabilize aligned track quality, add pilot status-message visibility and trigger a power-1000 DCS explosion on successful PROTECT removal. Pair with the inspection-only HSD and EMITTERS, merged CONFIGURE page and faster relay and hook. |
 | **1.22** | 14 December 2026 | Retain earned land-track quality during aligned inbound and outbound flight. Remove the ATTACK deception analysis timer while keeping Q4. Halve EW panel, status and completed target-list polling intervals. |
 | **1.21** | 14 December 2026 | Retain paused dwell up to 180 seconds. Allow automatic PROTECT rolls without an analysed emitter and report independent 10-second channel countdowns. Pair with the faster hook, relay and native panel. |

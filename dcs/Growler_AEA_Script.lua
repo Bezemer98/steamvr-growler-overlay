@@ -2385,7 +2385,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.23"
+local VR_MISSION_VERSION = "1.24"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -3071,6 +3071,7 @@ function vrTracks.receiver(unit,st,now)
     receiver.course=math.atan2(v.z,v.x)
   end
   local own=unit:getPoint()
+  receiver.north,receiver.east=own.x,own.z
   local eligible=vrUiTargets(unit,st)
   local ordered={}
   for name,target in pairs(eligible) do ordered[#ordered+1]={name=name,target=target} end
@@ -3296,13 +3297,31 @@ function vrTracks.measured(track,now)
 end
 -- Keep one earned fix per track. Only the two-second receiver service can
 -- renew it. Polls, stale bearings and a new track identity cannot build quality.
-function vrTracks.updateRadial(track,course,now,measured)
+function vrTracks.updateRadial(track,st,now,measured)
+  local receiver=st.esm
+  local course=receiver.course
   local obs=track.localObservation
   local fix=track.lastFix
-  -- Brief missed samples use the existing six-second freshness window.
-  -- Never refresh the timer without a new local observation.
-  if not obs or obs.time~=now then return end
   local limit=track.radialFix and 40 or 30
+  if not obs or obs.time~=now then
+    -- Own suppression can outlast the normal six-second gap. Check alignment
+    -- against the earned position each tick without advancing observation time.
+    local owner=AEA.targets and AEA.targets[track.name]
+    if fix and fix.quality>=4 and course and receiver.north and receiver.time==now
+        and fix.epoch==track.rebuildEpoch and now-fix.time<=vrJam.dwellSeconds
+        and owner and owner.ownsEmission and owner.jammer==st.unitName
+        and owner.unit==track.object and owner.trackId==track.id and now<=owner.jamUntil then
+      local bearing=math.atan2(fix.eastM-receiver.east,fix.northM-receiver.north)
+      if math.abs(math.cos(bearing-course))>=math.cos(math.rad(limit)) then
+        track.radialFix=fix
+        track.suppressedUntil=now+3
+      else
+        track.suppressedUntil=nil
+      end
+    end
+    return
+  end
+  track.suppressedUntil=nil
   track.radialFix=nil
   if track.category=="SEA" then track.lastFix=nil; return end
   if fix and course and now-fix.time<=vrJam.dwellSeconds and fix.epoch==track.rebuildEpoch
@@ -3310,6 +3329,13 @@ function vrTracks.updateRadial(track,course,now,measured)
     local dn,de=fix.northM-obs.n,fix.eastM-obs.e
     local errorAngle=math.abs(vrTracks.wrap(obs.angle-math.atan2(de,dn)))
     local tolerance=3*obs.sigma+math.atan2(fix.ellipse.majorM,math.sqrt(dn*dn+de*de))
+    -- A small bearing outlier must not permanently replace Q4 with Q3.
+    -- Bridge at most two samples without renewing the accepted fix.
+    if errorAngle>tolerance and errorAngle<=math.rad(1) and fix.quality>=4
+        and measured.quality==3 and now-fix.time<6 then
+      track.radialFix=fix
+      return
+    end
     -- Retain the tighter solution across same-grade fluctuations.
     if errorAngle<=tolerance and (measured.quality<fix.quality or
         (measured.quality==fix.quality and measured.ellipse and measured.ellipse.majorM>=fix.ellipse.majorM)) then
@@ -3327,11 +3353,13 @@ end
 function vrTracks.summary(track,now)
   local result=vrTracks.measured(track,now)
   local fix=track.radialFix
-  if fix and now-fix.time<=6 and fix.epoch==track.rebuildEpoch and result.quality<fix.quality then
+  local retained=fix and (now-fix.time<=6 and fix.quality or
+    (track.suppressedUntil and now<=track.suppressedUntil and 4))
+  if retained and fix.epoch==track.rebuildEpoch and result.quality<retained then
     if not result.ellipse or result.quality<2 then
       result.northM=fix.northM; result.eastM=fix.eastM; result.ellipse=fix.ellipse
     end
-    result.quality=fix.quality
+    result.quality=retained
   end
   return result
 end
@@ -3458,7 +3486,7 @@ function vrEsm.update(st,now)
   for name,track in pairs(r.tracks) do
     track.name=name
     local summary=vrTracks.measured(track,now)
-    vrTracks.updateRadial(track,r.course,now,summary)
+    vrTracks.updateRadial(track,st,now,summary)
     if not track.eventSeen then vrEsm.event(st,track,"NEW_EMITTER",now); track.eventSeen=true end
     if summary.age>15 and not track.signalLost then
       track.signalLost=true; vrEsm.event(st,track,"TRANSMISSION_LOST",now)
