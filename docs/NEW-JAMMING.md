@@ -3,7 +3,7 @@
 Development branch: `new-jamming`. This implements the requested jamming pass
 on the existing native EW panel and ESM tracker. The current brief is
 `Jamming update.txt`; the owner resolved its Q2/Q3 conflict on 7 December 2026:
-**barrage requires Q3**. ATTACK deception requires Q4 and usable analysis time. The older
+**barrage requires Q3**. ATTACK deception requires Q4. The older
 `NEW-JAMMING-IMPLEMENTATION-PLAN.md` and progress ledger are historical context,
 not the current implementation checklist.
 
@@ -43,16 +43,19 @@ unresolved composite functions must not inherit unrestricted jamming effects.
 
 Barrage uses track quality, range, geometry, power, pod type and target
 resistance. Q4 reaches its maximum quality factor; Q5 further improves deception.
-Deception uses sustained fresh
-emitting observations to analyse the selected radar; waiting on a silent radar
-does not complete analysis. LOW/NORMAL/HIGH have no effect on deception.
-Changing incompatible configuration or receiver/target identity invalidates
-readiness. Pod state reports blocked quality/band, analysis and channel usage.
+ATTACK deception can start on the first eligible gameplay tick. There is no
+additional pod analysis timer. LOW/NORMAL/HIGH have no effect on deception.
 
-After a signal drops, the receiver retains accumulated dwell for up to 180
-seconds. ATTACK deception analysis can also pause for 180 seconds while its
-channel is free. Silence earns no progress. Existing freshness, estimation,
-identity and cockpit transfer checks still apply.
+The receiver retains earned land-emitter track quality within 15 degrees of
+either end of the horizontal flight vector. Each fresh local bearing must agree
+with the prior position within measurement uncertainty. A straight-in approach
+alone cannot create a fix. Turning away from alignment, inconsistent bearings,
+a rebuilt track or a new identity ends the hold. Ship tracks use normal ageing.
+
+Signal loss suspends the hold. Accumulated dwell and the previous fix can be
+reused on a consistent return within 180 seconds. Silence earns no progress.
+ESM fix completion and cockpit transfer still require the measured solution.
+See the [deception channel preview](../screenshots/pod-channel-cards/11-long-labels-and-lost.png).
 
 With XMIT on, PROTECT checks incoming hostile active or semi-active radar-guided
 DCS missiles every 0.5 seconds. The missile must be closing on its reported
@@ -88,7 +91,7 @@ See the DCS community API references for [shot events](https://wiki.hoggitworld.
 [guidance types](https://wiki.hoggitworld.com/view/DCS_Class_Weapon).
 
 The ALQ-249 deception design target is strong suppression of supported SA-10
-radars between 60 and 18 NM under valid band, aspect, LOS and Q4 analysis
+radars between 60 and 18 NM under valid band, aspect, LOS and Q4 track
 conditions. It is a gameplay calibration target. A whole site can contain
 multiple radar units/bands and needs enough compatible channels. Actual DCS
 acquisition, launches and guidance must be measured independently of emission
@@ -115,7 +118,7 @@ build. Before testing, commit/push the intended branch, then check local changes
 on every PC and pull with `git pull --ff-only`. Record the same revision on each
 machine. With a coordinated closed-DCS test window, run the existing server and
 client installers against an explicit test mission/profile. Verify mission
-adapter 1.21 and matching hook capabilities in the running mission's logs/STATUS.
+adapter 1.22 and matching hook capabilities in the running mission's logs/STATUS.
 Use the installer's previous mission/hook backups for rollback and reload to
 verify the restored version.
 

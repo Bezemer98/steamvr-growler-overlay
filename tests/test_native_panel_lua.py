@@ -572,7 +572,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(len(self.requests),before)
         self.lua.execute("findControl('pod_role','P9:ATTACK').click()")
         self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('pod_role','P9:ATTACK'))
-        self.assertTrue(any('ANALYSING 65%' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
+        self.assertFalse(any('ANALYSING' in str(w['text']) for _,w in self.lua.globals().widgets.items()))
 
     def test_pod_controls_require_both_capabilities_and_hide_legacy_band(self):
         self.update(status=self.jamming_status(jammingTransportVersion=0))

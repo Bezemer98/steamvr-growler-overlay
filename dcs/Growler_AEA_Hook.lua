@@ -1,8 +1,8 @@
 -- Growler EW dispatch over the DCS multiplayer session.
 local clock = DCS.getRealTime
 local MAX_CLIENTS = 32
-local STATUS_INTERVAL = 0.375
-local TARGETS_INTERVAL = 1.0
+local STATUS_INTERVAL = 0.1875
+local TARGETS_INTERVAL = 0.5
 local MAP_INTERVAL = 0.5
 local COMMAND_INTERVAL = 0.15
 local CLIENT_IDLE_TIMEOUT = 120

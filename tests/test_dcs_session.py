@@ -35,7 +35,7 @@ class SessionHookTests(unittest.TestCase):
 
     def test_faster_status_still_rate_limited(self):
         generation=self.negotiate(2,'a'*32)
-        for seq,delay in enumerate((0,.2,.2),1):
+        for seq,delay in enumerate((0,.1,.1),1):
             self.g.now+=delay
             self.request(2,1,generation,seq,'STATUS','','','')
             self.flush()

@@ -5,7 +5,7 @@ this filename stable so existing mission references and updater recognition
 continue to work. The appended integration has its own version stamp:
 
 ```lua
-local VR_MISSION_VERSION = "1.21"
+local VR_MISSION_VERSION = "1.22"
 ```
 
 The original supplied gameplay script remains the unchanged **v2.0** baseline.
@@ -17,7 +17,7 @@ things; neither replaces the gameplay version.
 - The native panel header reserves the space beside HEAT for three-digit heat
   values. The adapter version remains available in live STATUS data and logs.
 - The server `dcs.log` contains
-  `[GrowlerAEA] Mission adapter v1.21 loaded (gameplay baseline v2.0; protocol v1)`.
+  `[GrowlerAEA] Mission adapter v1.22 loaded (gameplay baseline v2.0; protocol v1)`.
 - `update-dcs-server.bat` reports the source version it prepares and installs.
   That confirms the copied file, not that an already running or embedded
   mission has loaded it. Update/reload the `.miz` and check the server log.
@@ -30,6 +30,7 @@ file does not replace a copy embedded in a `.miz`.
 
 | Adapter version | Date | Changes |
 | --- | --- | --- |
+| **1.22** | 14 December 2026 | Retain earned land-track quality during aligned inbound and outbound flight. Remove the ATTACK deception analysis timer while keeping Q4. Halve EW panel, status and completed target-list polling intervals. |
 | **1.21** | 14 December 2026 | Retain paused dwell up to 180 seconds. Allow automatic PROTECT rolls without an analysed emitter and report independent 10-second channel countdowns. Pair with the faster hook, relay and native panel. |
 | **1.20** | 11 December 2026 | Report authoritative per-pod channel tracks/effects and support explicit channel target selection through the native cards and F10. Bind selections to receiver track and radar runtime identities; clear/replace one channel without changing the others. Add assignment capability v1 and target band/support metadata; preserve gameplay calibration and automatic PROTECT channels. |
 | **1.19** | 7 December 2026 | New-jamming development: per-pod band, mode, role and power; Q3 barrage and analysed Q4 deception; bounded allocation and thermal state; guarded 10 NM missile response. Require jamming/transport capability v1 for pod controls. Uses inferred simulation profiles and unit emission control; live DCS and headset acceptance pending. See [new jamming](NEW-JAMMING.md). |

@@ -10,6 +10,33 @@ from tests.dcs_hook_fixture import DcsHookFixture
 
 
 class WorkerTransferTests(unittest.TestCase):
+    def test_ew_polling_intervals_with_fast_replies(self):
+        clock=[100.0]
+        times={'STATUS':[], 'TARGETS':[]}
+
+        class Worker(NetworkWorker):
+            def msleep(self, milliseconds):
+                clock[0]+=milliseconds/1000
+                if clock[0]>102: self._stopping=True
+
+        class Remote:
+            identity='session'
+            def __init__(self, channel): pass
+            def connect(self): pass
+            def check(self): pass
+            def close(self): pass
+            def request(self, kind, *args):
+                times[kind].append(clock[0])
+                return {'ready':True,'unit':'Growler'} if kind=='STATUS' else []
+
+        with patch('overlay.worker.DcsSessionClient',Remote),patch('overlay.worker.time.monotonic',lambda:clock[0]):
+            Worker(None).run()
+        for kind,interval in [('STATUS',.2),('TARGETS',.525)]:
+            samples=times[kind]
+            self.assertGreaterEqual(len(samples),3)
+            for a,b in zip(samples,samples[1:]):
+                self.assertAlmostEqual(b-a,interval,delta=.026)
+
     def test_slow_hsd_queries_do_not_starve_status_or_optional_streams(self):
         clock=[100.0]; status_times=[]; kinds=[]
         class Worker(NetworkWorker):

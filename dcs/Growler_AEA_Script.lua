@@ -1567,7 +1567,7 @@ function vrJam.ensure(st)
     if newPod then
       pod={id=spec[1],type=spec[2],mode="BARRAGE",role="ATTACK",power=st.power or "NORM",
         band=spec[2]=="ALQ99_LOW" and "L_S" or "X",heat=manual and old[spec[1]] and old[spec[1]].heat or 0,
-        coolingUntil=manual and old[spec[1]] and old[spec[1]].coolingUntil or 0,analysisTracks={},
+        coolingUntil=manual and old[spec[1]] and old[spec[1]].coolingUntil or 0,
         busy=manual and old[spec[1]] and old[spec[1]].busy or {}}
       pod._specKind=spec[2]; pod._new=true
     end
@@ -1580,7 +1580,7 @@ function vrJam.ensure(st)
       local protect=st.jamPreset=="DEFENSIVE" or (st.jamPreset=="BALANCED" and #pods>=2 and i==#pods)
       pod.role=protect and "PROTECT" or "ATTACK"
       if protect then pod.mode="DECEPTION" end
-      pod.analysisTracks={}; pod._new=nil
+      pod._new=nil
       end
     end
     st._appliedPreset=st.jamPreset
@@ -1633,28 +1633,7 @@ end
 function vrJam.supports(pod,band)
   return vrJam.profiles and vrJam.profiles.supports(pod.type,band) or false
 end
-function vrJam.analysisKey(u,track,pod)
-  return tostring(u:getID())..":"..tostring(track.id)..":"..tostring(track.rebuildEpoch or 0)..":"..pod.band
-end
-function vrJam.ready(pod,st,u,now,summary,track)
-  local name=u:getName()
-  local record=pod.analysisTracks[name]
-  local key=vrJam.analysisKey(u,track,pod)
-  if not record or record.key~=key or now-(record.sample or now)>vrJam.dwellSeconds then
-    record={key=key,seconds=0,last=now,sample=track.lastObserved}
-    pod.analysisTracks[name]=record
-  end
-  local profile=vrJam.profile(u)
-  local emitting,radar=pcall(function() return u:getRadar() end)
-  local sample=track.lastObserved or now
-  local delta=math.max(0,math.min(2,sample-(record.sample or sample)))
-  if summary.quality>=4 and emitting and radar==true and now-record.last<=3 and sample-(record.sample or sample)<=3 then record.seconds=record.seconds+delta end
-  record.last=now; record.sample=sample
-  local required=profile.analysisSeconds or 30
-  pod.analysis=math.floor(100*math.min(1,record.seconds/required))
-  return record.seconds>=required
-end
-function vrJam.score(now,jammer,st,pod,u,assignedCount,analyse)
+function vrJam.score(now,jammer,st,pod,u,assignedCount)
   local profile=vrJam.profile(u)
   if not profile.effects then return nil,"UNSUPPORTED" end
   if not vrJam.supports(pod,profile.band) or pod.band~=profile.band then return nil,"BAND MISMATCH" end
@@ -1681,15 +1660,6 @@ function vrJam.score(now,jammer,st,pod,u,assignedCount,analyse)
   local maxRange=pod.type=="ALQ249_MID" and 80 or 65
   if pod.mode=="BARRAGE" then maxRange=maxRange*powerMods(pod.power).rangeMul end
   if range>=maxRange then return nil,"OUT OF RANGE" end
-  local ready=true
-  if pod.mode=="DECEPTION" and not hold then
-    if analyse then ready=vrJam.ready(pod,st,u,now,summary,track)
-    else
-      local r=pod.analysisTracks[u:getName()]
-      ready=r and r.key==vrJam.analysisKey(u,track,pod) and r.seconds>=(profile.analysisSeconds or 30)
-    end
-  end
-  if hold and pod.mode=="DECEPTION" then pod.analysis=100 end
   local modern=tier>=3
   local ngj=pod.type=="ALQ249_MID"
   local base=pod.mode=="DECEPTION" and (ngj and (modern and .95 or .99) or (modern and .65 or .88))
@@ -1701,8 +1671,8 @@ function vrJam.score(now,jammer,st,pod,u,assignedCount,analyse)
   if pod.mode=="BARRAGE" then
     probability=probability*(pod.power=="LOW" and .75 or pod.power=="HIGH" and 1.15 or 1)/math.max(1,assignedCount or 1)
   end
-  return {unit=u,targetName=u:getName(),score=ready and clamp01(probability) or 0,rangeNm=range,tier=tier,
-    pod=pod,ready=ready,profile=profile,trackId=track.id,trackQuality=summary.quality},ready and "READY" or "ANALYSING"
+  return {unit=u,targetName=u:getName(),score=clamp01(probability),rangeNm=range,tier=tier,
+    pod=pod,profile=profile,trackId=track.id,trackQuality=summary.quality},"READY"
 end
 function vrJam.run(now,jammer,st)
   computeAllocation(st)
@@ -1732,11 +1702,11 @@ function vrJam.run(now,jammer,st)
     end
   end
   for _,pod in ipairs(st.jammingPods) do
-    pod.channelStates={}; pod.slotAnalysis={}; pod.slots={}
-    pod.used=0; pod.analysis=0; pod.state=not st.xmit and "OFF" or "IDLE"
+    pod.channelStates={}; pod.slots={}
+    pod.used=0; pod.state=not st.xmit and "OFF" or "IDLE"
     if now<(pod.coolingUntil or 0) then pod.state="COOLING"
     elseif pod.role=="ATTACK" then
-      local selected={}; local analyses={}
+      local selected={}
       for slot=1,pod.capacity do
         local pick=pod.picks and pod.picks[slot]
         if pick and not st.manualTargets[pick.name] then pod.picks[slot]=false; pick=false end
@@ -1749,36 +1719,23 @@ function vrJam.run(now,jammer,st)
           if pick~=false and (pick==nil or pinned) and not claimed[name] and
               (not reserved[name] or reserved[name]==pod.id..":"..slot) and
               (st.targetingMode~="MANUAL" or st.manualTargets[name]) then
-            local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
+            local t,reason=vrJam.score(now,jammer,st,pod,u,1)
             if t then
               t.channel=slot; selected[#selected+1]=t; claimed[name]=true; pod.slots[slot]=name
-              pod.slotAnalysis[slot]=pod.analysis or 0; analyses[name]=pod.analysisTracks[name]
               break
             elseif pinned then pod.channelStates[slot]=reason end
             if pod.state=="IDLE" then pod.state=reason end
           end
         end
       end
-      -- A live second channel must not erase the first channel's paused dwell.
-      local spare=pod.capacity-#selected
-      for name,record in pairs(pod.analysisTracks) do
-        if spare<=0 then break end
-        if not analyses[name] and now-(record.sample or -1000)<=vrJam.dwellSeconds then
-          analyses[name]=record
-          spare=spare-1
-        end
-      end
-      pod.analysisTracks=analyses; pod.used=#selected
+      pod.used=#selected
       for _,t in ipairs(selected) do
         if pod.mode=="BARRAGE" then t.score=t.score/math.max(1,#selected) end
-        local ts=AEA.targets[t.targetName]
-        if t.ready then
-          keep[t.targetName]=true; st.usedTargets=st.usedTargets+1
-          ts=engageRadar(now,jammer,st,t)
-          pod.state=ts and ts.jammer and ts.jammer~=st.unitName and "IN USE" or "ACTIVE"
-        else pod.state="ANALYSING" end
-        pod.channelStates[t.channel]=t.ready and "READY" or "ANALYSING"
-        local line=t.ready and jammedSamLine(now,jammer,t,ts) or t.targetName.." ANALYSING "..pod.analysis.."%"
+        keep[t.targetName]=true; st.usedTargets=st.usedTargets+1
+        local ts=engageRadar(now,jammer,st,t)
+        pod.state=ts and ts.jammer and ts.jammer~=st.unitName and "IN USE" or "ACTIVE"
+        pod.channelStates[t.channel]="READY"
+        local line=jammedSamLine(now,jammer,t,ts)
         if line then st.jammedSams[#st.jammedSams+1]=line end
       end
     end
@@ -1814,7 +1771,6 @@ function vrJam.defend(now,jammer,st)
   end)
   if not checked or not valid then
     st.xmit=false; releaseOwnedExcept(st.unitName,nil,now); st.assigned={}
-    for _,pod in ipairs(st.jammingPods or {}) do pod.analysisTracks={} end
     return
   end
   computeAllocation(st)
@@ -1863,7 +1819,7 @@ function vrJam.heat(now,jammer,st)
     if pod.heat>cap then pod.heat=math.max(cap,pod.heat-.3*dt)
     else pod.heat=clamp(pod.heat+rate*dt,0,cap) end
     if active and pod.heat>=100 then
-      pod.coolingUntil=now+120; pod.analysisTracks={}; pod.busy={}; cooling=true
+      pod.coolingUntil=now+120; pod.busy={}; cooling=true
       vrJam.releasePod(st,pod.id,now)
       msgToUnit(jammer,"[AEA] "..pod.id.." OVERHEAT - COOLING 120s",5)
     end
@@ -1892,7 +1848,7 @@ function vrJam.command(st,action,value,now)
         pod.type=setting; pod.band=setting=="ALQ99_LOW" and "L_S" or "X"; st.menusBuilt=false; changed=true
       else return false,"Unsupported pod setting" end
       if changed then
-        pod.analysisTracks={}; vrJam.releasePod(st,id,now)
+        vrJam.releasePod(st,id,now)
         if action=="pod_mode" or action=="pod_role" then st.jamPreset="CUSTOM"; st._appliedPreset="CUSTOM" end
       end
       computeAllocation(st)
@@ -1910,7 +1866,6 @@ function vrJam.prune(st)
     for _,entry in ipairs(remove) do
       manualRemoveTarget(st,entry[2]); pod.picks[entry[1]]=nil
       if pod.slots then pod.slots[entry[1]]=nil end
-      pod.analysisTracks[entry[2]]=nil
       local ts=AEA.targets[entry[2]]
       if ts and ts.jammer==st.unitName and ts.podId==pod.id then releaseJam(ts,timer.getTime(),0) end
     end
@@ -1958,7 +1913,7 @@ function vrJam.select(unit,st,value,now)
   if target and not st.manualTargets[target.name] and after>=effMaxTargets(st) then
     return false,"No free attack channel" end
   if old and (not target or target.name~=old) then
-    manualRemoveTarget(st,old); pod.analysisTracks[old]=nil
+    manualRemoveTarget(st,old)
     local ts=AEA.targets[old]
     if ts and ts.jammer==st.unitName and ts.podId==id then releaseJam(ts,now,0) end
   end
@@ -2043,7 +1998,7 @@ function vrJam.channelReport(st,pod,slot,now)
     local p=own:getPoint(); range=math.floor(math.sqrt((p.x-summary.northM)^2+(p.z-summary.eastM)^2)/1852*10+.5)/10
   end
   return {valid and track.id or pick and pick.trackId or "",label,state,summary and summary.quality or 0,
-    pod.slotAnalysis and pod.slotAnalysis[slot] or 0,range}
+    0,range}
 end
 function vrJam.report(st)
   computeAllocation(st)
@@ -2059,7 +2014,7 @@ function vrJam.report(st)
     end
     for slot=1,pod.capacity do channels[slot]=vrJam.channelReport(st,pod,slot,now) end
     out[#out+1]={id=pod.id,type=pod.type,band=pod.band,mode=pod.mode,role=pod.role,power=pod.power,channels=channels,
-      heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=used,state=state,analysis=pod.analysis or 0}
+      heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=used,state=state,analysis=0}
   end
   return out
 end
@@ -2316,7 +2271,7 @@ local function buildMenusForUnit(unit,st)
     if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
     st._appliedPreset=nil
-    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM"; pod.analysisTracks={} end
+    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM" end
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
     st.rwrMode=DEFAULTS.rwrMode
@@ -2427,7 +2382,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.21"
+local VR_MISSION_VERSION = "1.22"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -3102,6 +3057,11 @@ function vrTracks.receiver(unit,st,now)
   local receiver=st.esm
   receiver.time=now
   receiver.heading=getHeadingDeg(unit)
+  receiver.course=nil
+  local ok,v=pcall(function() return unit:getVelocity() end)
+  if ok and v and v.x and v.z and v.x*v.x+v.z*v.z>1 then
+    receiver.course=math.atan2(v.z,v.x)
+  end
   local own=unit:getPoint()
   local eligible=vrUiTargets(unit,st)
   local ordered={}
@@ -3284,7 +3244,7 @@ function vrTracks.service(_,now)
   for _,st in pairs(AEA.jammers) do if st.esm then vrEsm.update(st,now) end end
   return now+2
 end
-function vrTracks.summary(track,now)
+function vrTracks.measured(track,now)
   local age=math.max(0,now-track.lastObserved)
   local contributors=0
   for _,observation in pairs(track.sensors or {}) do if now-observation.time<=6 then contributors=contributors+1 end end
@@ -3324,6 +3284,43 @@ function vrTracks.summary(track,now)
   if age>60 then result.quality=math.min(result.quality,2) end
   if age>180 then result.quality=math.min(result.quality,1) end
   if not track.positionReady then result.northM=nil; result.eastM=nil; result.ellipse=nil end
+  return result
+end
+-- Keep one earned fix per track. Only the two-second receiver service can
+-- renew it. Polls, stale bearings and a new track identity cannot build quality.
+function vrTracks.updateRadial(track,course,now,measured)
+  local obs=track.localObservation
+  local fix=track.lastFix
+  track.radialFix=nil
+  if track.category=="SEA" then return end
+  -- A dark interval pauses the memory. It never renews the displayed fix.
+  if not obs or obs.time~=now then return end
+  if fix and course and now-fix.time<=vrJam.dwellSeconds and fix.epoch==track.rebuildEpoch
+      and math.abs(math.cos(obs.angle-course))>=math.cos(math.rad(15)) then
+    local dn,de=fix.northM-obs.n,fix.eastM-obs.e
+    local errorAngle=math.abs(vrTracks.wrap(obs.angle-math.atan2(de,dn)))
+    local tolerance=3*obs.sigma+math.atan2(fix.ellipse.majorM,math.sqrt(dn*dn+de*de))
+    if errorAngle<=tolerance and measured.quality<fix.quality then
+      fix.time=now
+      track.radialFix=fix
+      return
+    end
+  end
+  track.lastFix=nil
+  if measured.quality>=2 and measured.ellipse then
+    track.lastFix={quality=measured.quality,northM=measured.northM,eastM=measured.eastM,
+      ellipse=measured.ellipse,time=now,epoch=track.rebuildEpoch}
+  end
+end
+function vrTracks.summary(track,now)
+  local result=vrTracks.measured(track,now)
+  local fix=track.radialFix
+  if fix and now-fix.time<=6 and fix.epoch==track.rebuildEpoch and result.quality<fix.quality then
+    if not result.ellipse or result.quality<2 then
+      result.northM=fix.northM; result.eastM=fix.eastM; result.ellipse=fix.ellipse
+    end
+    result.quality=fix.quality
+  end
   return result
 end
 if vrJam then vrJam.trackSummary=vrTracks.summary end
@@ -3448,7 +3445,8 @@ function vrEsm.update(st,now)
   local r=st.esm
   for name,track in pairs(r.tracks) do
     track.name=name
-    local summary=vrTracks.summary(track,now)
+    local summary=vrTracks.measured(track,now)
+    vrTracks.updateRadial(track,r.course,now,summary)
     if not track.eventSeen then vrEsm.event(st,track,"NEW_EMITTER",now); track.eventSeen=true end
     if summary.age>15 and not track.signalLost then
       track.signalLost=true; vrEsm.event(st,track,"TRANSMISSION_LOST",now)
@@ -3788,7 +3786,7 @@ local function vrCommand(playerName,action,value,slotUnit)
     if not track or track.object~=gm.bestUnit or track.unitId~=tostring(gm.bestUnit:getID()) then
       return vrResult(false,"No correlated ESM track; collect a location first")
     end
-    local estimate=vrTracks.summary(track,now)
+    local estimate=vrTracks.measured(track,now)
     if not estimate.northM or not estimate.ellipse or estimate.age>15 or estimate.quality<2 then
       return vrResult(false,"ESM location unresolved or stale; refresh the track before transfer")
     end
@@ -3882,7 +3880,7 @@ local function vrCommand(playerName,action,value,slotUnit)
     if not st.loadoutAuto then st.loadout=DEFAULTS.loadout end
     st.jamPreset=DEFAULTS.jamPreset
     st._appliedPreset=nil
-    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM"; pod.analysisTracks={} end
+    for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM" end
     st.defDir=DEFAULTS.defDir
     st.displayMode=DEFAULTS.displayMode
     st.rwrMode=DEFAULTS.rwrMode

@@ -23,8 +23,7 @@ From adapter 1.21 read-only PROTECT entries use `["","",state]`, with
 `READY`, `STANDBY`, `COOLING` or `RECHARGE Ns` (1–10 seconds remaining).
 The first field stays empty to prevent target selection. The server counts
 recharging channels in `used`. The panel also accepts earlier guard tuples.
-JAMMED still requires emission-off readback. Analysis and channel state are
-reported separately per channel, rather than inferred from the global report order.
+JAMMED still requires emission-off readback. Channel state is reported separately for each channel.
 
 TARGETS records add `band` and `jamSupported` from the reviewed simulation
 profile library. Existing estimated track quality/age/range drives the bounded
@@ -53,7 +52,7 @@ The effect model is advertised separately as `jammingModel="TRACK_POD"`,
 IDs identify current pod stations, not client-created channels. Supported types
 are ALQ99_LOW, ALQ99_HIGH and ALQ249_MID. Band IDs are VHF_UHF, L_S, C, X and KU;
 these are simulation bins, not a claim about exact hardware frequency coverage.
-Analysis is a bounded percentage. STATUS retains the existing 3800-byte mission
+Adapter 1.22 keeps the legacy analysis percentage fields at zero for compatibility. STATUS retains the existing 3800-byte mission
 budget; optional ESM choices/history and compatibility target rows can be trimmed.
 `jamReportsOmitted` counts optional jam text removed to retain authoritative
 selections and pod state. Raw ESM type-name metadata and advisory detail may also
@@ -168,9 +167,9 @@ unpaged operation remains a list containing a bounded first page. An individual
 record too large for a page is skipped with an omission count, so paging advances.
 
 The worker collects one page per request, paced at least 0.20 seconds apart,
-and refreshes a completed list after 1.05 seconds. The relay schedules STATUS
-0.4 seconds after completion. Hook minima are 0.375 seconds for STATUS and
-1 second for unpaged TARGETS. Native loopback polling runs every 0.125 seconds. Requests still share the
+and refreshes a completed list after 0.525 seconds. The relay schedules STATUS
+0.2 seconds after completion. Hook minima are 0.1875 seconds for STATUS and
+0.5 seconds for unpaged TARGETS. Native loopback polling runs every 0.0625 seconds. Requests still share the
 single per-player in-flight slot. STATUS and SET processing continue between
 pages. Incomplete collections are discarded on unit, slot or mission changes.
 The local target cache is capped at 180 records and 32 KB of JSON. Omitted

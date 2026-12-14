@@ -421,7 +421,7 @@ def render_jamming_views(fixture, status, output):
 
     snapshot('01-barrage-midband.png')
     deception=copy.deepcopy(base)
-    deception['jammingPods'][0].update(mode='DECEPTION',used=2,state='ANALYSING',analysis=65)
+    deception['jammingPods'][0].update(mode='DECEPTION',used=2,state='ACTIVE',analysis=0)
     snapshot('02-deception-analysis.png',deception)
     protect=copy.deepcopy(base)
     protect.update(loadout='3xALQ99',loadoutMessage='Installed CJS pods: 2x ALQ-99 HIGH + 1x ALQ-99 LOW')
@@ -465,7 +465,7 @@ def render_jamming_views(fixture, status, output):
 def render_pod_card_views(fixture, status, output):
     """Render the production two/three-card layout, including channel popovers."""
     import copy
-    base={**status, **fixture.jamming_status(), 'missionVersion':'1.21',
+    base={**status, **fixture.jamming_status(), 'missionVersion':'1.22',
           'missionGeneration':'preview', 'slotId':'21', 'heat':10, 'offPods':1, 'defPods':1,
           'loadout':'2xALQ249', 'jammedSams':[], 'loadoutMessage':'Installed CJS pods: 2xALQ249'}
     p3=dict(id='P3',type='ALQ249_MID',mode='BARRAGE',role='ATTACK',band='X',power='NORM',
@@ -507,7 +507,8 @@ def render_pod_card_views(fixture, status, output):
     blocked=copy.deepcopy(base); blocked['podAssignmentTransportVersion']=0
     snapshot('10-update-required.png',blocked)
     long=copy.deepcopy(three)
-    long['jammingPods'][0]['channels'][0]=['T1111','Experimental radar long name','ANALYSING',4,65,41]
+    long['jammingPods'][0].update(mode='DECEPTION',state='ACTIVE')
+    long['jammingPods'][0]['channels'][0]=['T1111','Experimental radar long name','READY',4,0,41]
     long['jammingPods'][1]['channels'][1]=['T2222','Replacement emitter','TARGET LOST',0,0,False]
     snapshot('11-long-labels-and-lost.png',long)
     snapshot('12-configure.png',three,page='CONFIGURE')

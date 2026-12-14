@@ -158,7 +158,7 @@ class NetworkWorker(QThread):
                             filters_supported = state.get("transmitterFilters") is True
                             range_supported = state.get("transmitterRange") is True
                             self.status_received.emit(state)
-                        next_status = time.monotonic() + 0.4
+                        next_status = time.monotonic() + 0.2
                     # A batch of TARGETS + MAP + DLINK can outlast the relay's
                     # status freshness window even while heartbeats stay healthy.
                     # Return to STATUS/SET scheduling after one auxiliary read;
@@ -211,9 +211,9 @@ class NetworkWorker(QThread):
                                 self.targets_received.emit(list(target_buffer.values()))
                                 last_target_omitted = target_omitted
                                 target_buffer, target_omitted = {}, 0
-                            next_targets = time.monotonic() + (0.20 if following else 1.05)
+                            next_targets = time.monotonic() + (0.20 if following else 0.525)
                         else:
-                            next_targets = time.monotonic() + 1.05
+                            next_targets = time.monotonic() + 0.525
                     if auxiliary == "MAP":
                         page, category = self._map_request
                         try:

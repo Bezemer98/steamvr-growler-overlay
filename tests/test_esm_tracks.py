@@ -24,6 +24,49 @@ class ESMTrackTests(unittest.TestCase):
           for t=0,120,2 do jet.z=-18000+t*300; sampleTracks(100+t) end
         ''')
 
+    def fly_radial(self, direction):
+        self.lua.globals().direction=direction
+        self.lua.execute("""
+          state.xmit=false
+          for t=0,200,2 do jet.z=(t-200)*220; sampleTracks(100+t) end
+          function jet:getVelocity() return {x=direction*100,z=0} end
+          tracked=state.esm.tracks['Flap Lid']
+          initial=tracker.summary(tracked,now).quality
+          minimum=initial
+          for t=2,220,2 do
+            jet.x=direction*t*100; sampleTracks(300+t)
+            minimum=math.min(minimum,tracker.summary(tracked,now).quality)
+          end
+        """)
+        self.assertGreaterEqual(self.lua.eval('initial'),4)
+        self.assertEqual(self.lua.eval('minimum'),self.lua.eval('initial'))
+        self.assertLess(self.lua.eval('tracker.measured(tracked,now).quality'),4)
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],self.lua.eval('initial'))
+
+    def test_forward_retains_quality_until_turn(self):
+        self.fly_radial(1)
+        self.lua.execute("jet.getVelocity=function() return {x=0,z=100} end; sampleTracks(522)")
+        self.assertLess(self.contacts()['Flap Lid']['track']['quality'],4)
+
+    def test_aft_retains_quality_until_signal_loss(self):
+        self.fly_radial(-1)
+        self.lua.execute('a.radar=false; sampleTracks(540)')
+        self.assertLess(self.contacts()['Flap Lid']['track']['quality'],4)
+        self.lua.execute('a.radar=true; sampleTracks(542)')
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],self.lua.eval('initial'))
+        self.lua.execute('a.z=15000; sampleTracks(544)')
+        self.assertIsNone(self.lua.eval('tracked.radialFix'))
+
+    def test_radial_memory_cannot_authorize_waypoint_or_survive_rebuild(self):
+        self.fly_radial(1)
+        self.lua.execute('attack.summary=realJamSummary; tracked.estimate=nil; land.getHeight=function() return 0 end')
+        self.assertEqual(self.lua.eval('attack.summary(state,a.name,now).quality'),4)
+        point=json.loads(self.lua.globals().command('waypoint','Flap Lid'))
+        self.assertFalse(point['ok'])
+        self.assertIn('unresolved',point['message'])
+        self.lua.execute('tracked.rebuildEpoch=1')
+        self.assertLess(self.lua.eval('tracker.summary(tracked,now).quality'),2)
+
     def test_one_look_and_stationary_repetition_have_no_position_or_ellipse(self):
         self.lua.execute('state.xmit=false; sampleTracks(100)')
         first = self.contacts()['Flap Lid']

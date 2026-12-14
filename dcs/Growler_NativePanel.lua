@@ -565,7 +565,7 @@ local function boot()
             stateText=ready and tostring(ch[3]) or 'UNAVAILABLE'
           end
           local quality=assigned and (' / Q'..tostring(ch[4] or 0)) or ''
-          if stateText=='ANALYSING' then stateText=stateText..' '..tostring(ch[5] or 0)..'%' end
+          if stateText=='ANALYSING' then stateText='STANDBY' end
           local estimate=tonumber(ch[6]); local range=estimate and string.format('EST %.0f NM',estimate) or ''
           local detail=stateText..quality
           w:setText(slot..'  '..title..(pod.role=='ATTACK' and ' v' or '')..'\n'..detail..(range~='' and ((narrow and '\n' or ' / ')..range) or ''))
@@ -1697,7 +1697,7 @@ local function boot()
     if not running and currentEndpoint()=='' then return end
     local now = socket.gettime()
     if running then ensureUi(now) end
-    if now-lastPoll >= 0.125 then send('poll'); lastPoll=now end
+    if now-lastPoll >= 0.0625 then send('poll'); lastPoll=now end
     for _=1,16 do
       local raw = udp:receive(8192)
       if not raw then break end

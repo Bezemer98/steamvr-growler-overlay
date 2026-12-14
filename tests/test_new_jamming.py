@@ -39,11 +39,7 @@ class NewJammingTests(unittest.TestCase):
             end
           end
           function attackTick() attack.run(now,jet,state) end
-          function score(pod,u,count) return attack.score(now,jet,state,pod,u or a,count or 1,false) end
-          function arm(pod,u,seconds)
-            local track=state.esm.tracks[u.name]
-            pod.analysisTracks[u.name]={key=attack.analysisKey(u,track,pod),seconds=seconds,last=now,sample=track.lastObserved}
-          end
+          function score(pod,u,count) return attack.score(now,jet,state,pod,u or a,count or 1) end
           function protectMissile(guidance,targetUnit)
             Weapon={Category={MISSILE=1},GuidanceType={RADAR_ACTIVE=1,RADAR_SEMI_ACTIVE=2,IR=3}}
             weapon={exists=true,removed=0,x=jet.x+9*1852}
@@ -95,44 +91,22 @@ class NewJammingTests(unittest.TestCase):
         self.execute("p.power='LOW'; low=score(p,a).score; p.power='HIGH'; high=score(p,a).score")
         self.assertLess(self.value('low'),self.value('high'))
 
-    def test_deception_requires_q4_and_usable_analysis(self):
+    def test_deception_starts_on_first_eligible_tick_without_analysis(self):
         self.execute("qualify(a,3); pick(state,a.name); assert(attack.command(state,'pod_mode','P3:DECEPTION',now)); attackTick()")
         self.assertTrue(self.value('a.radar'))
         self.assertEqual(self.value('state.jammingPods[1].state'),'Q4 REQUIRED')
-        self.execute('qualify(a,4); attackTick(); advance(102); attackTick()')
-        self.assertTrue(self.value('a.radar'))
-        self.assertEqual(self.value('state.jammingPods[1].analysis'),6)
-        self.execute('for t=104,130,2 do advance(t); attackTick() end')
+        self.execute('qualify(a,4); attackTick()')
         self.assertFalse(self.value('a.radar'))
+        self.assertEqual(self.value('attack.report(state)[1].channels[1][3]'),'JAMMED')
+        self.assertEqual(self.value('attack.report(state)[1].channels[1][5]'),0)
 
-    def test_repeated_polling_of_one_observation_cannot_finish_analysis(self):
-        self.execute("qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); attackTick(); for i=1,100 do attackTick() end")
-        self.assertEqual(self.value('state.jammingPods[1].analysis'),0)
+    def test_deception_rejects_stale_q4_without_analysis_timer(self):
+        self.execute("qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); now=110; attackTick()")
         self.assertTrue(self.value('a.radar'))
-
-    def test_partial_channel_dropout_pauses_analysis_until_dwell_expires(self):
-        self.execute("""
-          state.loadout='2xALQ249'; attack.ensure(state)
-          qualify(a,4); qualify(c,4); pick(state,a.name); pick(state,c.name)
-          assert(attack.command(state,'pod_mode','P3:DECEPTION',now))
-          p=state.jammingPods[1]; attackTick(); advance(102); attackTick()
-          now=220; state.esm.tracks[c.name].lastObserved=now
-          state.esm.tracks[c.name].fitTime=now; attackTick()
-        """)
-        self.assertEqual(self.value('p.used'),1)
-        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),2)
-        self.execute('advance(222); attackTick()')
-        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),2)
-        self.execute('advance(404); attackTick()')
-        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),0)
-
-    def test_silence_never_accumulates_deception_analysis(self):
-        self.execute("qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); attackTick(); a.radar=false; for t=102,140,2 do advance(t); attackTick() end")
         self.assertEqual(self.value('#calls'),0)
-        self.assertEqual(self.value('state.jammingPods[1].analysis'),0)
 
     def test_alq249_deception_uses_fixed_power_and_sa10_plateau(self):
-        self.execute("state.loadout='2xALQ249'; attack.ensure(state); p=state.jammingPods[1]; p.mode='DECEPTION'; qualify(a,4); arm(p,a,30); a.x=60*1852")
+        self.execute("state.loadout='2xALQ249'; attack.ensure(state); p=state.jammingPods[1]; p.mode='DECEPTION'; qualify(a,4); a.x=60*1852")
         scores=[]
         for power in ('LOW','NORM','HIGH'):
             self.execute(f"p.power='{power}'; t=score(p,a)")
@@ -206,14 +180,12 @@ class NewJammingTests(unittest.TestCase):
         self.execute("stranger=unit('Other',99,group('Other flight',0,2),'EA-18G','NONE'); protectMissile(2,stranger); attack.defend(now,jet,state)")
         self.assertEqual(self.value('weapon.removed'),0)
 
-    def test_pilot_replacement_clears_analysis_and_transmission(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; jet.pilot='Replacement'; GROWLER_AEA_VR_API.status('Replacement',jet.name)")
+    def test_pilot_replacement_clears_transmission(self):
+        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); jet.pilot='Replacement'; GROWLER_AEA_VR_API.status('Replacement',jet.name)")
         self.assertFalse(self.value('state.xmit'))
-        self.assertEqual(self.value('state.jammingPods[1].analysis'),None)
-        self.assertIsNone(self.value('next(state.jammingPods[1].analysisTracks)'))
 
     def test_owned_dark_radar_keeps_accepted_hold_without_synthetic_observations(self):
-        self.execute("state.loadout='2xALQ249'; attack.ensure(state); qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); attackTick(); for t=102,130,2 do advance(t); attackTick() end")
+        self.execute("state.loadout='2xALQ249'; attack.ensure(state); qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); attackTick()")
         self.assertFalse(self.value('a.radar'))
         self.execute('heldUntil=target(a.name).jamUntil; lastSample=state.esm.tracks[a.name].lastObserved; now=heldUntil-1; attackTick()')
         self.assertFalse(self.value('a.radar'))
@@ -228,7 +200,7 @@ class NewJammingTests(unittest.TestCase):
             for quality in (4,5):
                 for power in ('LOW','NORM','HIGH'):
                     with self.subTest(loadout=loadout,quality=quality,power=power):
-                        self.execute(f"state.loadout='{loadout}'; attack.ensure(state); qualify(a,{quality}); p=state.jammingPods[1]; p.mode='BARRAGE'; p.power='{power}'; barrage=score(p,a).score; p.mode='DECEPTION'; arm(p,a,15); deception=score(p,a).score")
+                        self.execute(f"state.loadout='{loadout}'; attack.ensure(state); qualify(a,{quality}); p=state.jammingPods[1]; p.mode='BARRAGE'; p.power='{power}'; barrage=score(p,a).score; p.mode='DECEPTION'; deception=score(p,a).score")
                         self.assertGreater(self.value('deception'),self.value('barrage'))
 
     def test_alq99_failed_roll_spends_channel_without_retry(self):
