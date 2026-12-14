@@ -542,10 +542,63 @@ def render_pod_card_views(fixture, status, output):
     print('PASS: production pod and inspection views rendered with bounds/overlap assertions.')
 
 
+def render_mfd_probe(output):
+    """Draw the added TAC elements only, in CJS display coordinates."""
+    from lupa.lua51 import LuaRuntime
+    fontfile = Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts/consola.ttf'
+    if fontfile.exists():
+        QFontDatabase.addApplicationFont(str(fontfile))
+    lua = LuaRuntime()
+    lua.execute("""
+        MDG_init_specifics='MDI_left_specifics.lua'
+        STROKE_FNT_DFLT_120=24
+        STROKE_FNT_DFLT_150=30
+        items={}
+        function addPlaceholderParam() end
+        function addStrokeText(name,value,size,align,pos,parent)
+            table.insert(items,{value=value,size=size,align=align,pos=pos,parent=parent})
+        end
+        function addStrokeTextParam(n,v,s,a,p,parent,c,h,f)
+            addStrokeText(n,string.format(f[1],12),s,a,p,parent)
+        end
+        function addStrokeCircle(n,r,p,parent)
+            table.insert(items,{radius=r,pos=p,parent=parent})
+        end
+    """)
+    lua.execute((Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text())
+    image = QImage(1080, 592, QImage.Format_RGB32)
+    image.fill(QColor('#111921'))
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    for i, label in enumerate(['LEFT TAC  /  READY', 'LEFT TAC  /  TEST ACTIVE']):
+        left = 24 + 532*i
+        painter.fillRect(left, 58, 500, 500, QColor('#030b08'))
+        painter.setPen(QColor('#cddde4'))
+        painter.setFont(QFont('Consolas', 12))
+        painter.drawText(left, 37, label)
+        painter.setPen(QColor('#6aff89'))
+        for item in lua.globals()['items'].values():
+            if not i and item.parent == 'GRW_LEFT_PLOT':
+                continue
+            x, y = left+250+item.pos[1]/2, 308-item.pos[2]/2
+            if item.radius:
+                painter.drawEllipse(QPointF(x,y), item.radius/2, item.radius/2)
+            else:
+                font = QFont('Consolas')
+                font.setPixelSize(round(item.size*.65))
+                painter.setFont(font)
+                if item.align == 'CenterCenter':
+                    x -= painter.fontMetrics().horizontalAdvance(item.value)/2
+                painter.drawText(QPointF(x,y+item.size*.2), item.value)
+    painter.end()
+    assert image.save(str(output/'mfd-test.png'))
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
+    track_views.add_argument('--mfd-test',action='store_true',help='Render added left TAC probe elements')
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')
@@ -556,6 +609,8 @@ def main():
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
     app=QGuiApplication([])
+    if args.mfd_test:
+        return render_mfd_probe(output)
     for filename in ('segoeui.ttf','segoeuib.ttf'):
         fontfile=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/filename
         if fontfile.exists():
