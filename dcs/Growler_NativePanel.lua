@@ -524,7 +524,8 @@ local function boot()
         jamming.place(card.bg,x,118,width,narrow and 510 or 410)
         jamming.place(card.title,x+10,128,inner,24); card.title:setText(pod.id..' / '..(jamming.names[pod.type] or pod.type))
         style(card.title,narrow and 'body' or 'compactTitle',false)
-        jamming.place(card.role,narrow and x+12 or x+width-96,narrow and 164 or 154,narrow and inner or 84,26)
+        local roleWidth=narrow and inner or pod.role=='PROTECT' and 104 or 84
+        jamming.place(card.role,x+width-12-roleWidth,narrow and 164 or 154,roleWidth,26)
         card.role:setText(pod.role..' v'); card.role:setEnabled(jamming.editable() and pod.mode=='DECEPTION')
         card.role:setTooltipText('PROTECT uses automatic DECEPTION channels. Select DECEPTION before changing role.')
         card.role._growlerAction='pod_role'; card.role._growlerValue=pod.id..':'..(pod.role=='ATTACK' and 'PROTECT' or 'ATTACK')
@@ -559,6 +560,10 @@ local function boot()
           local limit=narrow and math.max(8,17-#tostring(ch[1] or '')) or 25
           local title=assigned and (ch[1]..' / '..tactical.shortName(ch[2] or 'UNKNOWN',limit)) or pod.role=='PROTECT' and 'AUTO / WAITING' or 'SELECT TARGET'
           local stateText=assigned and tostring(ch[3] or 'STANDBY') or pod.role=='PROTECT' and 'NO QUALIFIED THREAT' or 'CLICK TO ASSIGN'
+          if pod.role=='PROTECT' and not assigned and ch[3] then
+            title='AUTO / PROTECT'
+            stateText=ready and tostring(ch[3]) or 'UNAVAILABLE'
+          end
           local quality=assigned and (' / Q'..tostring(ch[4] or 0)) or ''
           if stateText=='ANALYSING' then stateText=stateText..' '..tostring(ch[5] or 0)..'%' end
           local estimate=tonumber(ch[6]); local range=estimate and string.format('EST %.0f NM',estimate) or ''
@@ -568,7 +573,7 @@ local function boot()
           w:setVisible(visible and slot<=(tonumber(pod.capacity) or 0))
           w._growlerPodChannel=pod.id..':'..slot
           w:setEnabled(jamming.editable() and (pod.role=='PROTECT' or (state.podAssignmentVersion==1 and state.podAssignmentTransportVersion==1 and not jamming.pending)))
-          w:setTooltipText(pod.id..' / CHANNEL '..slot..' | '..title..' | '..detail..' | '..range..(pod.role=='ATTACK' and ' | Click to select or clear this channel.' or ' | Automatically prepared guard threat.'))
+          w:setTooltipText(pod.id..' / CHANNEL '..slot..' | '..title..' | '..detail..' | '..range..(pod.role=='ATTACK' and ' | Click to select or clear this channel.' or ' | Automatic missile defence. Each attempt occupies this channel for 10 seconds.'))
           style(w,pod.role=='PROTECT' and 'pod_guard' or assigned and ch[3]=='JAMMED' and 'pod_jammed' or assigned and ch[3]=='REACQ' and 'pod_reacq' or 'button',false)
         end
         jamming.place(card.heat,x+12,narrow and 582 or 492,inner,22)
@@ -1692,7 +1697,7 @@ local function boot()
     if not running and currentEndpoint()=='' then return end
     local now = socket.gettime()
     if running then ensureUi(now) end
-    if now-lastPoll >= 0.25 then send('poll'); lastPoll=now end
+    if now-lastPoll >= 0.125 then send('poll'); lastPoll=now end
     for _=1,16 do
       local raw = udp:receive(8192)
       if not raw then break end

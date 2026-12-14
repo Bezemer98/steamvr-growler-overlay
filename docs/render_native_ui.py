@@ -465,7 +465,7 @@ def render_jamming_views(fixture, status, output):
 def render_pod_card_views(fixture, status, output):
     """Render the production two/three-card layout, including channel popovers."""
     import copy
-    base={**status, **fixture.jamming_status(), 'missionVersion':'1.20',
+    base={**status, **fixture.jamming_status(), 'missionVersion':'1.21',
           'missionGeneration':'preview', 'slotId':'21', 'heat':10, 'offPods':1, 'defPods':1,
           'loadout':'2xALQ249', 'jammedSams':[], 'loadoutMessage':'Installed CJS pods: 2xALQ249'}
     p3=dict(id='P3',type='ALQ249_MID',mode='BARRAGE',role='ATTACK',band='X',power='NORM',
@@ -475,8 +475,8 @@ def render_pod_card_views(fixture, status, output):
         heat=12,capacity=2,used=2,state='ACTIVE',analysis=0,
         channels=[['T17','Big Bird','JAMMED',4,0,35],['T19','Dog Ear','SUPPRESSING',3,0,20]])
     p9=dict(id='P9',type='ALQ249_MID',mode='DECEPTION',role='PROTECT',band='X',power='NORM',
-        heat=9,capacity=2,used=1,state='READY',analysis=100,
-        channels=[['T21','Fire Dome','ARMED',4,100,32],['']])
+        heat=9,capacity=2,used=1,state='READY',analysis=0,
+        channels=[['','','RECHARGE 7s'],['','','READY']])
     base['jammingPods']=[p3,p9]
     targets=[]
     for tid,label,band,quality,age,distance in [('T13','Hawk TR','X',4,0,28),('T12','Clam Shell','X',4,0,31),

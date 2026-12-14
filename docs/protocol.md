@@ -18,9 +18,11 @@ not acquire a different same-name radar. F10 invokes the same validation.
 
 Each pod gains a `channels` array, with at most its current capacity (one/two).
 Entries are compact tuples `[trackId,label,state,quality,analysisPercent,estimatedRangeNm]`.
-An empty channel is `[""]`; the UI derives SELECT TARGET or AUTO/WAITING from
-role. Labels are UTF-8 bounded to 24 bytes. An unavailable estimate is `false`.
-PROTECT channels describe automatic radar preparation; they are not user picks.
+An empty ATTACK channel is `[""]`. Labels are UTF-8 bounded to 24 bytes. An unavailable estimate is `false`.
+From adapter 1.21 read-only PROTECT entries use `["","",state]`, with
+`READY`, `STANDBY`, `COOLING` or `RECHARGE Ns` (1–10 seconds remaining).
+The first field stays empty to prevent target selection. The server counts
+recharging channels in `used`. The panel also accepts earlier guard tuples.
 JAMMED still requires emission-off readback. Analysis and channel state are
 reported separately per channel, rather than inferred from the global report order.
 
@@ -166,7 +168,9 @@ unpaged operation remains a list containing a bounded first page. An individual
 record too large for a page is skipped with an omission count, so paging advances.
 
 The worker collects one page per request, paced at least 0.20 seconds apart,
-and refreshes a completed list after 2.1 seconds. Requests still share the
+and refreshes a completed list after 1.05 seconds. The relay schedules STATUS
+0.4 seconds after completion. Hook minima are 0.375 seconds for STATUS and
+1 second for unpaged TARGETS. Native loopback polling runs every 0.125 seconds. Requests still share the
 single per-player in-flight slot. STATUS and SET processing continue between
 pages. Incomplete collections are discarded on unit, slot or mission changes.
 The local target cache is capped at 180 records and 32 KB of JSON. Omitted

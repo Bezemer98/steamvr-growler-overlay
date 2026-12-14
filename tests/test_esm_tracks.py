@@ -61,6 +61,19 @@ class ESMTrackTests(unittest.TestCase):
         self.lua.execute('sampleTracks(830)')
         self.assertNotIn('Flap Lid', self.contacts())
 
+    def test_dwell_resumes_after_silence_without_counting_missing_samples(self):
+        self.fly_baseline()
+        track=self.lua.globals().state.esm.tracks['Flap Lid']
+        before=track.localSeconds
+        track.cooperativeSeconds=75
+        self.lua.execute('a.radar=false; sampleTracks(300); a.radar=true; sampleTracks(400)')
+        self.assertEqual(track.lastObserved,400)
+        self.assertEqual((track.localSeconds,track.cooperativeSeconds),(before,75))
+        self.lua.execute('sampleTracks(402)')
+        self.assertGreater(track.localSeconds,before)
+        self.lua.execute('sampleTracks(584)')
+        self.assertEqual((track.localSeconds,track.localWallSeconds,track.cooperativeSeconds),(0,0,0))
+
     def test_jammer_silence_is_no_new_evidence_and_effects_are_unchanged(self):
         self.lua.execute("sampleTracks(100); pick(state,'Flap Lid'); run(); sampleTracks(110)")
         self.assertFalse(self.lua.eval('a.radar'))

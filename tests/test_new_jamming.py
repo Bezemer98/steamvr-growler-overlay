@@ -44,7 +44,7 @@ class NewJammingTests(unittest.TestCase):
             local track=state.esm.tracks[u.name]
             pod.analysisTracks[u.name]={key=attack.analysisKey(u,track,pod),seconds=seconds,last=now,sample=track.lastObserved}
           end
-          function protectMissile(guidance,launcherName,targetUnit)
+          function protectMissile(guidance,targetUnit)
             Weapon={Category={MISSILE=1},GuidanceType={RADAR_ACTIVE=1,RADAR_SEMI_ACTIVE=2,IR=3}}
             weapon={exists=true,removed=0,x=jet.x+9*1852}
             function weapon:isExist() return self.exists end
@@ -53,9 +53,7 @@ class NewJammingTests(unittest.TestCase):
             function weapon:getPoint() return {x=self.x,y=5000,z=0} end
             function weapon:getVelocity() return {x=-1000,y=0,z=0} end
             function weapon:destroy() self.removed=self.removed+1; self.exists=false end
-            local launcher=units[launcherName or 'Launcher']
-            missiles()[1]={missile=weapon,created=now,coal=1,launcher=launcher.name,
-              launcherId=tostring(launcher.id),launcherGroup=launcher.group.name,def={}}
+            missiles()[1]={missile=weapon,created=now,coal=1,def={}}
             return weapon
           end
         ''')
@@ -112,6 +110,22 @@ class NewJammingTests(unittest.TestCase):
         self.assertEqual(self.value('state.jammingPods[1].analysis'),0)
         self.assertTrue(self.value('a.radar'))
 
+    def test_partial_channel_dropout_pauses_analysis_until_dwell_expires(self):
+        self.execute("""
+          state.loadout='2xALQ249'; attack.ensure(state)
+          qualify(a,4); qualify(c,4); pick(state,a.name); pick(state,c.name)
+          assert(attack.command(state,'pod_mode','P3:DECEPTION',now))
+          p=state.jammingPods[1]; attackTick(); advance(102); attackTick()
+          now=220; state.esm.tracks[c.name].lastObserved=now
+          state.esm.tracks[c.name].fitTime=now; attackTick()
+        """)
+        self.assertEqual(self.value('p.used'),1)
+        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),2)
+        self.execute('advance(222); attackTick()')
+        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),2)
+        self.execute('advance(404); attackTick()')
+        self.assertEqual(self.value('p.analysisTracks[a.name].seconds'),0)
+
     def test_silence_never_accumulates_deception_analysis(self):
         self.execute("qualify(a,4); pick(state,a.name); attack.command(state,'pod_mode','P3:DECEPTION',now); attackTick(); a.radar=false; for t=102,140,2 do advance(t); attackTick() end")
         self.assertEqual(self.value('#calls'),0)
@@ -145,28 +159,51 @@ class NewJammingTests(unittest.TestCase):
                 self.execute("p.band='X'; los=true; a.x=30*1852; a.z=0; "+change+'; t=score(p,a)')
                 self.assertIsNone(self.value('t'))
 
-    def test_all_protect_manual_state_analyses_without_attack_picks(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; state.manualTargets={}; state.manualOrder={}; attackTick(); for t=102,130,2 do advance(t); attackTick() end")
-        self.assertEqual(self.value('#state.manualOrder'),0)
-        self.assertEqual(self.value('state.jammingPods[1].analysis'),100)
-        self.assertTrue(self.value('a.radar'))
-
-    def test_defense_requires_guidance_target_and_unambiguous_radar(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; protectMissile(2)")
-        self.execute('attack.defend(now,jet,state)')
+    def test_shot_event_without_radar_track_protects_flight_at_boundary(self):
+        self.execute("""
+          esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'
+          protectMissile(1,wing); missiles()[1]=nil
+          function weapon:getCoalition() return 1 end
+          shotHandler:onEvent({id=world.event.S_EVENT_SHOT,weapon=weapon})
+          weapon.x=10*1852+1; attack.defend(now,jet,state)
+        """)
+        self.assertEqual(self.value('weapon.removed'),0)
+        self.execute('weapon.x=10*1852; attack.defend(now,jet,state)')
         self.assertEqual(self.value('weapon.removed'),1)
         self.assertEqual(self.value('#calls'),0)
 
-    def test_ambiguous_or_unknown_defensive_attribution_never_deletes(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.kind='S-300PS 40B6M tr'; b.getRadar=function() return true,jet end; protectMissile(2); attack.defend(now,jet,state)")
+    def test_probability_once_and_independent_channel_countdowns(self):
+        self.execute("""
+          esmService.ensure(jet,state,now); state.loadout='2xALQ249'; state.jamPreset='DEFENSIVE'
+          roll=.95; protectMissile(2); attack.defend(now,jet,state)
+          roll=0; attack.defend(now,jet,state)
+        """)
         self.assertEqual(self.value('weapon.removed'),0)
-        self.execute('a.getRadar=function() return true end; b.getRadar=function() return true end; attack.defend(now,jet,state)')
-        self.assertEqual(self.value('weapon.removed'),0)
+        self.execute('now=103; roll=.94; protectMissile(1); attack.defend(now,jet,state)')
+        self.assertEqual(self.value('weapon.removed'),1)
+        self.execute('report=attack.report(state)[1]')
+        self.assertEqual(self.value('report.used'),2)
+        self.assertEqual(self.value('report.channels[1][3]'),'RECHARGE 7s')
+        self.assertEqual(self.value('report.channels[2][3]'),'RECHARGE 10s')
+        self.execute('now=110; report=attack.report(state)[1]')
+        self.assertEqual(self.value('report.used'),1)
+        self.assertEqual(self.value('report.channels[1][3]'),'READY')
+        self.assertEqual(self.value('report.channels[2][3]'),'RECHARGE 3s')
+
+    def test_guard_rejects_ineligible_shots(self):
+        self.execute("esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'")
+        for change in ('missiles()[1].coal=2','weapon.getTarget=function() return nil end',
+                       'weapon.getVelocity=function() return {x=100,y=0,z=0} end',
+                       'weapon.getDesc=function() return {} end', 'state.jammingPods[1].coolingUntil=150'):
+            with self.subTest(change=change):
+                self.execute('protectMissile(2); '+change+'; attack.defend(now,jet,state)')
+                self.assertEqual(self.value('weapon.removed'),0)
+                self.assertIsNone(self.value('state.jammingPods[1].busy[1]'))
 
     def test_ir_missile_or_unprotected_target_never_deleted(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; protectMissile(3); attack.defend(now,jet,state)")
+        self.execute("esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'; now=130; protectMissile(3); attack.defend(now,jet,state)")
         self.assertEqual(self.value('weapon.removed'),0)
-        self.execute("stranger=unit('Other',99,group('Other flight',0,2),'EA-18G','NONE'); protectMissile(2,nil,stranger); attack.defend(now,jet,state)")
+        self.execute("stranger=unit('Other',99,group('Other flight',0,2),'EA-18G','NONE'); protectMissile(2,stranger); attack.defend(now,jet,state)")
         self.assertEqual(self.value('weapon.removed'),0)
 
     def test_pilot_replacement_clears_analysis_and_transmission(self):
@@ -194,33 +231,28 @@ class NewJammingTests(unittest.TestCase):
                         self.execute(f"state.loadout='{loadout}'; attack.ensure(state); qualify(a,{quality}); p=state.jammingPods[1]; p.mode='BARRAGE'; p.power='{power}'; barrage=score(p,a).score; p.mode='DECEPTION'; arm(p,a,15); deception=score(p,a).score")
                         self.assertGreater(self.value('deception'),self.value('barrage'))
 
-    def test_defense_prioritizes_radar_tracking_protected_aircraft(self):
-        self.execute("qualify(a,4); qualify(c,4); a.getRadar=function() return true,jet end; state.jamPreset='DEFENSIVE'; attackTick()")
-        self.assertIsNotNone(self.value('state.jammingPods[1].analysisTracks[a.name]'))
-        self.assertIsNone(self.value('state.jammingPods[1].analysisTracks[c.name]'))
-
-    def test_search_radar_cannot_occupy_guard_analysis_channel(self):
-        # Clam Shell sorts before Flap Lid and shares its simulated X band.
-        # Its target of interest cannot turn an acquisition radar into a guide.
-        self.execute("qualify(a,4); qualify(b,4); b.getRadar=function() return true,jet end; state.jamPreset='DEFENSIVE'; attackTick()")
-        self.assertIsNotNone(self.value('state.jammingPods[1].analysisTracks[a.name]'))
-        self.assertIsNone(self.value('state.jammingPods[1].analysisTracks[b.name]'))
+    def test_alq99_failed_roll_spends_channel_without_retry(self):
+        self.execute("""
+          esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'
+          roll=.65; protectMissile(2); attack.defend(now,jet,state)
+          now=111; roll=0; attack.defend(now,jet,state)
+        """)
+        self.assertEqual(self.value('weapon.removed'),0)
+        self.assertEqual(self.value('state.jammingPods[1].busy[1]'),110)
+        self.execute('roll=.64; protectMissile(2); attack.defend(now,jet,state)')
+        self.assertEqual(self.value('weapon.removed'),1)
 
     def test_saturated_defensive_channel_does_not_retry_the_same_missile(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; protectMissile(2); attack.defend(now,jet,state); protectMissile(2); attack.defend(now,jet,state)")
+        self.execute("esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'; now=130; protectMissile(2); attack.defend(now,jet,state); protectMissile(2); attack.defend(now,jet,state)")
         self.assertEqual(self.value('weapon.removed'),0)
         self.assertTrue(self.value('missiles()[1].def[state.unitName].resolved'))
         self.execute('advance(142); attack.defend(now,jet,state)')
         self.assertEqual(self.value('weapon.removed'),0)
 
     def test_defense_uses_later_pod_when_first_two_channels_are_busy(self):
-        self.execute("state.loadout='2xALQ249'; attack.ensure(state); qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; defeated=0; for i=1,3 do protectMissile(2); attack.defend(now,jet,state); defeated=defeated+weapon.removed end")
+        self.execute("state.loadout='2xALQ249'; attack.ensure(state); esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'; now=130; defeated=0; for i=1,3 do protectMissile(2); attack.defend(now,jet,state); defeated=defeated+weapon.removed end")
         self.assertEqual(self.value('defeated'),3)
         self.assertEqual(self.value('state.jammingPods[2].busy[1]'),140)
-
-    def test_track_rebuild_invalidates_guard_readiness_before_next_attack_tick(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; state.esm.tracks[a.name].rebuildEpoch=1; protectMissile(2); attack.defend(now,jet,state)")
-        self.assertEqual(self.value('weapon.removed'),0)
 
     def test_lost_pod_releases_its_effect_on_inventory_refresh(self):
         self.execute("qualify(a,3); pick(state,a.name); attackTick(); args={[1703]=0,[1709]=0,[1706]=0}; jet.getDrawArgumentValue=function(_,id) return args[id] end; refresh(jet,state)")
@@ -240,12 +272,8 @@ class NewJammingTests(unittest.TestCase):
         self.execute("state.jammingPods[1].busy[1]=now+10; attack.command(state,'pod_mode','P3:DECEPTION',now); attack.command(state,'pod_role','P3:PROTECT',now)")
         self.assertEqual(self.value('state.jammingPods[1].busy[1]'),110)
 
-    def test_search_radar_interest_cannot_authorize_missile_deletion(self):
-        self.execute("a.kind='S-300PS 64H6E sr'; state.loadout='2xALQ249'; attack.ensure(state); state.jammingPods[1].band='L_S'; qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; protectMissile(2); attack.defend(now,jet,state)")
-        self.assertEqual(self.value('weapon.removed'),0)
-
     def test_defense_rejects_departed_pilot_before_housekeeping(self):
-        self.execute("qualify(a,4); state.jamPreset='DEFENSIVE'; attackTick(); for t=102,130,2 do advance(t); attackTick() end; a.getRadar=function() return true,jet end; b.radar=false; protectMissile(2); jet.pilot=nil; attack.defend(now,jet,state)")
+        self.execute("esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'; now=130; protectMissile(2); jet.pilot=nil; attack.defend(now,jet,state)")
         self.assertEqual(self.value('weapon.removed'),0)
         self.assertFalse(self.value('state.xmit'))
 

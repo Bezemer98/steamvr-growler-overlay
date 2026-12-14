@@ -109,7 +109,7 @@ local SIMP_JAM={
   DEF_MAX_NM=8.0,
 
   -- Defensive throughput limiter.
-  -- 1 DEF channel = max 1 successful missile defeat per 10 seconds.
+  -- Each PROTECT channel recharges after every attempt.
   DEF_KILL_BASE_SEC=10.0,
   DEF_KILL_EXTRA_GAIN=0.75,
 }
@@ -470,7 +470,7 @@ return profiles
 
 end)()
 -- END JAMMING PROFILE LIBRARY
-local vrJam={barrageMinQuality=3,profiles=vrJamProfiles}
+local vrJam={dwellSeconds=180,barrageMinQuality=3,profiles=vrJamProfiles}
 local function loadoutPods(loadout)
   if loadout=="NONE" then return 0 end
   if loadout=="1xALQ99" then return 1 end
@@ -1316,24 +1316,16 @@ function AEA_EventHandler:onEvent(e)
   local w=e.weapon
   if not safeExists(w) then return end
   if not isJammableMissile(w) then return end
-  local lg=nil
-  local launcher,launcherId
-  pcall(function()
-    local g=e.initiator:getGroup(); lg=g and g:getName()
-    launcher=e.initiator:getName(); launcherId=tostring(e.initiator:getID())
-  end)
   local wc=nil
   pcall(function() wc=w:getCoalition() end)
   AEA._seq=(AEA._seq or 0)+1
-  AEA.trackedMissiles[AEA._seq]={missile=w,created=timer.getTime(),launcherGroup=lg,launcher=launcher,launcherId=launcherId,coal=wc,def={}}
+  AEA.trackedMissiles[AEA._seq]={missile=w,created=timer.getTime(),coal=wc,def={}}
   missileLaunchWarningRelevant(w,wc)
 end
 world.addEventHandler(AEA_EventHandler)
 
 -- Is this missile going for the jammer (or its flight)? Returns true / false / nil(unknown)
-local function missileAimedAt(m,jammerUnit)
-  local okT,tgt=pcall(function() return m:getTarget() end)
-  if not okT or not tgt then return nil end
+local function missileAimedAt(tgt,jammerUnit)
   local res=false
   pcall(function()
     if tgt:getName()==jammerUnit:getName() then res=true return end
@@ -1648,7 +1640,10 @@ function vrJam.ready(pod,st,u,now,summary,track)
   local name=u:getName()
   local record=pod.analysisTracks[name]
   local key=vrJam.analysisKey(u,track,pod)
-  if not record or record.key~=key then record={key=key,seconds=0,last=now,sample=track.lastObserved}; pod.analysisTracks[name]=record end
+  if not record or record.key~=key or now-(record.sample or now)>vrJam.dwellSeconds then
+    record={key=key,seconds=0,last=now,sample=track.lastObserved}
+    pod.analysisTracks[name]=record
+  end
   local profile=vrJam.profile(u)
   local emitting,radar=pcall(function() return u:getRadar() end)
   local sample=track.lastObserved or now
@@ -1709,15 +1704,6 @@ function vrJam.score(now,jammer,st,pod,u,assignedCount,analyse)
   return {unit=u,targetName=u:getName(),score=ready and clamp01(probability) or 0,rangeNm=range,tier=tier,
     pod=pod,ready=ready,profile=profile,trackId=track.id,trackQuality=summary.quality},ready and "READY" or "ANALYSING"
 end
-function vrJam.threatens(unit,jammer)
-  local ok,on,interest=pcall(function() return unit:getRadar() end)
-  if not ok or not on or not safeExists(interest) then return false end
-  local valid,protects=pcall(function()
-    return interest:getName()==jammer:getName() or (DEF_PROTECT_FLIGHT and
-      interest:getGroup():getName()==jammer:getGroup():getName())
-  end)
-  return valid and protects
-end
 function vrJam.run(now,jammer,st)
   computeAllocation(st)
   st.jammedSams={}; st.usedTargets=0
@@ -1773,9 +1759,13 @@ function vrJam.run(now,jammer,st)
           end
         end
       end
-      if #selected==0 then
-        for name,record in pairs(pod.analysisTracks) do
-          if now-(record.sample or -1000)<=90 then analyses[name]=record end
+      -- A live second channel must not erase the first channel's paused dwell.
+      local spare=pod.capacity-#selected
+      for name,record in pairs(pod.analysisTracks) do
+        if spare<=0 then break end
+        if not analyses[name] and now-(record.sample or -1000)<=vrJam.dwellSeconds then
+          analyses[name]=record
+          spare=spare-1
         end
       end
       pod.analysisTracks=analyses; pod.used=#selected
@@ -1791,39 +1781,30 @@ function vrJam.run(now,jammer,st)
         local line=t.ready and jammedSamLine(now,jammer,t,ts) or t.targetName.." ANALYSING "..pod.analysis.."%"
         if line then st.jammedSams[#st.jammedSams+1]=line end
       end
-    elseif pod.mode=="DECEPTION" then
-      -- Defensive readiness comes from exactly the same fresh, attributed radar
-      -- track and usable analysis; no free emergency override.
-      local retained={}
-      local guardCandidates={}
-      for _,u in ipairs(candidates) do
-        local profile=vrJam.profile(u)
-        if profile.effects and (profile.role=="FIRE_CONTROL" or profile.role=="MULTIFUNCTION") then
-          guardCandidates[#guardCandidates+1]=u
-        end
-      end
-      table.sort(guardCandidates,function(a,b)
-        local aa,bb=vrJam.threatens(a,jammer),vrJam.threatens(b,jammer)
-        if aa~=bb then return aa end
-        return a:getName()<b:getName()
-      end)
-      for _,u in ipairs(guardCandidates) do
-        if pod.used>=pod.capacity then break end
-        local t,reason=vrJam.score(now,jammer,st,pod,u,1,true)
-        if t then
-          retained[u:getName()]=pod.analysisTracks[u:getName()]; pod.used=pod.used+1; pod.state=reason
-          pod.slots[pod.used]=u:getName(); pod.channelStates[pod.used]=t.ready and "ARMED" or "ANALYSING"
-          pod.slotAnalysis[pod.used]=pod.analysis or 0
-        end
-      end
-      pod.analysisTracks=retained
     end
   end
   releaseOwnedExcept(st.unitName,keep,now); st.assigned=keep
   if #st.jammedSams==0 then st.jammedSams[1]="NO ELIGIBLE TRACKS / CHECK POD STATUS" end
 end
--- Missile deletion is a DCS approximation, permitted only with positive
--- radar guidance metadata, a protected target and an unambiguous guiding radar.
+-- Each simulated PROTECT channel rolls once and recharges independently.
+function vrJam.tryGuard(now,st,entry)
+  local saturated=false
+  for _,pod in ipairs(st.jammingPods) do
+    if pod.role=="PROTECT" and pod.mode=="DECEPTION" and now>=(pod.coolingUntil or 0) then
+      saturated=true
+      for slot=1,pod.capacity do
+        if now>=(pod.busy[slot] or 0) then
+          pod.busy[slot]=now+SIMP_JAM.DEF_KILL_BASE_SEC
+          local chance=pod.type=="ALQ249_MID" and .95 or .65
+          entry.def[st.unitName]={resolved=true,pod=pod.id,slot=slot,success=_rand()<chance}
+          return entry.def[st.unitName].success
+        end
+      end
+    end
+  end
+  if saturated then entry.def[st.unitName]={resolved=true,success=false} end
+  return false
+end
 function vrJam.defend(now,jammer,st)
   if not st.xmit or not safeExists(jammer) then return end
   local checked,valid=pcall(function()
@@ -1844,62 +1825,18 @@ function vrJam.defend(now,jammer,st)
     elseif entry.coal==enemy then
       local okDesc,desc=pcall(function() return m:getDesc() end)
       local gt=Weapon and Weapon.GuidanceType
-      local radarGuided=okDesc and desc and gt and (desc.guidance==gt.RADAR_ACTIVE or desc.guidance==gt.RADAR_SEMI_ACTIVE)
+      local radarGuided=okDesc and desc and desc.guidance~=nil and gt and (desc.guidance==gt.RADAR_ACTIVE or desc.guidance==gt.RADAR_SEMI_ACTIVE)
       local okTarget,protected=pcall(function() return m:getTarget() end)
-      if radarGuided and okTarget and safeExists(protected) and missileAimedAt(m,jammer)==true then
+      if radarGuided and okTarget and safeExists(protected) and missileAimedAt(protected,jammer)==true then
         local okP,mp,tp=pcall(function() return m:getPoint(),protected:getPoint() end)
         if okP and get3DDist(mp,tp)<=10*1852 and missileClosing(m,tp,mp,0) and
             (not st.defDir or inSector(jammer,mp,st.defDir)) then
           entry.def=entry.def or {}
-          if not entry.def[st.unitName] then
-            -- Do not infer the guiding radar from launcher-group membership.
-            -- getRadar's interest object must identify this protected aircraft;
-            -- a shot from a standalone tracking radar is also unambiguous.
-            local guiding=nil; local ambiguous=false
-            local group=groupByName(entry.launcherGroup)
-            if group then
-              local ok,units=pcall(function() return group:getUnits() end)
-              if ok then
-                for _,u in ipairs(units) do
-                  local profile=safeExists(u) and vrJam.profile(u)
-                  if profile and profile.effects and (profile.role=="FIRE_CONTROL" or profile.role=="MULTIFUNCTION") then
-                    local observed,on,interest=pcall(function() return u:getRadar() end)
-                    local matched=false
-                    if observed and on and interest then
-                      pcall(function() matched=interest:getName()==protected:getName() end)
-                    end
-                    if observed and on and u:getName()==entry.launcher and tostring(u:getID())==entry.launcherId then matched=true end
-                    if matched then if guiding then ambiguous=true else guiding=u end end
-                  end
-                end
-              end
-            end
-            if guiding and not ambiguous then
-              local readyButBusy=false
-              for _,pod in ipairs(st.jammingPods) do
-                if pod.role=="PROTECT" and pod.mode=="DECEPTION" then
-                  local t=vrJam.score(now,jammer,st,pod,guiding,1,false)
-                  if t and t.ready then
-                    local slot
-                    for i=1,pod.capacity do
-                      if now>=(pod.busy[i] or 0) then slot=i; break end
-                    end
-                    if not slot then readyButBusy=true end
-                    if slot then
-                      pod.busy[slot]=now+10
-                      entry.def[st.unitName]={resolved=true,pod=pod.id,success=_rand()<t.score}
-                      if entry.def[st.unitName].success then
-                        -- No explosion: a cosmetic blast can damage nearby units.
-                        local destroyed=pcall(function() m:destroy() end)
-                        if destroyed then AEA.trackedMissiles[id]=nil end
-                        msgToUnit(jammer,"[AEA] DECEPTION: missile defeat command",4)
-                      end
-                      break
-                    end
-                  end
-                end
-              end
-              if readyButBusy and not entry.def[st.unitName] then entry.def[st.unitName]={resolved=true,success=false} end
+          if not entry.def[st.unitName] and vrJam.tryGuard(now,st,entry) then
+            local ok,result=pcall(function() return m:destroy() end)
+            if ok and result~=false then
+              AEA.trackedMissiles[id]=nil
+              msgToUnit(jammer,"[AEA] DECEPTION: missile defeat command",4)
             end
           end
         end
@@ -2063,6 +2000,12 @@ function vrJam.addChannelMenus(unit,st,parent)
   end
 end
 function vrJam.channelReport(st,pod,slot,now)
+  if pod.role=="PROTECT" then
+    local remaining=math.ceil((pod.busy[slot] or 0)-now)
+    local state=now<(pod.coolingUntil or 0) and "COOLING" or remaining>0 and ("RECHARGE "..remaining.."s")
+      or not st.xmit and "STANDBY" or "READY"
+    return {"","",state}
+  end
   local pick=pod.picks and pod.picks[slot]
   local name=pod.role=="ATTACK" and pick and pick.name or pod.slots and pod.slots[slot]
   if not name or (pod.role=="ATTACK" and not st.manualTargets[name]) then
@@ -2106,10 +2049,17 @@ function vrJam.report(st)
   computeAllocation(st)
   local out={}
   for _,pod in ipairs(st.jammingPods) do
-    local channels={}
-    for slot=1,pod.capacity do channels[slot]=vrJam.channelReport(st,pod,slot,timer.getTime()) end
+    local channels,now={},timer.getTime()
+    local used,state=pod.used or 0,pod.state or "IDLE"
+    if pod.role=="PROTECT" then
+      used=0
+      for slot=1,pod.capacity do if now<(pod.busy[slot] or 0) then used=used+1 end end
+      state=now<(pod.coolingUntil or 0) and "COOLING" or not st.xmit and "OFF"
+        or used==pod.capacity and "BUSY" or "READY"
+    end
+    for slot=1,pod.capacity do channels[slot]=vrJam.channelReport(st,pod,slot,now) end
     out[#out+1]={id=pod.id,type=pod.type,band=pod.band,mode=pod.mode,role=pod.role,power=pod.power,channels=channels,
-      heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=pod.used or 0,state=pod.state or "IDLE",analysis=pod.analysis or 0}
+      heat=math.floor(pod.heat or 0),capacity=pod.capacity,used=used,state=state,analysis=pod.analysis or 0}
   end
   return out
 end
@@ -2477,7 +2427,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.20"
+local VR_MISSION_VERSION = "1.21"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2921,7 +2871,7 @@ function vrTracks.observe(track,observation,deferFit)
   local previous=track.sensors[sensor]
   if previous and previous.epoch==observation.epoch and previous.time>=observation.time then return end
   if previous and previous.epoch~=observation.epoch then previous=nil; track.lastLooks[sensor]=nil end
-  if observation.time-(track.lastObserved or observation.time)>15 then
+  if observation.time-(track.lastObserved or observation.time)>vrJam.dwellSeconds then
     track.localSeconds=0; track.localWallSeconds=0; track.cooperativeSeconds=0
   end
   if observation.source~="REMOTE" then

@@ -33,6 +33,14 @@ class SessionHookTests(unittest.TestCase):
         self.g.deliverEvents()
         self.g.hook.onSimulationFrame()
 
+    def test_faster_status_still_rate_limited(self):
+        generation=self.negotiate(2,'a'*32)
+        for seq,delay in enumerate((0,.2,.2),1):
+            self.g.now+=delay
+            self.request(2,1,generation,seq,'STATUS','','','')
+            self.flush()
+            self.assertEqual(len(self.g.calls),2 if seq==3 else 1)
+
     def test_isolation_dedup_validation_and_stale_command_context(self):
         gen_a = self.negotiate(2, "a" * 32)
         gen_b = self.negotiate(3, "b" * 32)

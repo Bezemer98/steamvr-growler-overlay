@@ -20,7 +20,7 @@ class RadarJammingTests(unittest.TestCase):
           menus={}
           missionCommands={removeItemForGroup=function() end,addSubMenuForGroup=function() return 1 end,
             addCommandForGroup=function(g,label,parent,fn) menus[label]=fn end}
-          world={event={S_EVENT_SHOT=1},addEventHandler=function() end}
+          world={event={S_EVENT_SHOT=1},addEventHandler=function(handler) shotHandler=handler end}
           land={isVisible=function() return los end}
           coord={LOtoLL=function(p) return p.x/1852,p.z/1852 end}
           Group={Category={AIRPLANE=0,GROUND=2,SHIP=3}}

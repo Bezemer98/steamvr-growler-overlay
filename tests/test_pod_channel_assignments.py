@@ -163,6 +163,12 @@ class PodChannelWidgetTests(unittest.TestCase):
         self.assertEqual(self.lua.eval('window.width'),396)
         self.assertEqual(self.lua.eval('window.height'),408)
 
+    def test_guard_countdown_on_independent_channels(self):
+        self.status['jammingPods'][2].update(capacity=2,channels=[['','','RECHARGE 10s'],['','','READY']])
+        self.show()
+        self.assertIn('RECHARGE 10s',self.lua.eval("channel('P9:1').text"))
+        self.assertIn('READY',self.lua.eval("channel('P9:2').text"))
+
     def test_guard_click_is_read_only_and_assignment_requires_capabilities(self):
         self.show()
         before=len(self.ui.requests)

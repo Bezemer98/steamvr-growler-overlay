@@ -3,7 +3,7 @@
 Development branch: `new-jamming`. This implements the requested jamming pass
 on the existing native EW panel and ESM tracker. The current brief is
 `Jamming update.txt`; the owner resolved its Q2/Q3 conflict on 7 December 2026:
-**barrage requires Q3**. Deception requires Q4 and usable analysis time. The older
+**barrage requires Q3**. ATTACK deception requires Q4 and usable analysis time. The older
 `NEW-JAMMING-IMPLEMENTATION-PLAN.md` and progress ledger are historical context,
 not the current implementation checklist.
 
@@ -27,7 +27,7 @@ EMITTERS/HSD and F10 global manual picks remain compatible: they fill unreserved
 channels through the existing allocator. Removing a pick or clearing all picks
 also clears matching explicit bindings. F10's refreshed manual-target menu adds
 per-pod channel submenus with up to eight current compatible choices and CLEAR.
-PROTECT channels show the radar being automatically prepared and remain read-only.
+Read-only PROTECT channels show readiness or their individual recharge countdown.
 Switch to DECEPTION before selecting PROTECT on the role control.
 
 | Simulated pod | Bands | Barrage / deception channels |
@@ -49,15 +49,24 @@ does not complete analysis. LOW/NORMAL/HIGH have no effect on deception.
 Changing incompatible configuration or receiver/target identity invalidates
 readiness. Pod state reports blocked quality/band, analysis and channel usage.
 
-Presets populate explicit pod roles. PROTECT reserves deception channels for
-defence and automatically analyses eligible threats independently of manual
-ATTACK selections. Defensive response needs a positively attributable hostile radar-guided
-missile aimed at the Growler or its existing flight group, inside 10 NM of the
-protected aircraft. Ambiguous guidance attribution remains unprotected. This
-retains the current protection scope; it does not add a new coalition-wide bubble.
-The current ESM inventory is ground/naval radar based. This first guard path
-does not provide universal aircraft/seeker protection: a missile without a
-supported, analysed radar track cannot qualify, including unmodelled air threats.
+After a signal drops, the receiver retains accumulated dwell for up to 180
+seconds. ATTACK deception analysis can also pause for 180 seconds while its
+channel is free. Silence earns no progress. Existing freshness, estimation,
+identity and cockpit transfer checks still apply.
+
+With XMIT on, PROTECT checks incoming hostile active or semi-active radar-guided
+DCS missiles every 0.5 seconds. The missile must be closing on its reported
+target, either the Growler or a member of its flight, within 10 NM of that
+aircraft and inside the configured protection sector. No emitter fix or
+launcher attribution is required. Unknown targets and guidance do not qualify.
+
+The first free channel on a non-cooling PROTECT pod makes one simulated roll
+per Growler per missile. The gameplay chance is 65% for ALQ-99 and 95% for
+ALQ-249. Success requests removal of the DCS missile without an explosion.
+Every attempt occupies only that channel for 10 seconds. Failed rolls and
+missiles encountered with all active channels busy get no retry on that aircraft.
+[Two-pod preview](../screenshots/pod-channel-cards/01-two-pods.png) and
+[three-pod preview](../screenshots/pod-channel-cards/02-three-pods.png).
 
 Barrage retains LOW 60%, NORMAL 85%, HIGH 100% thermal thresholds. Deception
 uses fixed heating independent of the stored power choice. Overheated pods
@@ -72,8 +81,8 @@ radar unit. JAMMED requires emission-off readback; accepted commands alone are
 not proof that DCS stopped guidance. DCS still decides the battery's behaviour.
 This simulates disruption; it cannot change native receiver noise, implement
 physical range/velocity gate pull-off, or jam communications/data links.
-Defensive attribution uses the shot event's initiator and the weapon's current
-target where available; neither supplies a universal guiding-radar identity.
+PROTECT relies on DCS shot events, reported coalition, guidance and target.
+Missing simulator data can prevent a response.
 See the DCS community API references for [shot events](https://wiki.hoggitworld.com/view/DCS_event_shot),
 [weapon targets](https://wiki.hoggitworld.com/view/DCS_func_getTarget) and
 [guidance types](https://wiki.hoggitworld.com/view/DCS_Class_Weapon).
@@ -106,7 +115,7 @@ build. Before testing, commit/push the intended branch, then check local changes
 on every PC and pull with `git pull --ff-only`. Record the same revision on each
 machine. With a coordinated closed-DCS test window, run the existing server and
 client installers against an explicit test mission/profile. Verify mission
-adapter 1.20 and matching hook capabilities in the running mission's logs/STATUS.
+adapter 1.21 and matching hook capabilities in the running mission's logs/STATUS.
 Use the installer's previous mission/hook backups for rollback and reload to
 verify the restored version.
 
@@ -120,5 +129,5 @@ Live acceptance remains pending:
   Record LAN or actual external access accurately.
 - VR PC headset: readability, pod control hit-testing, resize behaviour and
   performance, with captures where available.
-- Defensive trial: attributed radar-guided versus IR/unknown/friendly missiles,
+- Defensive trial: radar-guided with and without a radar fix versus IR/unknown/friendly missiles,
   10 NM boundary, flight-member targeting and simultaneous channel saturation.
