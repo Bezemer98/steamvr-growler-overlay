@@ -38,8 +38,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(self.lua.eval("findButton('EXPAND x4').visible"))
         self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute("findMapTarget('Radar').click()")
-        self.assertEqual(self.requests[-1]['value'],'Radar')
-        self.assertEqual(self.requests[-1]['action'],'target')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         # A silent track can outlive the current eligible target list. The
         # latest authoritative selection list still owns its picked outline.
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
@@ -458,7 +457,7 @@ class NativePanelLuaTests(unittest.TestCase):
     def test_targets_and_mission_stop_follow_native_events(self):
         self.update()
         self.lua.execute("findButton('EMITTERS').click(); findButton('SA-10 Group').click()")
-        self.assertEqual(self.requests[-1]['action'], 'target')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute('window.hotkey(); hook.onSimulationStop()')
         self.assertFalse(self.lua.eval('window.hasCursor'))
         self.assertTrue(self.lua.eval('window.visible'))
@@ -517,14 +516,14 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(self.requests[-1]['ui_ready'])
         self.assertEqual(self.requests[-1]['ui_error'], '')
 
-    def test_new_workflows_keep_every_existing_action_and_value(self):
+    def test_controls_only_offer_current_actions_and_values(self):
         from overlay.native_panel import VALUES
         offered = {}
         for _,widget in self.lua.globals().widgets.items():
             action, value = widget['_growlerAction'],widget['_growlerValue']
             if action is not None and not action.startswith(('esm_', 'pod_')):
                 offered.setdefault(action,set()).add(value)
-        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k!="f10_markers" and not k.startswith(("esm_", "pod_"))})
+        self.assertEqual(offered, {k:v for k,v in VALUES.items() if k not in {"f10_markers","offensive_bias","defensive_sector","clear_targets","targeting"} and not k.startswith(("esm_", "pod_"))})
 
     def jamming_status(self, pods=None, **extra):
         status=dict(jammingVersion=1,jammingTransportVersion=1,podAssignmentVersion=1,podAssignmentTransportVersion=1,barrageMinQuality=3,
@@ -643,16 +642,17 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findControl('esm_task','WIDE').click()")
         self.assertEqual(len(self.requests),before)
 
-    def test_manual_workflow_navigates_but_waits_for_server_state(self):
-        self.update(status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('PICK MANUALLY').click()")
-        self.assertEqual(self.requests[-1]['action'], 'targeting')
-        self.assertEqual(self.requests[-1]['value'], 'MANUAL')
-        self.assertTrue(self.lua.eval("findButton('PICK MANUALLY').visible"))
-        self.assertFalse(self.lua.eval("findButton('SA-10 Group').enabled"))
-        self.lua.execute('now=now+.3; hook.onSimulationFrame()')
-        self.update(status={'targetingMode':'MANUAL'})
-        self.assertTrue(self.lua.eval("findButton('SA-10 Group').enabled"))
+    def test_emitter_inspection_and_combined_configure(self):
+        self.update(status=self.jamming_status(f10Debug=True))
+        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('SA-10 Group').click()")
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
+        self.assertTrue(any(w['visible'] and 'UNASSIGNED' in w['text'] for w in self.lua.globals().widgets.values()))
+        self.lua.execute("findButton('OPEN OPERATE').click(); findButton('CONFIGURE').click()")
+        labels={w['text'] for w in self.lua.globals().widgets.values() if w['visible']}
+        self.assertTrue({'COMPACT','FULL','MESSAGE DETAIL','F10 DEBUG MESSAGES','SELECT POD'}<=labels)
+        self.assertFalse({'DISPLAY','ATTACK DIRECTION','PROTECTION SECTOR'} & labels)
+        self.lua.execute("findButton('HIDE MESSAGES').click()")
+        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('f10_debug','OFF'))
 
     def test_cooldown_and_empty_list_explain_why_actions_are_unavailable(self):
         self.update(status={'lockoutSeconds':12}, targets=[])
@@ -662,7 +662,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(len(self.requests),count)
         self.assertFalse(self.lua.eval("findButton('Previous').enabled"))
         self.assertFalse(self.lua.eval("findButton('Next').enabled"))
-        self.assertFalse(self.lua.eval("findButton('Clear selection').enabled"))
+        self.assertTrue(self.lua.eval("findButton('OPEN OPERATE').enabled"))
         self.assertTrue(any(w['visible'] and 'No emitters available' in str(w['text'])
                             for _,w in self.lua.globals().widgets.items()))
 
@@ -758,7 +758,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("for _,w in ipairs(widgets) do if w.visible and w.text=='NORMAL' then w.click(); break end end")
         visible_label('SA-10 [104/107]')
 
-    def test_hsd_target_pick_waits_for_server_confirmation_and_ignores_double_click(self):
+    def test_hsd_inspection_never_changes_authoritative_selection(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}])
@@ -766,10 +766,8 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(self.lua.eval("findMapTarget('Site').visible"))  # HSD opens by default.
         count=len(self.requests)
         self.lua.execute("findMapTarget('Site').click(); findMapTarget('Site').click()")
-        self.assertEqual(len(self.requests),count+1)
-        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Site'))
-        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'*')
-        self.assertFalse(self.lua.eval("findMapTarget('Site').enabled"))
+        self.assertEqual(len(self.requests),count)
+        self.assertTrue(self.lua.eval("findMapTarget('Site').enabled"))
         self.assertTrue(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         # An old map snapshot must not override the fresher STATUS target selection.
@@ -780,8 +778,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(self.lua.eval("findButton('EXPAND x4').enabled"))
         self.assertEqual(self.lua.eval("findMapTarget('Site').skin.skinData.states.released[1].text.color"),'0xe7eef4ff')
         self.lua.execute("findMapTarget('Site').click()")
-        self.assertEqual(self.requests[-1]['value'],'Site')
-        self.assertEqual(len([r for r in self.requests if r.get('action')=='target']),2)
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
 
     def test_hsd_expand_mode_chooses_entities_without_changing_manual_picks(self):
         snapshot={'available':True,'unit':'Growler','ownship':{'northM':0,'eastM':0},
@@ -809,8 +806,7 @@ class NativePanelLuaTests(unittest.TestCase):
         count=len(self.requests)
         self.assertEqual(self.lua.eval("findMapTarget('Neighbor').text"),'1')
         self.lua.execute("findMapTarget('Neighbor').click()")
-        self.assertEqual(len(self.requests),count+1)
-        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
+        self.assertEqual(len(self.requests),count)
         self.assertIsNotNone(self.lua.eval("findButton('RETURN')"))
         bounds=self.lua.eval("findMapTarget('Anchor').bounds")
         self.assertEqual((bounds['x']+13,bounds['y']+13),(330,397))
@@ -820,7 +816,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertTrue(any(w['visible'] and 'YOU'==w['text'] for _,w in self.lua.globals().widgets.items()))
         self.assertEqual(len(self.requests),count)
         self.lua.execute("findMapTarget('Neighbor').click()")
-        self.assertEqual((self.requests[-1]['action'],self.requests[-1]['value']),('target','Neighbor'))
+        self.assertEqual(len(self.requests),count)
 
     def test_hsd_expand_can_be_cancelled_without_a_pick_and_works_in_auto_mode(self):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
@@ -838,9 +834,7 @@ class NativePanelLuaTests(unittest.TestCase):
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
                   'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],status={'targetingMode':'AUTO'})
-        self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('PICK MANUALLY').click(); findButton('HSD').click(); findMapTarget('Site').click()")
-        self.assertEqual(self.requests[-1]['action'],'targeting')
-        self.assertEqual(self.requests[-1]['value'],'MANUAL')
+        self.lua.execute("window.hotkey(); findMapTarget('Site').click()")
         self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],status={'targetingMode':'MANUAL'})
@@ -848,13 +842,13 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("hook.onSimulationPause(); findMapTarget('Site').click()")
         self.assertEqual(len(self.requests),count)
         self.lua.execute("hook.onSimulationResume(); findMapTarget('Site').click()")
-        self.assertEqual(self.requests[-1]['action'],'target')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
 
     def test_targeting_controls_only_offer_manual_and_transmit_waits_for_confirmation(self):
         self.update(status={'targetingMode':'AUTO'})
         self.lua.execute('window.hotkey()')
         offered=[w['_growlerValue'] for _,w in self.lua.globals().widgets.items() if w['_growlerAction']=='targeting']
-        self.assertEqual(offered,['MANUAL'])
+        self.assertEqual(offered,[])
         self.assertFalse(any(w['text'] in ('AUTO SELECT','AUTO TARGET') for _,w in self.lua.globals().widgets.items()))
         self.assertFalse(self.lua.eval("findButton('TRANSMIT').enabled"))
         self.assertFalse(self.lua.eval("findButton('TX OFF / START').enabled"))
@@ -872,7 +866,7 @@ class NativePanelLuaTests(unittest.TestCase):
         reports=self.lua.table_from(['Site 291'+chr(176)+' 46nm JAMMED 8s','Neighbor 290'+chr(176)+' 45nm REACQ 3s','Third 289'+chr(176)+' 44nm BURNTHROUGH','Fourth 288'+chr(176)+' 43nm JAMMED 5s'])
         self.update(status={'xmit':True,'jammedSams':reports})
         self.lua.execute('window.hotkey()')
-        for page in ['HSD','OPERATE','EMITTERS','CONFIGURE','DISPLAY']:
+        for page in ['HSD','OPERATE','EMITTERS','CONFIGURE']:
             self.lua.execute(f"findButton('{page}').click()")
             cards=[w for _,w in self.lua.globals().widgets.items() if w['visible'] and w['text'] in ['1 | Site','2 | Neighbor','3 | Third']]
             self.assertEqual(len(cards),3)
@@ -903,17 +897,16 @@ class NativePanelLuaTests(unittest.TestCase):
         self.lua.execute("findButton('COOLDOWN').click()")
         self.assertEqual(len(self.requests),count)
 
-    def test_rejected_hsd_pick_releases_pending_without_retry(self):
-        snapshot={'available':True,'ownship':{'northM':0,'eastM':0},
-                  'contacts':[{'name':'Site','northM':18520,'eastM':0,'selected':False}]}
-        self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}])
+    def test_hsd_inspection_uses_pod_channel_status_and_quality(self):
+        status=self.jamming_status()
+        status['jammingPods'][0]['channels']=[['T2','Site','JAMMED',4,0,10]]
+        contacts=[dict(name='Other',northM=0,eastM=10000,track=dict(id='T1',quality=2,state='FRESH',age=0)),
+                  dict(name='Site',northM=18520,eastM=0,track=dict(id='T2',quality=4,state='FRESH',age=0))]
+        self.update(tactical=dict(available=True,trackVersion=1,ownship=dict(northM=0,eastM=0),contacts=contacts),status=status)
         self.lua.execute("window.hotkey(); findMapTarget('Site').click()")
-        self.assertFalse(self.lua.eval("findMapTarget('Site').enabled"))
-        count=len(self.requests)
-        self.update(tactical=snapshot,targets=[{'name':'Site','selected':False}],accepted=False)
-        self.assertTrue(self.lua.eval("findMapTarget('Site').enabled"))
-        self.assertEqual(self.lua.eval("findMapTarget('Site').text"),'')
-        self.assertEqual(len(self.requests),count)
+        self.assertTrue(any(w['visible'] and 'Site Q4' in w['text'] and 'P3 CH1' in w['text'] and 'JAMMED' in w['text']
+                            for w in self.lua.globals().widgets.values()))
+        self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
 
     def test_hsd_contact_names_stay_single_line_with_zero_padding_at_all_sizes(self):
         # Reproduce the short clustered names that wrapped/clipped in native VR.
@@ -972,7 +965,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertEqual(self.requests[-1]['map_page'],1)
         self.assertTrue(any('T8 Q3' in str(w['text']) and 'EST 41.25000 / 32.50000' in str(w['text']) for w in self.lua.globals().widgets.values()))
 
-    def test_emitters_show_harm_ids_after_name_and_commands_keep_original_name(self):
+    def test_emitters_show_harm_ids_and_inspect_locally(self):
         self.update(targets=[{'name':'SA-10 Battery','selected':False,'rangeNm':23.4,'harmCodes':'103/104/110'},
                              {'name':'Unknown transmitter','selected':False,'harmCodes':''}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
@@ -980,8 +973,8 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertIn('SA-10 Battery [103/104/110]',row['text'])
         self.assertIn('Unknown transmitter [---]',self.lua.eval("findButton('Unknown transmitter').text"))
         self.lua.execute("findButton('SA-10 Battery').click()")
-        self.assertEqual(self.requests[-1]['action'],'target')
-        self.assertEqual(self.requests[-1]['value'],'SA-10 Battery')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
 
     def test_old_server_and_invalid_harm_metadata_show_unknown_instead_of_guesses(self):
         self.update(targets=[{'name':'SA-10 Mod','selected':False},
@@ -1003,7 +996,7 @@ class NativePanelLuaTests(unittest.TestCase):
             self.assertNotIn(name,row['text'])
         self.assertTrue(any(w['visible'] and w['text']=='1 | SA-10' for w in self.lua.globals().widgets.values()))
         self.lua.execute("findButton('sam456').click()")
-        self.assertEqual(self.requests[-1]['value'],'sam456')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute("findButton('HSD').click()")
         first=self.lua.eval("findMapTarget('sam123')")
         self.assertIn('SA-10',first['tooltip'])
@@ -1058,7 +1051,7 @@ class NativePanelLuaTests(unittest.TestCase):
             {'name':'A','displayName':'SA-10','selected':False},
             {'name':'B','displayName':'SA-6','selected':True}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click()")
-        self.assertGreater(self.lua.eval("findButton('SEND TO JET').bounds.y"),self.lua.eval("findButton('Clear selection').bounds.y"))
+        self.assertGreater(self.lua.eval("findButton('SEND TO JET').bounds.y"),self.lua.eval("findButton('OPEN OPERATE').bounds.y"))
         self.lua.execute("findButton('SEND TO JET').click(); findButton('A').click(); findButton('B').click()")
         self.assertFalse(any(r.get('kind')=='set' for r in self.requests))
         self.lua.execute("findButton('SEND 1 TO JET').click()")
@@ -1226,14 +1219,14 @@ class NativePanelLuaTests(unittest.TestCase):
             self.assertNotIn('JAMMED 8s',str(w['text']))
             self.assertNotIn('REACQ 3s',str(w['tooltip']))
 
-    def test_radars_in_same_battery_send_independent_picks_and_show_parent(self):
+    def test_radars_in_same_battery_inspect_independently_and_show_parent(self):
         self.update(status={'targetScope':'RADAR','targetingMode':'MANUAL'},targets=[
             {'name':'Flap Lid','displayName':'SA-10 / Flap Lid','parentGroup':'SA10 battery','harmCodes':'110'},
             {'name':'Clam Shell','displayName':'SA-10 / Clam Shell','parentGroup':'SA10 battery','harmCodes':'103'}])
         self.lua.execute("window.hotkey(); findButton('EMITTERS').click(); findButton('Flap Lid').click()")
-        self.assertEqual(self.requests[-1]['value'],'Flap Lid')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute("findButton('Clam Shell').click()")
-        self.assertEqual(self.requests[-1]['value'],'Clam Shell')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.assertIn('Group: SA10 battery',self.lua.eval("findButton('Clam Shell').tooltip"))
         self.assertIn('One offensive channel per radar',self.lua.eval("findButton('Clam Shell').tooltip"))
 
@@ -1246,7 +1239,7 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertNotIn('SELECTED',self.lua.eval("findButton('Flap Lid').text"))
         self.assertIn('SELECTED',self.lua.eval("findButton('Clam Shell').text"))
 
-    def test_big_bird_labels_hide_editor_names_but_send_distinct_unit_ids(self):
+    def test_big_bird_labels_hide_editor_names_and_inspect_without_commands(self):
         targets=[{'name':'SA10-4','displayName':'Big Bird','parentGroup':'SA10','harmCodes':'104'},
                  {'name':'SA10-5','displayName':'Big Bird','parentGroup':'SA10','harmCodes':'104'}]
         snapshot={'available':True,'ownship':{'northM':0,'eastM':0},'contacts':[
@@ -1261,9 +1254,9 @@ class NativePanelLuaTests(unittest.TestCase):
         self.assertNotIn('SA10-4',self.lua.eval("findButton('SA10-4').text"))
         self.assertTrue(any(w['visible'] and w['text']=='1 | Big Bird' for _,w in self.lua.globals().widgets.items()))
         self.lua.execute("findButton('SA10-4').click()")
-        self.assertEqual(self.requests[-1]['value'],'SA10-4')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute("findButton('SA10-5').click()")
-        self.assertEqual(self.requests[-1]['value'],'SA10-5')
+        self.assertFalse(any(r.get('action')=='target' for r in self.requests))
         self.lua.execute("findButton('HSD').click()")
         marker_names={w['_growlerMapTarget'] for _,w in self.lua.globals().widgets.items() if w['visible'] and w['_growlerMapTarget']}
         self.assertEqual(marker_names,{'SA10-4','SA10-5'})

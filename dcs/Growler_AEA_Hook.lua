@@ -1,8 +1,8 @@
 -- Growler EW dispatch over the DCS multiplayer session.
 local clock = DCS.getRealTime
 local MAX_CLIENTS = 32
-local STATUS_INTERVAL = 0.1875
-local TARGETS_INTERVAL = 0.5
+local STATUS_INTERVAL = 0.09375
+local TARGETS_INTERVAL = 0.25
 local MAP_INTERVAL = 0.5
 local COMMAND_INTERVAL = 0.15
 local CLIENT_IDLE_TIMEOUT = 120
@@ -133,7 +133,7 @@ end
 
 local actionValues = {
   xmit="ON OFF", targeting="MANUAL", preset="OFFENSIVE BALANCED DEFENSIVE",
-  f10_markers="ON OFF", display="COMPACT FULL",
+  f10_markers="ON OFF", f10_debug="ON OFF", display="COMPACT FULL",
   loadout="1xALQ99 2xALQ99 3xALQ99 2xALQ249 2xALQ249_1xALQ99", power="LOW NORM HIGH",
   band="BOTH S-BAND X-BAND", offensive_bias="AUTO FORWARD LEFT RIGHT AFT",
   defensive_sector="ANY FORWARD LEFT RIGHT AFT", messages="LOW NORM DEBUG",

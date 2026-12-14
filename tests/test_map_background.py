@@ -167,9 +167,9 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertAlmostEqual(self.lua.eval('nativeMap.scale/nativeMap.bounds.h'),6.25*1852/213/1.5)
         self.lua.execute("findButton('RETURN').click()")
         self.assertEqual(self.lua.eval('nativeMap.n'),10000)
-        # Tactical picking continues through the original command path.
+        # Inspecting a marker never changes jammer assignments.
         self.lua.execute("findMapTarget('Site').click()")
-        self.assertEqual(self.fixture.requests[-1]['action'],'target')
+        self.assertFalse(any(r.get('action')=='target' for r in self.fixture.requests))
 
     def test_expand_and_return_recenter_after_native_zoom_moves_the_camera(self):
         self.lua.execute("shiftCameraOnScale=true; findButton('EXPAND x4').click(); findMapTarget('Site').click()")
@@ -239,7 +239,7 @@ class MapBackgroundTests(unittest.TestCase):
         self.assertFalse(self.lua.eval('nativeMap.visible'))
         self.assertIsNotNone(self.lua.eval("findButton('BLACK')"))
         self.lua.execute("findMapTarget('Site').click()")
-        self.assertEqual(self.fixture.requests[-1]['action'],'target')
+        self.assertFalse(any(r.get('action')=='target' for r in self.fixture.requests))
 
     def test_hide_transfer_stale_and_mission_stop_hide_or_release_native_map(self):
         self.lua.execute("findButton('EMITTERS').click()")

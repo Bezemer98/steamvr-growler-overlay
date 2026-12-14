@@ -146,6 +146,20 @@ class NewJammingTests(unittest.TestCase):
         self.assertEqual(self.value('weapon.removed'),1)
         self.assertEqual(self.value('#calls'),0)
 
+        self.assertEqual(self.value('#blasts'),1)
+        self.assertEqual(self.value('blasts[1].power'),1000)
+        self.assertEqual(self.value('blasts[1].point.x'),10*1852)
+        self.execute('attack.defend(now,jet,state)')
+        self.assertEqual(self.value('#blasts'),1)
+
+    def test_failed_removal_never_triggers_blast(self):
+        self.execute('''
+          esmService.ensure(jet,state,now); state.jamPreset='DEFENSIVE'
+          protectMissile(2); weapon.destroy=function() return false end
+          attack.defend(now,jet,state)
+        ''')
+        self.assertEqual(self.value('#blasts'),0)
+
     def test_probability_once_and_independent_channel_countdowns(self):
         self.execute("""
           esmService.ensure(jet,state,now); state.loadout='2xALQ249'; state.jamPreset='DEFENSIVE'
@@ -153,6 +167,7 @@ class NewJammingTests(unittest.TestCase):
           roll=0; attack.defend(now,jet,state)
         """)
         self.assertEqual(self.value('weapon.removed'),0)
+        self.assertEqual(self.value('#blasts'),0)
         self.execute('now=103; roll=.94; protectMissile(1); attack.defend(now,jet,state)')
         self.assertEqual(self.value('weapon.removed'),1)
         self.execute('report=attack.report(state)[1]')

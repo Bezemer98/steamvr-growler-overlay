@@ -31,7 +31,7 @@ class WorkerTransferTests(unittest.TestCase):
 
         with patch('overlay.worker.DcsSessionClient',Remote),patch('overlay.worker.time.monotonic',lambda:clock[0]):
             Worker(None).run()
-        for kind,interval in [('STATUS',.2),('TARGETS',.525)]:
+        for kind,interval in [('STATUS',.1),('TARGETS',.2625)]:
             samples=times[kind]
             self.assertGreaterEqual(len(samples),3)
             for a,b in zip(samples,samples[1:]):

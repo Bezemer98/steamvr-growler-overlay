@@ -1,5 +1,15 @@
 # Pilot control protocol
 
+## Native inspection and F10 (adapter 1.23)
+
+Only OPERATE issues native jammer assignments via `pod_target`. HSD and EMITTERS
+focus is local. The relay still requests MANUAL for the current aircraft.
+`SET f10_debug ON|OFF` changes the pilot's status and heartbeat visibility.
+STATUS reports `f10Debug` as a boolean, initially true. Older missions omit this
+field and the panel disables the control. This setting is independent of
+`f10_markers`, which marks fresh Q2+ receiver estimates with track ID and grade.
+The server hook and relay validate both commands under session protocol v1.
+
 ## Explicit pod channels (adapter 1.20)
 
 STATUS adds `podAssignmentVersion=1`; the server hook adds
@@ -86,7 +96,8 @@ are split into frames containing v, session, response id, ew_token,
 kind=local_frame, part, total and body. Bodies contain at most 3000 ASCII bytes;
 JSON quoting plus headers remains below 7000 bytes per datagram. The original
 snapshot limit stays 60000 bytes / 20 frames. The relay paces four packets per
-peer per 30 ms poll and replaces unfinished older replies with newer snapshots.
+peer per 15 ms poll. During transmission the relay processes new inputs but
+skips redundant snapshots until the current reply is complete.
 Queues are bounded to 32 peers and expire after one second.
 
 The native receiver authenticates every frame, enforces current session and
@@ -167,9 +178,9 @@ unpaged operation remains a list containing a bounded first page. An individual
 record too large for a page is skipped with an omission count, so paging advances.
 
 The worker collects one page per request, paced at least 0.20 seconds apart,
-and refreshes a completed list after 0.525 seconds. The relay schedules STATUS
-0.2 seconds after completion. Hook minima are 0.1875 seconds for STATUS and
-0.5 seconds for unpaged TARGETS. Native loopback polling runs every 0.0625 seconds. Requests still share the
+and refreshes a completed list after 0.2625 seconds. The relay schedules STATUS
+0.1 seconds after completion. Hook minima are 0.09375 seconds for STATUS and
+0.25 seconds for unpaged TARGETS. Native loopback polling runs every 0.03125 seconds. Requests still share the
 single per-player in-flight slot. STATUS and SET processing continue between
 pages. Incomplete collections are discarded on unit, slot or mission changes.
 The local target cache is capped at 180 records and 32 KB of JSON. Omitted
@@ -212,7 +223,7 @@ the mission timer independently of requests or panel visibility. Unknown HSD
 schemas produce a client update message. The client also accepts legacy MAP
 schema 1 from older missions.
 
-Filtered coordinate pages (page 1 and later), F10 markers, TARGETS, existing
+Filtered coordinate pages (page 1 and later), TARGETS, existing
 DLINK target records and waypoint snapshots retain their existing behaviour.
 The HSD uses its own estimated contact positions for datalink association lines
 and hides truth-only remote target symbols.

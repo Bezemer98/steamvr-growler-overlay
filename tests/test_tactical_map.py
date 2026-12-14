@@ -233,7 +233,7 @@ class MissionMapAdapterTests(unittest.TestCase):
         sorting=source[source.index('local function sortedTargetsForMenu'):source.index('\nlocal function ',source.index('local function sortedTargetsForMenu')+1)]
         targetsApi=source[source.index('local function vrTargets'):source.index('local function vrMapPoint')]
         statusApi=source[source.index('local function vrTargetRecord'):source.index('local function vrTargets')]
-        tracking=source[source.index('local vrTracks='):source.index('local function vrCommand')]
+        tracking=source[source.index('vrTracks={seed='):source.index('local function vrCommand')]
         adapter=source[source.index('local function vrMapPoint'):source.index('GROWLER_AEA_VR_API=')]
         self.lua.execute('''
           NAME_PREFIX='[EA-18G]'; timer={getTime=function() return 100 end}
@@ -580,17 +580,17 @@ class MissionMapAdapterTests(unittest.TestCase):
         self.assertEqual(json.loads(self.lua.globals().getMap('Alpha',2,'ALL',20))['contacts'],[])
 
     def test_running_mission_version_is_reported_even_without_a_slot(self):
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.22')
-        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.22')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Alpha'))['missionVersion'],'1.23')
+        self.assertEqual(json.loads(self.lua.globals().getStatus('Unknown'))['missionVersion'],'1.23')
 
     def test_startup_log_and_api_metadata_identify_adapter_separately_from_protocol(self):
         source=Path('dcs/Growler_AEA_Script.lua').read_text()
         helpers=source[source.index('local function vrJsonString'):source.index('local function vrResult')]
         exports=source[source.index('GROWLER_AEA_VR_API={'):]
         self.lua.execute('versionLogs={}; env={info=function(message) versionLogs[#versionLogs+1]=message end}\n'+helpers+'\n'+exports)
-        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.22')
+        self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['missionVersion'],'1.23')
         self.assertEqual(self.lua.globals().GROWLER_AEA_VR_API['version'],1)
-        self.assertIn('Mission adapter v1.22 loaded',self.lua.globals().versionLogs[1])
+        self.assertIn('Mission adapter v1.23 loaded',self.lua.globals().versionLogs[1])
 
     def test_group_categories_use_attributes_and_unit_types_not_group_names(self):
         self.lua.execute("""

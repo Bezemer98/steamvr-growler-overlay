@@ -19,7 +19,7 @@ use two columns; three pods use three. Each card owns its configuration, heat
 and channel rows. Click a target channel to choose a current compatible track or
 clear that channel. The picker is temporary and paged, with quality, band and
 stale/unavailable reasons. Server-confirmed assignments stay visible while a
-change is pending. Guard channels display automatic preparation targets.
+change is pending. Guard channels show readiness and individual recharge countdowns.
 
 The old three numbered global report cards are hidden for pod-capable missions,
 and the duplicate dialog caption is blank. The native draggable title strip is
@@ -64,28 +64,24 @@ See [DCS session installation](DCS-SESSION.md).
 
 Press **Ctrl+Shift+J inside DCS** to show/hide the panel; a HOTAS button can emit
 that keyboard chord. DCS handles the shortcut. Use the native DCS mouse on
-**HSD**, **OPERATE**, **EMITTERS**, **ESM**, **CONFIGURE** and **DISPLAY**. Highlighted controls
+**HSD**, **OPERATE**, **EMITTERS**, **ESM** and **CONFIGURE**. Highlighted controls
 show confirmed settings; selected target rows are highlighted and say `SELECTED`.
 There is no capture toggle, head-aim activation test, or green replacement cursor.
 
-The panel opens on HSD. All jammer targets are picked manually; AUTO SELECT and
-the HSD AUTO toggle have been removed. The relay requests MANUAL for your occupied
-aircraft, including after a jammer-settings reset, and waits for server
-confirmation before allowing transmit/start. PICK MANUALLY / ENABLE MANUAL are
-recovery controls, never switches to automatic selection. This uses the existing
-mission API. DCS session control requires the current hook and adapter v1.6.
+The panel opens on HSD. Assign and clear jammer targets on **OPERATE**.
+The relay requests MANUAL for your occupied aircraft and waits for confirmation
+before enabling transmission. Click a symbol on **HSD** to inspect track quality,
+pod/channel and current state above the map controls. EXPAND x4 and RETURN
+change the view without changing assignments.
 
-Pick targets in MANUAL PICK mode. For a closer
-view, press EXPAND x4, then choose an entity. Expand selections do not change
-manual jammer picks; clicking another entity moves the expanded view. RETURN
-restores the aircraft view and normal manual picking. The
-compact header and live jam reports remain visible on every tab.
-Use OPERATE for power and pod strategy. **SELECT EMITTERS**
-requests manual targeting and opens EMITTERS; rows become clickable after the
-server confirms manual mode. Empty lists, selection counts and page navigation
-explain the targeting state. CONFIGURE contains pod loadout and coverage; band selection is in OPERATE.
-DISPLAY contains messages, in-game status presentation and reset. EMITTERS has
-the single SHOW ON F10 visibility toggle, without RWR or sticky controls.
+Click a row on **EMITTERS** to inspect it. OPEN OPERATE returns to the pod cards.
+SEND TO JET has its own single-emitter selection. SHOW ON F10 displays fresh
+Q2+ estimates with track IDs and quality for your DCS group.
+
+**CONFIGURE** combines pod setup, display mode, message detail and reset.
+F10 DEBUG MESSAGES hides or restores recurring status text and heartbeats.
+Warnings and direct command feedback remain available. The switch is independent
+of map markers. Attack direction and protection sector are absent from this page.
 
 During Send to Jet, a full-panel warning says **DO NOT TOUCH COCKPIT OR PANEL
 BUTTONS**, shows transfer progress and hides the normal controls. **CANCEL
@@ -101,13 +97,13 @@ controls actual observation exchange; the HSD DL selector controls display.
 Update the server hook, embedded mission adapter and clients together for ESM
 settings. Unsupported servers show an update message with disabled controls.
 See [UI layout previews](UI-REDESIGN.md).
-On the radar jamming branch, EMITTERS and HSD select individual radar units;
+EMITTERS and HSD distinguish individual radar units;
 one offensive channel is used per radar. Adapter 1.8 rows show the emitter name
 (Big Bird, Clam Shell, Flap Lid and other supported radar designations), with
 the parent battery in the tooltip. Co-located radars retain separate hit boxes,
 selections and reports. See [radar jamming](RADAR-JAMMING.md) and the
 [generated previews](../screenshots/radar-based-jamming/README.md).
-The [HSD guide](TACTICAL-MAP.md) covers direct target picking and transmitter-
+The [HSD guide](TACTICAL-MAP.md) covers inspection and transmitter-
 centered expansion. Initial tactical-map setup needs the server hook and mission
 adapter. The F10-only switch and full paged coordinate list need the current server hook
 and embedded mission adapter as well as the VR-PC update.

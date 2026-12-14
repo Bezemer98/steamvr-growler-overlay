@@ -515,7 +515,7 @@ local AEA={jammers={},trackedMissiles={},targets={},airHold={},airCooldown={},rw
 local DEFAULTS={
   xmit=false,rwr=false,power="NORM",band="BOTH",
   maxTargets=6,dir="AUTO",messages="NORM",loadout="2xALQ99",targetingMode="AUTO",
-  jamPreset="BALANCED",defDir=nil,displayMode="COMPACT",rwrMode="NORMAL",
+  jamPreset="BALANCED",defDir=nil,f10Debug=true,displayMode="COMPACT",rwrMode="NORMAL",
 }
 
 local function msgToUnit(unit,text,seconds)
@@ -590,13 +590,13 @@ local function statusText(st,mode)
 end
 
 local function pushStatus(st,unit,forceHeader)
-  if not st.xmit then return end
+  if not st.xmit or st.f10Debug==false then return end
   if not unit or not unit:isExist() then return end
   msgToUnit(unit,statusText(st,st.displayMode or "COMPACT",forceHeader==true),5)
 end
 
 local function heartbeat(st,unit)
-  if st.messages~="LOW" then return end
+  if st.f10Debug==false or st.messages~="LOW" then return end
   if st.xmit then msgToUnit(unit,"[AEA] STATUS - "..compactHeader(st),4)
   else msgToUnit(unit,"[AEA] STATUS - OFF",3) end
 end
@@ -1792,6 +1792,9 @@ function vrJam.defend(now,jammer,st)
             local ok,result=pcall(function() return m:destroy() end)
             if ok and result~=false then
               AEA.trackedMissiles[id]=nil
+              -- Use the last sampled position. The DCS object is gone.
+              local exploded=pcall(trigger.action.explosion,mp,1000)
+              if not exploded then env.error("[AEA] PROTECT explosion failed") end
               msgToUnit(jammer,"[AEA] DECEPTION: missile defeat command",4)
             end
           end
@@ -2027,7 +2030,7 @@ local function ensureJammerState(unit)
     local id=tostring(unit:getID())
     if existing.pilot~=pilot or existing.unitId~=id then
       releaseOwnedExcept(name,nil,timer.getTime())
-      existing.xmit=false
+      existing.xmit=false; existing.f10Debug=DEFAULTS.f10Debug
       existing.assigned={}
       existing.jammedSams={}
       existing.jammingPods=nil; existing._appliedPreset=nil; existing.esm=nil
@@ -2273,7 +2276,7 @@ local function buildMenusForUnit(unit,st)
     st._appliedPreset=nil
     for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM" end
     st.defDir=DEFAULTS.defDir
-    st.displayMode=DEFAULTS.displayMode
+    st.displayMode=DEFAULTS.displayMode; st.f10Debug=DEFAULTS.f10Debug
     st.rwrMode=DEFAULTS.rwrMode
     st.nextDefKill=0
     manualClearTargets(st)
@@ -2382,7 +2385,7 @@ end
 
 -- Mission adapter version, independent of the unchanged v2.0 gameplay baseline
 -- and the numeric wire-protocol version. Bump for every adapter change.
-local VR_MISSION_VERSION = "1.22"
+local VR_MISSION_VERSION = "1.23"
 local VR_MISSION_GENERATION = tostring(AEA)
 
 local function vrJson(value)
@@ -2611,6 +2614,7 @@ local function vrResult(ok,message)
 end
 
 -- F10 visibility is independent of the legacy RWR message/feed system.
+local vrTracks
 local vrF10NextId=70000000
 local function vrClearF10(st)
   for _,marker in pairs(st.vrF10Markers or {}) do pcall(trigger.action.removeMark,marker.id) end
@@ -2626,16 +2630,20 @@ local function vrRefreshF10(unit,st)
   local visible={}
   st.vrF10Markers=st.vrF10Markers or {}
   for name,group in pairs(vrUiTargets(unit,st)) do
-    local valid,point=pcall(function() return group.bestUnit:getPoint() end)
-    if valid and type(point)=="table" and type(point.x)=="number" and type(point.z)=="number" and
-        point.x==point.x and point.z==point.z and math.abs(point.x)<1e9 and math.abs(point.z)<1e9 then
+    local track=st.esm and st.esm.tracks[name]
+    local fix=track and track.object==group.bestUnit and track.unitId==tostring(group.bestUnit:getID())
+      and vrTracks.summary(track,timer.getTime())
+    if fix and fix.state=="FRESH" and fix.quality>=2 and fix.ellipse and fix.northM and fix.eastM then
+      local point={x=fix.northM,y=0,z=fix.eastM}
+      local okHeight,height=pcall(function() return land.getHeight({x=point.x,y=point.z}) end)
+      if okHeight and vrTracks.finite(height) then point.y=height end
       visible[name]=true
       local marker=st.vrF10Markers[name]
       if not marker then
         vrF10NextId=vrF10NextId+1
         marker={id=vrF10NextId}; st.vrF10Markers[name]=marker
       end
-      local label="[AEA] "..tostring(group.uiDisplayName)
+      local label=string.format("[AEA] %s Q%d / %s",fix.id,fix.quality,group.uiDisplayName)
       if marker.groupId~=groupId or marker.label~=label or not marker.point or
           math.abs(marker.point.x-point.x)+math.abs(marker.point.z-point.z)>1 then
         pcall(trigger.action.removeMark,marker.id)
@@ -2665,7 +2673,7 @@ if type(timer.scheduleFunction)=="function" then timer.scheduleFunction(vrServic
 -- Passive local AoA tracker. Truth is used only by the synthetic receiver and
 -- the existing radar identity mapping. The estimator accepts bearings only.
 -- Keep this in the deployed single-file mission script (Lua 5.1 sandbox).
-local vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24,
+vrTracks={seed=17321,nextId=0,maxTracks=32,historySeconds=180,maxLooks=24,
   -- HTS-style gameplay calibration. Values describe this synthetic receiver.
   tuning={lookInterval=2,baselineM=250,crossingDeg=.5,noiseDeg=.025,biasDeg=.005,
     sigmaDeg=.035,initialNoiseDeg=.20,initialSigmaDeg=.25,analysisSeconds=12,
@@ -3291,16 +3299,20 @@ end
 function vrTracks.updateRadial(track,course,now,measured)
   local obs=track.localObservation
   local fix=track.lastFix
-  track.radialFix=nil
-  if track.category=="SEA" then return end
-  -- A dark interval pauses the memory. It never renews the displayed fix.
+  -- Brief missed samples use the existing six-second freshness window.
+  -- Never refresh the timer without a new local observation.
   if not obs or obs.time~=now then return end
+  local limit=track.radialFix and 40 or 30
+  track.radialFix=nil
+  if track.category=="SEA" then track.lastFix=nil; return end
   if fix and course and now-fix.time<=vrJam.dwellSeconds and fix.epoch==track.rebuildEpoch
-      and math.abs(math.cos(obs.angle-course))>=math.cos(math.rad(15)) then
+      and math.abs(math.cos(obs.angle-course))>=math.cos(math.rad(limit)) then
     local dn,de=fix.northM-obs.n,fix.eastM-obs.e
     local errorAngle=math.abs(vrTracks.wrap(obs.angle-math.atan2(de,dn)))
     local tolerance=3*obs.sigma+math.atan2(fix.ellipse.majorM,math.sqrt(dn*dn+de*de))
-    if errorAngle<=tolerance and measured.quality<fix.quality then
+    -- Retain the tighter solution across same-grade fluctuations.
+    if errorAngle<=tolerance and (measured.quality<fix.quality or
+        (measured.quality==fix.quality and measured.ellipse and measured.ellipse.majorM>=fix.ellipse.majorM)) then
       fix.time=now
       track.radialFix=fix
       return
@@ -3833,6 +3845,8 @@ local function vrCommand(playerName,action,value,slotUnit)
   elseif action=="preset" and (value=="OFFENSIVE" or value=="BALANCED" or value=="DEFENSIVE") then
     st.jamPreset=value
     st.nextManualMenuRefresh=0
+  elseif action=="f10_debug" and (value=="ON" or value=="OFF") then
+    st.f10Debug=value=="ON"
   elseif action=="f10_markers" and (value=="ON" or value=="OFF") then
     st.rwr=false; st.rwrMode="NORMAL"; st.rwrLastMsg=""
     st.vrF10Enabled=(value=="ON"); st.vrF10Owner=playerName
@@ -3882,7 +3896,7 @@ local function vrCommand(playerName,action,value,slotUnit)
     st._appliedPreset=nil
     for _,pod in ipairs(st.jammingPods or {}) do pod.mode="BARRAGE"; pod.power="NORM" end
     st.defDir=DEFAULTS.defDir
-    st.displayMode=DEFAULTS.displayMode
+    st.displayMode=DEFAULTS.displayMode; st.f10Debug=DEFAULTS.f10Debug
     st.rwrMode=DEFAULTS.rwrMode
     st.nextDefKill=0
     manualClearTargets(st)
@@ -4030,7 +4044,7 @@ local function vrStatus(playerName,slotUnit)
     jammingVersion=1,podAssignmentVersion=1,jammingPods=vrJam.report(st),barrageMinQuality=vrJam.barrageMinQuality,
     ewDatalink=true,ewDatalinkVersion=1,missionGeneration=VR_MISSION_GENERATION,
     coalition=unit:getCoalition(),slotId=tostring(unit:getID()),
-    f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
+    f10Debug=st.f10Debug~=false,f10Markers=st.vrF10Enabled==true,f10Available=true,transmitterLocations=true,transmitterFilters=true,
     transmitterRange=true,waypointExport=true,waypointEstimateVersion=1,emitterMaxRangeNm=100,
     power=st.power,band=st.band,offensiveBias=st.dir,defensiveSector=st.defDir or "ANY",
     targetingMode=st.targetingMode,preset=st.jamPreset,loadout=st.loadout,

@@ -1,8 +1,10 @@
 # HSD jammer panel
 
-On the `new-jamming` branch, adapter 1.20 uses [per-pod channel cards](NEW-JAMMING.md#pod-controls)
-on OPERATE and hides the three legacy global header reports. HSD/EMITTERS picks
-remain compatible, including deselection of an explicitly assigned channel.
+On `new-jamming`, use [OPERATE](NEW-JAMMING.md#pod-controls) to assign
+and clear pod channels. HSD and EMITTERS are for inspection. The HSD strip
+above the range controls shows the focused track and its channel state.
+See [HSD](../screenshots/pod-channel-cards/hsd-660.png) and
+[EMITTERS](../screenshots/pod-channel-cards/emitters-660.png).
 The fixed-card description below records the earlier layout.
 
 **HSD** is the default native DCS page. Its 620 x 528 tactical plot is 26% taller
@@ -107,7 +109,7 @@ new tracks. Original observations supply cooperative geolocation evidence.
 Datalink selection lines terminate at estimates and add no observations.
 
 Jamming probabilities and action eligibility continue to use the existing
-backend. EMITTERS coordinate pages, F10 markers and SEND TO JET continue to use
+backend. EMITTERS coordinate pages and SEND TO JET continue to use
 their existing position source and transfer rules. The following older UI
 description applies to those controls and legacy MAP schema 1 where it refers
 to exact positions. The new HSD uses 48 segments per range ring and up to six
@@ -140,14 +142,10 @@ using explicit profile and mission arguments.
 
 ## Pick and expand a transmitter
 
-1. The overlay requests manual targeting for your occupied aircraft and waits
-   for **MANUAL PICK** confirmation. Automatic target selection is not offered.
-   **PICK MANUALLY** on EMITTERS can request it again if needed; this control never selects
-   AUTO. Transmit/start stays disabled until manual mode is confirmed.
-2. Click a numbered emitter to pick or release that radar. Its name, actual
-   aircraft-relative range and grid bearing appear below the HSD. A pending
-   command shows `*` and temporarily disables that target to avoid double toggles.
-   Clicking while manual setup is pending inspects the target without picking it.
+1. The relay requests manual targeting for your occupied aircraft. Transmit/start
+   stays disabled until manual mode is confirmed.
+2. Click a symbol to inspect that radar. Double clicks also leave assignments
+   unchanged. Use **OPERATE** to select or release targets.
 3. Press **EXPAND x4**, then click the entity you want to expand around. Expand
    has its own selection mode, also available while manual setup is pending. The entity does not
    need to be picked for jamming. This click leaves all manual jammer picks
@@ -161,7 +159,7 @@ using explicit profile and mission arguments.
    If the expanded entity disappears from the exported contacts, HSD returns
    to the aircraft-centered view and waits for another Expand selection.
 5. **RETURN** exits Expand mode and restores the aircraft-centered view and
-   normal manual target picking. **FIT** also exits expansion and
+   normal inspection. **FIT** also exits expansion and
    fits all picked contacts. **+ / -** changes range. Target selection does not
    automatically change the range or recenter the view.
 
@@ -184,10 +182,8 @@ with a separate single-line YOU label. The vector shows heading, not velocity. A
 reported as **OWN AIRCRAFT OUTSIDE EXPAND**; it is never drawn at the expansion
 center. Distances and grid bearings below the plot always refer to your aircraft.
 A symbol with `>` is off scale relative to the current view; its real range and
-coordinates are retained. Picking an exported group still goes through the
-server's existing eligibility checks and manual-target command.
-
-The HSD has no coordinate toggle or bottom target readout. Hover a symbol for
+coordinates are retained. The HSD detail line gives the focused track estimate.
+Hover a symbol for
 its name, aircraft-relative range, bearing and effect. The plot fills the freed
 space; rings use 96 line segments each instead of 48. This improves geometry
 smoothness, while DCS still controls final VR GUI texture sampling. Resize the
@@ -239,13 +235,12 @@ without running the DCS client.
 
 ## Operate and Emitters
 
-Band selection (BOTH / S-BAND / X-BAND) is in **OPERATE**; target-mode selection
-is only in EMITTERS and HSD. **1:1** and **HIDE** are small top-bar buttons.
+Band selection and jammer assignment are in **OPERATE**. **1:1** and **HIDE** are small top-bar buttons.
 
 **EMITTERS populates with TX OFF.** The discovery path is independent of the
 transmit switch, jammer power, pod loadout and effective jamming range. It scans
 live, active enemy radar emitters with LOS, up to the 100 NM UI ceiling. Contacts
-can be inspected, selected and exported before they enter jamming range. Actual
+can be inspected and exported before they enter jamming range. Actual
 jamming still uses the original range/probability calculations. The former
 roughly 55â€“60 NM contact-list cutoff inherited from jammer scoring is removed.
 
@@ -269,11 +264,10 @@ later pages are not limited to the HSD's 12-contact export. Unavailable or stale
 positions are withheld. Ground-coordinate fallback remains explicitly labeled
 if the client terrain conversion is unavailable.
 
-Emitters has exactly one visibility option: **SHOW ON F10: ON / OFF**. It controls
-current eligible-transmitter markers for the pilot's DCS group. It does not enable
-the old RWR message feed. Markers update as emitters move and are removed when
-contacts disappear, visibility is disabled, the aircraft is lost, or its pilot
-changes. No sticky mode, marker cleanup button or RWR controls are exposed.
+**SHOW ON F10** places group-visible markers at eligible fresh Q2+ ESM estimates
+with track ID, quality and emitter name. Bearing-only, stale, replaced and lost
+contacts have no marker. Turning visibility off or leaving the aircraft clears
+the markers. The independent F10 debug control is in CONFIGURE.
 
 ## Server support for filters, height and F10 visibility
 
@@ -348,10 +342,10 @@ message: native map drawing is isolated so the other pages stay usable.
 
 ## Acceptance
 
-On the VR PC, show HSD with Ctrl+Shift+J. Confirm the header and jam feed remain
-visible while changing tabs. Confirm manual mode, click a known target, and verify
-one command is sent, `*` clears after confirmation and selection matches EMITTERS.
-Check that a double click does not immediately toggle back. Check pause, cooldown,
+On the VR PC, show HSD with Ctrl+Shift+J. Assign a channel on OPERATE.
+Click and double-click contacts on HSD and EMITTERS. Confirm that inspection
+shows the expected channel and quality without changing any assignments.
+Check pause, cooldown,
 slot changes, stale positions and disconnects.
 
 Press Expand, choose an entity, and compare the plot center with its position.

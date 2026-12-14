@@ -15,7 +15,9 @@ class RadarJammingTests(unittest.TestCase):
           timer={getTime=function() return now end,scheduleFunction=function() end}
           env={info=function() end,warning=function() end,
             error=function(e) errors[#errors+1]=e end}
-          trigger={action={outTextForUnit=function() end,removeMark=function(id) marks[id]=nil end,
+          messages={}; blasts={}
+          trigger={action={outTextForUnit=function(id,text) messages[#messages+1]={id=id,text=text} end,
+            explosion=function(point,power) blasts[#blasts+1]={point=point,power=power} end,removeMark=function(id) marks[id]=nil end,
             markToGroup=function(id,text,p,g) marks[id]={text=text,x=p.x,group=g} end}}
           menus={}
           missionCommands={removeItemForGroup=function() end,addSubMenuForGroup=function() return 1 end,
@@ -109,6 +111,7 @@ class RadarJammingTests(unittest.TestCase):
           tracker=vrTracks
           esmService=vrEsm
           testJammers=AEA.jammers
+          function showStatus(st,u) pushStatus(st,u,true); heartbeat(st,u) end
           function sampleTracks(t) now=t; vrTracks.service(nil,t) end
           function command(action,value) return vrCommand('Alpha',action,value) end
           function dlink() return vrDlink('Bravo','FLIGHT') end
@@ -229,7 +232,19 @@ class RadarJammingTests(unittest.TestCase):
         self.assertEqual(self.value('#calls'), 0)
         self.assertFalse(self.value('a.radar'))
 
-    def test_dark_owned_radar_remains_in_targets_map_f10_and_waypoint(self):
+    def test_debug_visibility_is_per_pilot_and_preserves_detail(self):
+        self.execute("state.messages='LOW'; showStatus(state,jet)")
+        self.assertEqual(self.value('#messages'),2)
+        self.assertTrue(json.loads(self.lua.globals().command('f10_debug','OFF'))['ok'])
+        self.assertFalse(json.loads(self.lua.globals().status())['f10Debug'])
+        self.execute('showStatus(state,jet); showStatus(peer,wing)')
+        self.assertEqual(self.value('#messages'),3)
+        self.assertEqual(self.value('messages[3].id'),22)
+        self.assertTrue(json.loads(self.lua.globals().command('f10_debug','ON'))['ok'])
+        self.execute('showStatus(state,jet)')
+        self.assertEqual(self.value('#messages'),6)  # SHOW also sends the current status.
+
+    def test_dark_owned_radar_stays_listed_but_bearing_only_has_no_marker(self):
         self.execute('sampleTracks(now)')
         before=json.loads(self.lua.globals().targets())
         self.assertEqual({t['name'] for t in before}, {'Flap Lid','Clam Shell','Control radar'})
@@ -247,7 +262,7 @@ class RadarJammingTests(unittest.TestCase):
         self.assertFalse(point['ok'])  # A bearing-only detection cannot export truth coordinates.
         self.assertTrue(json.loads(self.lua.globals().command('f10_markers','ON'))['ok'])
         self.assertEqual(self.value('#errors'), 0)
-        self.assertTrue(any('Flap Lid' in mark['text'] for mark in self.lua.globals().marks.values()))
+        self.assertFalse(list(self.lua.globals().marks.values()))
         self.assertEqual(json.loads(self.lua.globals().status())['targetScope'], 'RADAR')
 
     def test_datalink_shares_selected_radar_not_another_member_of_group(self):
@@ -345,8 +360,9 @@ class RadarJammingTests(unittest.TestCase):
         waypoint=json.loads(self.lua.globals().command('waypoint','SA10-4'))
         self.assertFalse(waypoint['ok'])  # Emitter labels do not imply a geolocation fix.
         self.assertEqual(json.loads(self.lua.globals().dlink())['targets'][0]['displayName'],'Big Bird')
+        self.execute("local t=state.esm.tracks['SA10-4']; t.localSeconds=100; t.positionReady=true; t.fitTime=now; t.estimate={n=50000,e=900,nn=10000,ne=0,ee=2500,geometry=40,looks=8}")
         self.lua.globals().command('f10_markers','ON')
-        self.assertTrue(any(mark['text']=='[AEA] Big Bird' for mark in self.lua.globals().marks.values()))
+        self.assertTrue(any('Q3 / Big Bird' in mark['text'] for mark in self.lua.globals().marks.values()))
         self.execute('''rebuildMenu()
           for label,fn in pairs(menus) do if label:find('Big Bird',1,true) then
             assert(not label:find('SA10-4',1,true)); fn()

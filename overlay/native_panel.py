@@ -29,7 +29,7 @@ LOG = logging.getLogger(__name__)
 VALUES = {
     "xmit": {"ON", "OFF"}, "power": {"LOW", "NORM", "HIGH"},
     "preset": {"OFFENSIVE", "BALANCED", "DEFENSIVE"}, "targeting": {"MANUAL"},
-    "f10_markers": {"ON", "OFF"},
+    "f10_markers": {"ON", "OFF"}, "f10_debug": {"ON", "OFF"},
     "display": {"COMPACT", "FULL"},
     "loadout": {"1xALQ99", "2xALQ99", "3xALQ99", "2xALQ249", "2xALQ249_1xALQ99"},
     "band": {"BOTH", "S-BAND", "X-BAND"},
@@ -468,7 +468,9 @@ class NativePanelRelay:
             except (BlockingIOError, ConnectionResetError):
                 break
             response = self.handle(raw, address)
-            if response is not None:
+            # Process every input, including SET and RPC replies. Coalesce only
+            # snapshots while the previous reply is still being transmitted.
+            if response is not None and address not in self._outgoing:
                 packets=datagrams(response)
                 if len(packets)>1 and not self._frames_logged:
                     LOG.info("Local frames v1: splitting %d-byte snapshot into %d bounded packets",len(response),len(packets))
@@ -477,7 +479,6 @@ class NativePanelRelay:
                 self._outgoing.move_to_end(address)
                 if len(self._outgoing)>32: self._outgoing.popitem(last=False)
         # Pace bursts so an older socket's OS receive queue is not overwhelmed.
-        # A newer response replaces any unfinished older response for that peer.
         for address,(created,packets) in list(self._outgoing.items()):
             if time.monotonic()-created>1:
                 del self._outgoing[address]
@@ -525,7 +526,7 @@ def run(settings, config, *, stop_event=None):
     timer.timeout.connect(relay.poll)
     if stop_event is not None:
         timer.timeout.connect(lambda: app.quit() if stop_event.is_set() else None)
-    timer.start(30)
+    timer.start(15)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     worker.start()

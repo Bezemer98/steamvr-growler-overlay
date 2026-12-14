@@ -23,7 +23,7 @@ within an aircraft are rejected. Capacity loss, replacement pods and receiver
 changes cannot silently move an explicit assignment to another channel.
 Two barrage targets on one pod still share its power. Unsupported bands are disabled.
 
-EMITTERS/HSD and F10 global manual picks remain compatible: they fill unreserved
+HSD and EMITTERS inspect contacts locally. F10 global manual picks fill unreserved
 channels through the existing allocator. Removing a pick or clearing all picks
 also clears matching explicit bindings. F10's refreshed manual-target menu adds
 per-pod channel submenus with up to eight current compatible choices and CLEAR.
@@ -46,13 +46,14 @@ resistance. Q4 reaches its maximum quality factor; Q5 further improves deception
 ATTACK deception can start on the first eligible gameplay tick. There is no
 additional pod analysis timer. LOW/NORMAL/HIGH have no effect on deception.
 
-The receiver retains earned land-emitter track quality within 15 degrees of
-either end of the horizontal flight vector. Each fresh local bearing must agree
+The receiver retains earned land-emitter track quality within 30 degrees of
+either end of the horizontal flight vector. An active hold continues to 40
+degrees to avoid cycling at the boundary. Each fresh local bearing must agree
 with the prior position within measurement uncertainty. A straight-in approach
 alone cannot create a fix. Turning away from alignment, inconsistent bearings,
 a rebuilt track or a new identity ends the hold. Ship tracks use normal ageing.
 
-Signal loss suspends the hold. Accumulated dwell and the previous fix can be
+Missed samples do not renew the six-second hold freshness window. Accumulated dwell and the previous fix can be
 reused on a consistent return within 180 seconds. Silence earns no progress.
 ESM fix completion and cockpit transfer still require the measured solution.
 See the [deception channel preview](../screenshots/pod-channel-cards/11-long-labels-and-lost.png).
@@ -65,7 +66,10 @@ launcher attribution is required. Unknown targets and guidance do not qualify.
 
 The first free channel on a non-cooling PROTECT pod makes one simulated roll
 per Growler per missile. The gameplay chance is 65% for ALQ-99 and 95% for
-ALQ-249. Success requests removal of the DCS missile without an explosion.
+ALQ-249. After a successful removal command, the mission triggers one DCS
+explosion at the last sampled missile position with power 1000. This can
+damage nearby units, including the protected aircraft. Failed rolls and
+rejected removal commands produce no blast.
 Every attempt occupies only that channel for 10 seconds. Failed rolls and
 missiles encountered with all active channels busy get no retry on that aircraft.
 [Two-pod preview](../screenshots/pod-channel-cards/01-two-pods.png) and
@@ -118,7 +122,7 @@ build. Before testing, commit/push the intended branch, then check local changes
 on every PC and pull with `git pull --ff-only`. Record the same revision on each
 machine. With a coordinated closed-DCS test window, run the existing server and
 client installers against an explicit test mission/profile. Verify mission
-adapter 1.22 and matching hook capabilities in the running mission's logs/STATUS.
+adapter 1.23 and matching hook capabilities in the running mission's logs/STATUS.
 Use the installer's previous mission/hook backups for rollback and reload to
 verify the restored version.
 

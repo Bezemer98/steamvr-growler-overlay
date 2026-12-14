@@ -35,7 +35,7 @@ class SessionHookTests(unittest.TestCase):
 
     def test_faster_status_still_rate_limited(self):
         generation=self.negotiate(2,'a'*32)
-        for seq,delay in enumerate((0,.1,.1),1):
+        for seq,delay in enumerate((0,.05,.05),1):
             self.g.now+=delay
             self.request(2,1,generation,seq,'STATUS','','','')
             self.flush()
@@ -116,7 +116,7 @@ class SessionHookTests(unittest.TestCase):
           return '{"ok":true}'
         end''')
         for sequence, (action, value) in enumerate([
-                ('pod_mode', 'P3:DECEPTION'), ('pod_role', 'P3:PROTECT'),
+                ('f10_debug','OFF'), ('pod_mode', 'P3:DECEPTION'), ('pod_role', 'P3:PROTECT'),
                 ('pod_band', 'P6:VHF_UHF'), ('pod_power', 'P9:HIGH'),
                 ('pod_type', 'P1:ALQ99_HIGH'),('pod_target','P3:2:T13'),('pod_target','P3:2:NONE')], 2):
             self.g.now += .25
@@ -128,7 +128,7 @@ class SessionHookTests(unittest.TestCase):
                              ('Alpha', 'Growler-123', action, value))
         before = len(self.g.calls)
         for sequence, (action, value) in enumerate([
-                ('pod_mode', 'P3:BARRAGE;error("bad")'), ('pod_role', 'P3:GUARD'),
+                ('f10_debug','MAYBE'), ('pod_mode', 'P3:BARRAGE;error("bad")'), ('pod_role', 'P3:GUARD'),
                 ('pod_band', 'P33:X'), ('pod_power', 'P0:HIGH'),
                 ('pod_type', 'P1:ALQ249_MID'), ('pod_unknown', 'P3:LOW'),
                 ('pod_target','P3:3:T13'),('pod_target','P3:2:T13;error()')], 10):

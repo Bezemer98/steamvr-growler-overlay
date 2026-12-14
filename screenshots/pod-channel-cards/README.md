@@ -14,5 +14,12 @@ Generated from the production Lua widget tree and native skins with fictional se
 - [10-update-required.png](10-update-required.png)
 - [11-long-labels-and-lost.png](11-long-labels-and-lost.png)
 - [12-configure.png](12-configure.png)
+- [13-small-configure.png](13-small-configure.png)
+- [hsd-660.png](hsd-660.png)
+- [emitters-660.png](emitters-660.png)
+- [esm-660.png](esm-660.png)
+- [hsd-396.png](hsd-396.png)
+- [emitters-396.png](emitters-396.png)
+- [esm-396.png](esm-396.png)
 
 Regenerate: `python docs/render_native_ui.py --pod-cards --output-dir screenshots/pod-channel-cards`.

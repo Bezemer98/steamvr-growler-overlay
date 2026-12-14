@@ -465,7 +465,7 @@ def render_jamming_views(fixture, status, output):
 def render_pod_card_views(fixture, status, output):
     """Render the production two/three-card layout, including channel popovers."""
     import copy
-    base={**status, **fixture.jamming_status(), 'missionVersion':'1.22',
+    base={**status, **fixture.jamming_status(), 'missionVersion':'1.23','f10Debug':True,
           'missionGeneration':'preview', 'slotId':'21', 'heat':10, 'offPods':1, 'defPods':1,
           'loadout':'2xALQ249', 'jammedSams':[], 'loadoutMessage':'Installed CJS pods: 2xALQ249'}
     p3=dict(id='P3',type='ALQ249_MID',mode='BARRAGE',role='ATTACK',band='X',power='NORM',
@@ -512,6 +512,26 @@ def render_pod_card_views(fixture, status, output):
     long['jammingPods'][1]['channels'][1]=['T2222','Replacement emitter','TARGET LOST',0,0,False]
     snapshot('11-long-labels-and-lost.png',long)
     snapshot('12-configure.png',three,page='CONFIGURE')
+    snapshot('13-small-configure.png',dict(three,f10Debug=False),page='CONFIGURE',width=396)
+    data=dict(available=True,version=2,trackVersion=1,unit=three['unit'],
+              ownship=dict(northM=0,eastM=0,headingDeg=35),contacts=[],total=3)
+    for target,n,e in zip(targets[:3],[25,15,32],[-12,26,13]):
+        track=target['track']
+        track.update(ellipse=dict(majorM=190,minorM=60,headingDeg=25),contributors=1,
+                     northM=n*1852,eastM=e*1852,latitude=41+n/60,longitude=33+e/48,
+                     bearing=dict(northM=0,eastM=0,deg=22))
+        target.update(selected=track['id']!='T13',harmCodes='110',category='SAM')
+        data['contacts'].append(dict(target,northM=n*1852,eastM=e*1852))
+    report={**three,**fixture.esm_status(), 'jammedSams':['Radar T17 022° 35nm JAMMED 6s']}
+    for width in (660,396):
+        fixture.lua.execute(f"window:setSize({width},{round(width*720/660)}); now=now+.3; hook.onSimulationFrame()")
+        fixture.update(status=report,tactical=data,targets=targets[:3],message='')
+        fixture.lua.execute("findButton('HSD').click(); findMapTarget('Radar T17').click()")
+        for tab,filename in [('MAP','hsd'),('EMITTERS','emitters'),('ESM','esm')]:
+            if tab=='EMITTERS': fixture.lua.execute("findButton('EMITTERS').click(); findButton('Radar T17').click()")
+            name=f'{filename}-{width}.png'
+            render(fixture,tab,output/name)
+            names.append(name)
     links='\n'.join(f'- [{name}]({name})' for name in names)
     (output/'README.md').write_text('# Pod channel card previews\n\n'
         'Generated from the production Lua widget tree and native skins with fictional server reports. '
@@ -519,7 +539,7 @@ def render_pod_card_views(fixture, status, output):
         'three-pod OPERATE is 660 x 680; minimum width is 396. Other pages retain their height. '
         'The blank title strip is retained for native window dragging.\n\n'+links+'\n\n'
         'Regenerate: `python docs/render_native_ui.py --pod-cards --output-dir screenshots/pod-channel-cards`.\n',encoding='utf-8')
-    print('PASS: twelve production pod-card views rendered with bounds/overlap assertions.')
+    print('PASS: production pod and inspection views rendered with bounds/overlap assertions.')
 
 
 def main():
@@ -584,13 +604,15 @@ def main():
         return
     qa=Path('build/native-ui-preview'); qa.mkdir(parents=True,exist_ok=True)
     views=[('01-operate.png','OPERATE'),('02-emitters.png','EMITTERS'),('03-hsd.png','HSD'),
-           ('04-hsd-expanded.png','HSD expanded'),('05-configure.png','CONFIGURE'),('06-display.png','DISPLAY'),
+           ('04-hsd-expanded.png','HSD expanded'),('05-configure.png','CONFIGURE'),('06-configure-small.png','CONFIGURE at minimum size'),
            ('07-hsd-expand-select.png','Choose entity to expand'),('08-send-to-jet.png','Choose emitters for jet'),
            ('09-transfer-overlay.png','Transfer in progress')]
     for page,name in [('OPERATE','01-operate.png'),('EMITTERS','02-emitters.png'),('MAP','03-hsd.png'),
-                      ('CONFIGURE','05-configure.png'),('DISPLAY','06-display.png')]:
+                      ('CONFIGURE','05-configure.png')]:
         render(fixture,page,output/name)
-    fixture.lua.execute("findButton('HSD').click(); findButton('EXPAND x4').click()")
+    fixture.lua.execute("window:setSize(396,432)")
+    render(fixture,'CONFIGURE',output/'06-configure-small.png')
+    fixture.lua.execute("window:setSize(660,720); findButton('HSD').click(); findButton('EXPAND x4').click()")
     render(fixture,'MAP',output/'07-hsd-expand-select.png')
     fixture.lua.execute("findButton('CANCEL EXPAND').click()")
     cluster={'available':True,'unit':'[EA-18G] Growler','total':3,

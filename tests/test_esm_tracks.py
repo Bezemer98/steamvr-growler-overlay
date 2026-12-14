@@ -43,6 +43,19 @@ class ESMTrackTests(unittest.TestCase):
         self.assertLess(self.lua.eval('tracker.measured(tracked,now).quality'),4)
         self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],self.lua.eval('initial'))
 
+    def test_steady_quality_across_course_jitter_and_brief_dropout(self):
+        self.fly_radial(1)
+        self.lua.execute('''
+          function jet:getVelocity() return {x=100,z=100*math.tan(math.rad(course))} end
+          course=26; sampleTracks(522); course=36; sampleTracks(524)
+          a.radar=false; sampleTracks(526)
+        ''')
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],4)
+        self.lua.execute('a.radar=true; course=39; sampleTracks(528)')
+        self.assertEqual(self.contacts()['Flap Lid']['track']['quality'],4)
+        self.lua.execute('course=45; sampleTracks(530)')
+        self.assertLess(self.contacts()['Flap Lid']['track']['quality'],4)
+
     def test_forward_retains_quality_until_turn(self):
         self.fly_radial(1)
         self.lua.execute("jet.getVelocity=function() return {x=0,z=100} end; sampleTracks(522)")
