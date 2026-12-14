@@ -58,7 +58,7 @@ def render(fixture, page, output, select_page=True):
         transfer_background=transfer and widget['kind']=='Button' and widget['text']==''
         if not widget['_mapLayer'] and not widget['_esmLayer'] and not transfer_background:
             for previous in visible:
-                assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]}'
+                assert not previous.intersects(rect),f'Overlapping widgets on {page}: {widget["text"]} {rect} with {previous}'
             visible.append(rect)
         state='released' if widget['enabled'] else 'disabled'
         skin=widget['skin']['skinData']['states'][state][1]
@@ -485,7 +485,7 @@ def render_pod_card_views(fixture, status, output):
             track=dict(id=tid,quality=quality,age=age,state='STALE' if age>6 else 'FRESH',rangeNm=distance)))
     names=[]
     def snapshot(name, report, ready=True, width=660, picker=False, page='OPERATE'):
-        fixture.lua.execute(f"findButton('HSD').click(); window:setSize({width},{round(width*720/660)}); now=now+.3; hook.onSimulationFrame()")
+        fixture.lua.execute(f"findButton('HSD').click(); window:setSize({width},window.height); now=now+.3; hook.onSimulationFrame()")
         fixture.update(ready=ready,status=report,targets=targets,message='')
         fixture.lua.execute(f"findButton('{page}').click()")
         if picker:
@@ -524,7 +524,7 @@ def render_pod_card_views(fixture, status, output):
         data['contacts'].append(dict(target,northM=n*1852,eastM=e*1852))
     report={**three,**fixture.esm_status(), 'jammedSams':['Radar T17 022° 35nm JAMMED 6s']}
     for width in (660,396):
-        fixture.lua.execute(f"window:setSize({width},{round(width*720/660)}); now=now+.3; hook.onSimulationFrame()")
+        fixture.lua.execute(f"window:setSize({width},window.height); now=now+.3; hook.onSimulationFrame()")
         fixture.update(status=report,tactical=data,targets=targets[:3],message='')
         fixture.lua.execute("findButton('HSD').click(); findMapTarget('Radar T17').click()")
         for tab,filename in [('MAP','hsd'),('EMITTERS','emitters'),('ESM','esm')]:
@@ -535,8 +535,8 @@ def render_pod_card_views(fixture, status, output):
     links='\n'.join(f'- [{name}]({name})' for name in names)
     (output/'README.md').write_text('# Pod channel card previews\n\n'
         'Generated from the production Lua widget tree and native skins with fictional server reports. '
-        'Qt layout previews; not live DCS or headset captures. Two-pod OPERATE is 660 x 570, '
-        'three-pod OPERATE is 660 x 680; minimum width is 396. Other pages retain their height. '
+        'Qt layout previews; not live DCS or headset captures. Two-pod OPERATE is 660 x 556, '
+        'three-pod OPERATE is 660 x 666. Other pages are 660 x 694. Minimum width is 396. '
         'The blank title strip is retained for native window dragging.\n\n'+links+'\n\n'
         'Regenerate: `python docs/render_native_ui.py --pod-cards --output-dir screenshots/pod-channel-cards`.\n',encoding='utf-8')
     print('PASS: production pod and inspection views rendered with bounds/overlap assertions.')

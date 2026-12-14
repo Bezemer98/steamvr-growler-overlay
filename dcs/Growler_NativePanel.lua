@@ -183,6 +183,12 @@ local function boot()
     setPage(page)
   end
 
+  -- Pod-capable missions move the tabs up by 26 px. Keep design coordinates
+  -- unchanged so repeated resizes and switches to legacy missions never drift.
+  function jamming.pageLift()
+    return state.jammingVersion~=nil and not hsd.jetBusy and 26 or 0
+  end
+
   local function resize(scale)
     if resizing then return end
     scale = math.max(0.6, math.min(1.8, scale))
@@ -197,7 +203,8 @@ local function boot()
       for _, entry in ipairs(groups) do
         local b = entry.bounds
         entry.item._mapBounds=nil
-        entry.item:setBounds(math.floor(b[1]*scale+0.5), math.floor(b[2]*scale+0.5),
+        local lift=entry.page and entry.page~='OPERATE' and jamming.pageLift() or 0
+        entry.item:setBounds(math.floor(b[1]*scale+0.5), math.floor((b[2]-lift)*scale+0.5),
                              math.floor(b[3]*scale+0.5), math.floor(b[4]*scale+0.5))
         if entry.skin then entry.item:setSkin(scaledSkin(entry.skin, scale)) end
       end
@@ -323,6 +330,7 @@ local function boot()
   end
   function jamming.place(item,x,y,w,h)
     local entry=byWidget[item]
+    if entry.page=='OPERATE' and item~=jamming.notice then y=y-jamming.cardLift end
     entry.bounds={x,y,w,h}
     item:setBounds(math.floor(x*currentScale+.5),math.floor(y*currentScale+.5),math.floor(w*currentScale+.5),math.floor(h*currentScale+.5))
   end
@@ -518,6 +526,8 @@ local function boot()
     jamming.typeLabel:setText(selected and ('SIMULATED POD TYPE | '..selected.id) or 'SIMULATED POD TYPE')
     jamming.configHint:setText(state.loadoutSource=='MANUAL' and 'Manual simulation: choose installed pods above, then their low/high type here.' or 'Detected pod types follow the installed CJS loadout.')
     local visible=shown and page=='OPERATE' and active and not hsd.jetBusy
+    -- Reserve a notice row only when an update warning actually needs it.
+    jamming.cardLift=compatible and state.podAssignmentVersion==1 and state.podAssignmentTransportVersion==1 and 14 or 0
     local narrow=#pods>=3
     for i,card in ipairs(jamming.cards) do
       local pod=pods[i]; card.id=pod and pod.id
@@ -590,9 +600,10 @@ local function boot()
     if #pods>0 then jamming.place(jamming.notice,20,102,620,16) end
     heatLabel:setTooltipText((tonumber(state.jamReportsOmitted) or 0)>0 and (tostring(state.jamReportsOmitted)..' REPORTS OMITTED from supplemental jam text; pod channel state remains authoritative.') or 'Hottest pod heat')
     jamming.renderPopup()
-    local height=active and page=='OPERATE' and not hsd.jetBusy and (#pods>=3 and 680 or 570) or 720
+    local height=active and page=='OPERATE' and not hsd.jetBusy and
+      ((#pods>=3 and 680 or 570)-jamming.cardLift) or 720-jamming.pageLift()
     if active and page=='OPERATE' and not hsd.jetBusy then jamming.place(messageLabel,20,height-46,620,18)
-    else jamming.place(messageLabel,20,674,620,18) end
+    else jamming.place(messageLabel,20,height-46,620,18) end
     if baseHeight~=height and not resizing then baseHeight=height; resize(currentScale) end
   end
 
@@ -635,12 +646,12 @@ local function boot()
     local inspected
     for _,peer in ipairs(peers) do if peer.id==hsd.dlinkInspect then inspected=peer; break end end
     if not inspected then hsd.dlinkInspect=nil end
-    hsd.dlinkButton:setText('DL '..hsd.dlinkScope)
+    hsd.dlinkButton:setText(currentScale<0.8 and hsd.dlinkScope or 'DL '..hsd.dlinkScope)
     hsd.dlinkButton:setTooltipText(hsd.dlinkScope=='OFF' and 'EW datalink hidden' or
       not state.ewDatalink and 'EW datalink unavailable with this server adapter' or
       dl.available and 'Cycle Flight / Global / Off' or 'Waiting for fresh EW datalink')
     hsd.dlinkInspectButton:setEnabled(#peers>0)
-    hsd.dlinkInspectButton:setText(inspected and (inspected.label..(inspected.tx and ' TX' or ' STBY')) or 'DL INFO')
+    hsd.dlinkInspectButton:setText(inspected and (inspected.label..(inspected.tx and ' TX' or ' STBY')) or (currentScale<0.8 and 'INFO' or 'DL INFO'))
     local detail={}
     if inspected then
       detail[1]=inspected.id..(inspected.tx and ' / TX ON' or ' / TX OFF')
@@ -682,8 +693,7 @@ local function boot()
     hsd.detail:setText(scene.detail or '')
     local focused=scene.focused
     local track=focused and focused.track
-    hsd.inspection:setVisible(state.jammingVersion~=nil)
-    hsd.inspection:setText(hsd.inspect(focused))
+    scene.y=tactical.y-jamming.pageLift()
     local td=type(state.esm)=='table' and state.esm or {}
     local fusion=track and (track.tdoa and 'TDOA ACTIVE' or track.tdoaRole and 'TDOA WAIT' or track.source=='FUSED' and 'COOPERATIVE AOA' or 'LOCAL AOA')
     local cue=track and string.format('%s | %d RX',fusion,track.contributors or 1) or ''
@@ -697,7 +707,8 @@ local function boot()
       end
     end
     if cue=='' then cue=focused and (focused.dlinkBadge or (focused.selected and 'YOU' or '')) or '' end
-    hsd.participants:setText(cue)
+    local inspecting=focused and focused.name==hsd.focus and state.jammingVersion~=nil
+    hsd.participants:setText(inspecting and hsd.inspect(focused) or cue)
     hsd.participants:setTooltipText(table.concat(tooltip,'\n')..(track and track.sharedBy and '\nShared by '..track.sharedBy or '')..
       (focused and focused.dlinkBadge and '\n'..focused.dlinkBadge or ''))
     hsd.tdoaBadge:setText(type(td.tdoaUsed)=='number' and ('TDOA '..td.tdoaUsed..'/2') or 'TDOA --')
@@ -758,7 +769,7 @@ local function boot()
     for i,marker in ipairs(scene.markers) do
       local button=mapButtons[i]
       local size=tactical.markerSize
-      local bounds={tactical.x+marker.x-size/2,tactical.y+marker.y-size/2,size,size}
+      local bounds={tactical.x+marker.x-size/2,scene.y+marker.y-size/2,size,size}
       byWidget[button].bounds=bounds
       button:setBounds(math.floor(bounds[1]*currentScale+.5),math.floor(bounds[2]*currentScale+.5),
                        math.floor(size*currentScale+.5),math.floor(size*currentScale+.5))
@@ -873,7 +884,7 @@ local function boot()
           local y=entry.esmOriginalY-(e.task=='FOCUS' and 0 or 76)
           entry.bounds[2]=y
           local b=entry.bounds
-          entry.item:setBounds(math.floor(b[1]*currentScale+.5),math.floor(y*currentScale+.5),math.floor(b[3]*currentScale+.5),math.floor(b[4]*currentScale+.5))
+          entry.item:setBounds(math.floor(b[1]*currentScale+.5),math.floor((y-jamming.pageLift())*currentScale+.5),math.floor(b[3]*currentScale+.5),math.floor(b[4]*currentScale+.5))
         end
       end
       if entry.esmEllipse then entry.item:setVisible(false) end
@@ -883,7 +894,7 @@ local function boot()
     if esm.ellipse then
       esm.ellipse:hide()
       if shown and page=='ESM' and esm.section=='STATUS' and not hsd.jetBusy and not esm.popup and f and f.majorM then
-        local scene={x=400,y=275,width=230,height=180,lines={},labels={}}
+        local scene={x=400,y=275-jamming.pageLift(),width=230,height=180,lines={},labels={}}
         local function line(x1,y1,x2,y2,role) scene.lines[#scene.lines+1]={x1=x1,y1=y1,x2=x2,y2=y2,role=role} end
         line(12,90,218,90,'grid'); line(115,5,115,90,'grid'); line(115,90,115,175,'grid')
         local theta=math.rad(f.headingDeg or 0)
@@ -1431,7 +1442,6 @@ local function boot()
       render()
     end)
 
-    hsd.inspection=widget('Static','',20,101,620,24,'MAP','mapown')
     local zoomOut=widget('Button','-',20,130,32,28,'MAP')
     mapRangeLabel=widget('Static','50 NM',60,130,70,28,'MAP','body')
     local zoomIn=widget('Button','+',134,130,32,28,'MAP')
@@ -1447,7 +1457,7 @@ local function boot()
     hsd.tdoaBadge=widget('Static','TDOA 0/2',20,666,150,16,'MAP','mapown')
     hsd.guideStatus=widget('Static','',180,666,460,16,'MAP','mapown')
     hsd.detail=widget('Static','',20,632,400,16,'MAP','mapown')
-    hsd.participants=widget('Static','',20,648,400,16,'MAP','mapown')
+    hsd.participants=widget('Static','',20,649,400,16,'MAP','mapown')
     hsd.guideButton=widget('Button','GUIDE OFF',428,632,114,26,'MAP')
     hsd.guideButton:addChangeCallback(function() hsd.esmGuide=not hsd.esmGuide; renderMap() end)
     hsd.dlinkButton=widget('Button','DL FLIGHT',428,130,78,28,'MAP')

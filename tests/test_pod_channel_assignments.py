@@ -151,17 +151,28 @@ class PodChannelWidgetTests(unittest.TestCase):
     def test_two_three_and_zero_pod_layouts_hide_legacy_cards_and_resize(self):
         self.status['jammingPods']=[self.status['jammingPods'][0],self.status['jammingPods'][2]]
         self.show()
-        self.assertEqual(self.lua.eval('window.height'),570)
+        self.assertEqual(self.lua.eval('window.height'),556)
         self.assertFalse(any(w['visible'] and w['text']=='3 | NO TARGET' for _,w in self.lua.globals().widgets.items()))
         self.lua.execute("findButton('HSD').click()")
-        self.assertEqual(self.lua.eval('window.height'),720)
+        self.assertEqual(self.lua.eval('window.height'),694)
         self.lua.execute('now=now+.3; hook.onSimulationFrame()')
         self.ui.update(status=self.ui.jamming_status(),targets=self.targets)
         self.lua.execute("findButton('OPERATE').click()")
-        self.assertEqual(self.lua.eval('window.height'),680)
-        self.lua.execute('window:setSize(396,408)')
+        self.assertEqual(self.lua.eval('window.height'),666)
+        self.lua.execute('window:setSize(396,400)')
         self.assertEqual(self.lua.eval('window.width'),396)
-        self.assertEqual(self.lua.eval('window.height'),408)
+        self.assertEqual(self.lua.eval('window.height'),400)
+
+    def test_compact_pages_reuse_header_space_across_resizes(self):
+        self.show()
+        for width in (660,396,660):
+            self.lua.execute(f"window:setSize({width},window.height)")
+            for tab,button,top in [('HSD','FIT',104),('EMITTERS','FILTER: ALL',148),('ESM','SETUP',138),('CONFIGURE','1x ALQ-99',131)]:
+                self.lua.execute(f"findButton('{tab}').click()")
+                self.assertEqual(self.lua.eval('window.height'),round(694*width/660))
+                self.assertEqual(self.lua.eval(f"findButton('{tab}').bounds.y"),round(68*width/660))
+                y=self.lua.eval(f"findButton('{button}').bounds.y")
+                self.assertEqual(y,round(top*width/660),tab)
 
     def test_guard_countdown_on_independent_channels(self):
         self.status['jammingPods'][2].update(capacity=2,channels=[['','','RECHARGE 10s'],['','','READY']])

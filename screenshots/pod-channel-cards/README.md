@@ -1,6 +1,6 @@
 # Pod channel card previews
 
-Generated from the production Lua widget tree and native skins with fictional server reports. Qt layout previews; not live DCS or headset captures. Two-pod OPERATE is 660 x 570, three-pod OPERATE is 660 x 680; minimum width is 396. Other pages retain their height. The blank title strip is retained for native window dragging.
+Generated from the production Lua widget tree and native skins with fictional server reports. Qt layout previews; not live DCS or headset captures. Two-pod OPERATE is 660 x 556, three-pod OPERATE is 660 x 666. Other pages are 660 x 694. Minimum width is 396. The blank title strip is retained for native window dragging.
 
 - [01-two-pods.png](01-two-pods.png)
 - [02-three-pods.png](02-three-pods.png)

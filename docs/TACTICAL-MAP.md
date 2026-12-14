@@ -1,8 +1,8 @@
 # HSD jammer panel
 
 On `new-jamming`, use [OPERATE](NEW-JAMMING.md#pod-controls) to assign
-and clear pod channels. HSD and EMITTERS are for inspection. The HSD strip
-above the range controls shows the focused track and its channel state.
+and clear pod channels. HSD and EMITTERS are for inspection. The HSD footer
+below the plot shows the focused track and its channel state.
 See [HSD](../screenshots/pod-channel-cards/hsd-660.png) and
 [EMITTERS](../screenshots/pod-channel-cards/emitters-660.png).
 The fixed-card description below records the earlier layout.

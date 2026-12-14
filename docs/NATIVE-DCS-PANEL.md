@@ -23,8 +23,8 @@ change is pending. Guard channels show readiness and individual recharge countdo
 
 The old three numbered global report cards are hidden for pod-capable missions,
 and the duplicate dialog caption is blank. The native draggable title strip is
-retained. OPERATE height is 570 for one/two pods and 680 for three at 1:1; other
-pages retain 720. Page/pod-count changes preserve proportional scaling. See the
+retained. At 1:1, OPERATE normally uses 556 pixels for one or two pods and 666 for three.
+The other four pages use 694 pixels. Legacy missions and the transfer overlay retain 720. Page/pod-count changes preserve proportional scaling. See the
 [current card previews](../screenshots/pod-channel-cards/README.md). Live VR
 readability and native DCS hit-testing remain pending for this revision.
 
@@ -71,7 +71,7 @@ There is no capture toggle, head-aim activation test, or green replacement curso
 The panel opens on HSD. Assign and clear jammer targets on **OPERATE**.
 The relay requests MANUAL for your occupied aircraft and waits for confirmation
 before enabling transmission. Click a symbol on **HSD** to inspect track quality,
-pod/channel and current state above the map controls. EXPAND x4 and RETURN
+pod/channel and current state below the plot. Hover the readout for receiver details. EXPAND x4 and RETURN
 change the view without changing assignments.
 
 Click a row on **EMITTERS** to inspect it. OPEN OPERATE returns to the pod cards.
