@@ -603,16 +603,23 @@ def render_hsd_demo(output):
     html = Path(__file__).with_name('hsd-demo.html').read_text(encoding='utf-8')
     source = html.split('<script>', 1)[1].split('</script>', 1)[0]
     script = source + """
-        const views = [6,7,8,9,10].map(k => {press(k);return render()});
-        press(4); press(6); press(3); press(7); press(2);
-        if (page!=='EMT' || selected!==2 || pod!==1 || messages) throw Error('selection');
-        press(11); press(8); press(4); press(3); press(11); press(18);
-        if (scale!==80 || listRange!==80 || page!=='TAC' || rings || names) throw Error('menu');
-        press(2);
-        if (page!=='MAP' || selected!==2) throw Error('return');
-        press(9); press(2); press(6); press(9);
-        if (section!==3 || pod!==1) throw Error('page memory');
-        views.push(render());
+        render(); action('step'); action('step');
+        const views = [render()];
+        action('select'); action('expand');
+        if (!expanded || selected!==1) throw Error('cursor selection');
+        action('back'); press(5); views.push(render());
+        press(2); press(11); press(6); press(11);
+        if (page!=='MAP' || scale!==80 || listRange!==80 || selected!==2) throw Error('list');
+        press(7); views.push(render()); press(2);
+        press(8); press(3); views.push(render());
+        press(9); views.push(render());
+        press(10); views.push(render()); press(4);
+        action('hsd'); action('hsd');
+        if (page!=='CFG' || messages || section!==3 || pod!==1) throw Error('memory');
+        action('back'); render(); slew(-230,-96); action('select');
+        if (page!=='STAT' || historyView) throw Error('slew');
+        action('focus'); action('step');
+        if (cursor || focused) throw Error('focus');
         views
     """
     views = engine.evaluate(script)
