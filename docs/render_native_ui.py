@@ -594,10 +594,49 @@ def render_mfd_probe(output):
     assert image.save(str(output/'mfd-test.png'))
 
 
+def render_hsd_demo(output):
+    """Render the offline example using its own SVG and page transitions."""
+    from PySide6.QtQml import QJSEngine
+    from PySide6.QtSvg import QSvgRenderer
+    QFontDatabase.addApplicationFont(str(Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts/consola.ttf'))
+    engine = QJSEngine()
+    html = Path(__file__).with_name('hsd-demo.html').read_text(encoding='utf-8')
+    source = html.split('<script>', 1)[1].split('</script>', 1)[0]
+    script = source + """
+        const views = [6,7,8,9].map(k => {press(k);return render()});
+        press(4); press(3); press(7); press(2);
+        if (rings || names || selected!==2 || page!=='MAP') throw Error('selection');
+        press(11); press(18);
+        if (scale!==80 || page!=='TAC') throw Error('menu');
+        press(2);
+        if (page!=='MAP' || selected!==2) throw Error('return');
+        views
+    """
+    views = engine.evaluate(script)
+    if views.isError():
+        raise ValueError(views.toString())
+    image = QImage(1040, 1040, QImage.Format_RGB32)
+    image.fill(QColor('#10151a'))
+    painter = QPainter(image)
+    try:
+        for i in range(4):
+            svg = QSvgRenderer(views.property(i).toString().encode())
+            assert svg.isValid()
+            painter.save()
+            painter.translate(10 + 520*(i%2), 10 + 520*(i//2))
+            painter.scale(500/640, 500/640)
+            svg.render(painter, QRect(0, 0, 640, 640).toRectF())
+            painter.restore()
+    finally:
+        painter.end()
+    assert image.save(str(output/'hsd-demo.png'))
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
+    track_views.add_argument('--hsd-demo',action='store_true',help='Render offline HSD example pages')
     track_views.add_argument('--mfd-test',action='store_true',help='Render added left TAC probe elements')
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
@@ -609,6 +648,8 @@ def main():
     output=args.output_dir
     output.mkdir(parents=True,exist_ok=True)
     app=QGuiApplication([])
+    if args.hsd_demo:
+        return render_hsd_demo(output)
     if args.mfd_test:
         return render_mfd_probe(output)
     for filename in ('segoeui.ttf','segoeuib.ttf'):
