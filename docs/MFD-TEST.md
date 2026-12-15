@@ -45,6 +45,27 @@ The optional batch mode backs up five files under `.growler-mfd-test-backup` in 
 5. Switch to SUPT. The added elements must disappear and PB2 should still open HSI. The test selection persists when TAC is hidden, so returning to TAC can show the running counter. Toggle off before slot changes. Check re-entry, power cycling, and an E/F slot for unintended labels. After desktop success, check VR readability and bezel alignment on the VR PC.
 6. If anything fails, record the aircraft, CJS and DCS versions, screen, input method and a screenshot. Check the active profile's `Logs/dcs.log` for `GrowlerMfdTest`, `Menu_TAC`, `device_init` or Lua errors. A working counter proves local rendering only. Multiplayer, simultaneous pages and live Growler data remain separate tests.
 
+## Diagnostics
+
+If you installed the earlier probe from `14342f3`, close DCS and run `uninstall-mfd.bat` before installing this version. The uninstaller recognizes both versions.
+
+The launcher overwrites the latest transcript for each operation in `build\mfd-install.log`, `build\mfd-check.log` or `build\mfd-remove.log`. Look for the selected module, Python executable, file hashes, backup steps, verified writes and any rollback. If recording fails, copy the console output. These logs can include usernames and local paths. Redact them before sharing.
+
+After a flight, run this in PowerShell to filter the active client's DCS log.
+
+```powershell
+$profileDir = (Read-Host 'Full path to the active DCS Saved Games profile').Trim('"')
+Select-String -LiteralPath (Join-Path $profileDir 'Logs\dcs.log') -Pattern 'GrowlerMFD|GrowlerMfdTest|Menu_TAC|device_init'
+```
+
+| Log entry | What to check |
+| --- | --- |
+| `device.load revision=2`, `post_initialize`, `update started` | Expect `aircraft=EA-18G enabled=true`. The two API fields show which functions DCS exposes. |
+| `page.load`, `page.ready` | Only the left TAC subset should register the added elements. Verify the actual image on the DDI separately. |
+| `SetCommand` or `update PB2` | Look for a down and up pair for the binding, or a change in argument 55 for the bezel button. A read error disables PB2 observation until reload. Try the binding. |
+| `checkTac` | Only `marker_found` allows PB2 to toggle. `marker_absent` or `empty` means the left TAC marker was missing. `api_unavailable`, `invalid_index` or `read_failed` means the query could not run successfully. The binding can toggle in all cases. Display contents are never logged. |
+| `toggle`, `update counter`, `release` | Check the method and selected page (1 on, 0 off). The counter logs at one second and every 60 simulated seconds while selected, even if TAC is hidden. `release` records device cleanup. |
+
 ## Remove
 
 Clear the optional binding, close DCS and double-click **uninstall-mfd.bat** from the same project revision. Alternatively, use the same PowerShell variable as above.

@@ -60,26 +60,47 @@ function Get-MfdPython {
     throw 'Python 3.10+ is required. Install Python or run the native panel setup first.'
 }
 
-Write-Host "Growler EA-18G MFD test / $Mode on $env:COMPUTERNAME"
-if (-not $Player) {
-    $targets = @(Get-MfdPlayerModules | Sort-Object -Unique)
-    if ($targets.Count) {
-        $Player = Select-GrowlerCandidate $targets 'CJS Player Module'
-    } else {
-        $Player = (Read-Host 'No CJS Player Module detected. Enter its full folder path or press Enter to cancel').Trim('"')
+function Invoke-MfdSetup {
+    Write-Host "Growler EA-18G MFD test / $Mode on $env:COMPUTERNAME"
+    if (-not $Player) {
+        $targets = @(Get-MfdPlayerModules | Sort-Object -Unique)
+        Write-Host "Automatic discovery found $($targets.Count) Player Module candidates."
+        if ($targets.Count) {
+            $Player = Select-GrowlerCandidate $targets 'CJS Player Module'
+        } else {
+            $Player = (Read-Host 'No CJS Player Module detected. Enter its full folder path or press Enter to cancel').Trim('"')
+        }
+    }
+    if ($Player -notmatch '^[A-Z]:[\\/]' -or -not (Test-Path -LiteralPath $Player -PathType Container)) {
+        throw 'Select an existing local CJS Player Module folder.'
+    }
+    Write-Host "Player Module: $Player"
+    $python = Get-MfdPython
+    Write-Host "Python: $python"
+    if ($Mode -ne 'check' -and (Get-Process -Name DCS -ErrorAction SilentlyContinue)) {
+        throw 'Close DCS before changing the cockpit files.'
+    }
+    & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
+    if ($Mode -eq 'install') {
+        Write-Host 'Bind Growler HSD Test Toggle in EA-18G Controls. Open left TAC and press the binding.'
+        Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
     }
 }
-if ($Player -notmatch '^[A-Z]:[\\/]' -or -not (Test-Path -LiteralPath $Player -PathType Container)) {
-    throw 'Select an existing local CJS Player Module folder.'
-}
-Write-Host "Player Module: $Player"
-$python = Get-MfdPython
-if ($Mode -ne 'check' -and (Get-Process -Name DCS -ErrorAction SilentlyContinue)) {
-    throw 'Close DCS before changing the cockpit files.'
-}
-& $python -I (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($Mode -eq 'install') {
-    Write-Host 'Bind Growler HSD Test Toggle in EA-18G Controls. Open left TAC and press the binding.'
-    Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
+
+$logPath = Join-Path (Split-Path -Parent $PSScriptRoot) "build\mfd-$Mode.log"
+$recording = $false
+try {
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $logPath)) | Out-Null
+    Start-Transcript -LiteralPath $logPath -Force | Out-Null
+    $recording = $true
+    Write-Host "Setup log: $logPath"
+} catch { Write-Warning "Console logging only. $($_.Exception.Message)" }
+try {
+    Invoke-MfdSetup
+} catch {
+    Write-Host "Setup stopped: $($_.Exception.Message)"
+    throw
+} finally {
+    if ($recording) { Stop-Transcript | Out-Null }
 }

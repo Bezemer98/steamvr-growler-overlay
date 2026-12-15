@@ -1,4 +1,10 @@
 -- Loaded at the end of the CJS TAC subset. Keep all existing layers intact.
+local function trace(message)
+    if type(log) == "table" and type(log.write) == "function" and
+       pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
+    if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
+end
+trace("page.load TAC display=" .. (tostring(MDG_init_specifics):match("[^/\\]+$") or "unknown"))
 if type(MDG_init_specifics) ~= "string" or not MDG_init_specifics:match("MDI_left_specifics%.lua$") then return end
 
 local root = "GRW_LEFT_ROOT"
@@ -15,3 +21,4 @@ addStrokeText("GRW_CENTER", "+", STROKE_FNT_DFLT_150, "CenterCenter", {0,42}, pl
 addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_150, "CenterCenter", {0,-221}, plot,
     {{"text_using_parameter",0,0}}, {"GRW_L_TEST_SECONDS"}, {"TEST   %03.0f S"})
 addStrokeText("GRW_RETURN", "HSD TO RETURN", STROKE_FNT_DFLT_120, "CenterCenter", {0,-287}, plot)
+trace("page.ready left TAC elements registered")

@@ -17,6 +17,8 @@ class MfdProbeTests(unittest.TestCase):
         self.g = self.lua.globals()
         self.lua.execute("""
             model='EA-18G'
+            events={}
+            log={INFO=1,write=function(tag,level,msg) table.insert(events,tag.." "..msg) end}
             params={LMDI_INDICATOR_INDEX=2}
             function get_aircraft_type() return model end
             function make_default_activity(dt) assert(dt==0.05) end
@@ -29,6 +31,33 @@ class MfdProbeTests(unittest.TestCase):
         """)
         self.lua.execute((patch.SOURCE / 'device.lua').read_text())
         self.g.post_initialize()
+
+    def test_method_logging_is_bounded_and_omits_display_contents(self):
+        self.lua.execute("""
+            screen='PRIVATE TEST CONTENT'
+            SetCommand(3001,1)
+            SetCommand(3001,0)
+            for i=1,1200 do update() end
+            release()
+        """)
+        trace = self.lua.eval("table.concat(events,'|')")
+        for event in ('GrowlerMFD device.load', 'post_initialize aircraft=EA-18G enabled=true',
+                      'SetCommand binding=3001 down', 'SetCommand binding=3001 up',
+                      'checkTac method=binding index=2 result=marker_absent',
+                      'toggle method=binding page=1', 'update counter=60', 'release active=true'):
+            self.assertIn(event, trace)
+        self.assertNotIn('PRIVATE', trace)
+        self.assertEqual(trace.count('update counter='), 2)
+        self.assertLess(len(self.g.events), 15)
+
+    def test_argument_failure_logged_once_and_binding_still_works(self):
+        self.lua.execute("""
+            function get_cockpit_draw_argument_value() error('unavailable') end
+            for i=1,100 do update() end
+            SetCommand(3001,1)
+        """)
+        self.assertEqual(self.lua.eval("table.concat(events,'|')").count('argument=55 read_failed'), 1)
+        self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 1)
 
     def test_pb_edges_and_return(self):
         g = self.g
@@ -50,6 +79,9 @@ class MfdProbeTests(unittest.TestCase):
         g.update()
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
         self.assertEqual(g.params.GRW_L_TEST_SECONDS, 0)
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertEqual(trace.count("checkTac method=PB2 index=2 result=marker_found"), 2)
+        self.assertEqual(trace.count("toggle method=PB2"), 2)
 
     def test_binding_and_cleanup(self):
         g = self.g
@@ -86,6 +118,7 @@ class MfdProbeTests(unittest.TestCase):
             """)
             self.lua.execute(page)
             self.assertEqual(bool(self.g.seen.GRW_TIME), name == 'MDI_left')
+        self.assertEqual(self.lua.eval("table.concat(events,'|')").count("page.ready"), 1)
 
 
 class PatchTests(unittest.TestCase):
@@ -118,11 +151,15 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 env = dict(os.environ, TEST_SAVED=tmp, TEST_BUSY=busy, TEST_MODE=mode, TEST_PLAYER=str(player))
                 run = subprocess.run([str(base / (name + "-mfd.bat"))], env=env, input=b"\n",
                                      capture_output=True, timeout=20)
+                transcript = (base / "build" / f"mfd-{mode}.log").read_text(encoding="utf-8-sig")
+                self.assertIn("Automatic discovery found 1", transcript)
                 if busy:
                     self.assertNotEqual(run.returncode, 0)
                     self.assertIn(b"Close DCS", run.stderr)
+                    self.assertIn("Setup stopped: Close DCS", transcript)
                 else:
                     self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertNotIn("Setup stopped", transcript)
 
     def test_round_trip(self):
         from unittest.mock import patch as override
@@ -136,6 +173,19 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             with self.assertRaises(ValueError):
                 patch.apply(root, 'install')
             with override.dict(patch.HASHES, {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}):
+                replace = patch.replace
+                events = []
+
+                def fail_second_write(path, raw):
+                    if path == root / patch.INIT:
+                        raise OSError("test write failure")
+                    replace(path, raw)
+
+                with override.object(patch, 'replace', fail_second_write), self.assertRaises(OSError):
+                    patch.apply(root, 'install', events.append)
+                self.assertIn(f"rollback restored {patch.DEVICES}", events)
+                self.assertEqual((root / patch.DEVICES).read_bytes(), data[patch.DEVICES])
+                self.assertFalse((root / ".growler-mfd-test-backup").exists())
                 patch.apply(root, 'install')
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
