@@ -1,10 +1,10 @@
--- Local display probe. No session, export or aircraft commands.
+-- Left DDI input test with EA-18G profile routing.
 local function trace(message)
     if type(log) == "table" and type(log.write) == "function" and
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
     if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
 end
-trace("device.load revision=3 period=0.05")
+trace("device.load revision=4 period=0.05")
 local enabled = get_param_handle("GRW_L_TEST_ENABLED")
 local page = get_param_handle("GRW_L_TEST_PAGE")
 local seconds = get_param_handle("GRW_L_TEST_SECONDS")
@@ -13,13 +13,78 @@ local active, visible, held, bound, ticks = false, false, false, false, 0
 local focus = get_param_handle("GRW_HSD_FOCUS")
 local cursor = get_param_handle("GRW_HSD_CURSOR")
 local picked = get_param_handle("GRW_HSD_PICK")
+local isolated = get_param_handle("GRW_HSD_BEZEL")
 local downKeys, axes, misses = {}, {0,0}, 0
 local names = {"focus","step","select","back","left","right","up","down"}
 local argumentFailed, firstUpdate = false, true
 make_default_activity(0.05)
 need_to_be_closed = false
 
+-- Only the EA-18G input profiles send the routed commands. Resolve original
+-- IDs from the installed module, keeping native press/release ownership paired.
+local original, owners, axisHeld, hidden = {}, {}, {}, {}
+local function loadRoutes()
+    dofile(LockOn_Options.script_path.."devices.lua")
+    dofile(LockOn_Options.script_path.."command_defs.lua")
+    local h = hotas_commands
+    local cmds = {
+        h.STICK_SENSOR_CONTROL_LEFT,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_LEFT,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_RIGHT,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_UP,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_DOWN,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_DEPRESS,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_HOR_AXIS,
+        h.THROTTLE_DESIGNATOR_CONTROLLER_VERT_AXIS
+    }
+    for i=1,8 do original[3100+i]={devices.HOTAS,assert(cmds[i])} end
+    for i=1,20 do original[3200+i]={devices.MDI_LEFT,assert(MDI_commands["MDI_PB_"..i])} end
+end
+
+local warned = {}
+local function forward(code,value)
+    local route = original[code]
+    if not route then return end
+    local ok = false
+    if type(dispatch_action) == "function" then
+        ok = pcall(dispatch_action,route[1],route[2],value)
+    elseif type(GetDevice) == "function" then
+        ok = pcall(function() GetDevice(route[1]):performClickableAction(route[2],value) end)
+    end
+    if ok and not warned[code] then
+        trace("native dispatch requested code="..code.." device="..route[1].." command="..route[2])
+        warned[code]="sent"
+    elseif not ok and warned[code] ~= "failed" then
+        warned[code] = "failed"
+        trace("route failed code=" .. code .. " check native controls")
+    end
+end
+
+local function hideBezel()
+    local count = 0
+    for n=1,20 do
+        if n ~= 2 then
+            local ok,ref = pcall(get_clickable_element_reference,"pnt_"..(53+n))
+            if ok and ref and pcall(function() ref:hide(true) end) then
+                hidden[n] = ref
+                count = count+1
+            end
+        end
+    end
+    isolated:set(count == 19 and 1 or 0)
+    trace("bezel hidden=" .. count .. "/19")
+end
+
+local function restoreBezel()
+    for n,ref in pairs(hidden) do
+        if pcall(function() ref:hide(false) end) then hidden[n]=nil
+        else trace("bezel restore failed PB="..n) end
+    end
+end
+
 local function reset()
+    restoreBezel()
+    isolated:set(0)
     visible, ticks, misses = false, 0, 0
     downKeys, axes = {}, {0,0}
     focus:set(0)
@@ -30,6 +95,11 @@ local function reset()
 end
 
 local function clear()
+    for code,owner in pairs(owners) do
+        if owner=="native" then forward(code,0) end
+    end
+    for code in pairs(axisHeld) do forward(code,0) end
+    owners, axisHeld = {}, {}
     active, held, bound = false, false, false
     argumentFailed, firstUpdate = false, true
     enabled:set(0)
@@ -45,13 +115,18 @@ function post_initialize()
     clear()
     local ok, model = pcall(get_aircraft_type)
     active = ok and model == "EA-18G"
-    if active then enabled:set(1) end
+    if active then
+        local loaded = pcall(loadRoutes)
+        trace("routes loaded="..tostring(loaded).." dispatch="..type(dispatch_action)..
+              " clickable="..type(get_clickable_element_reference))
+        enabled:set(1)
+    end
     trace("post_initialize aircraft=" .. (ok and tostring(model) or "unknown") ..
           " enabled=" .. tostring(active) .. " argument_api=" .. type(get_cockpit_draw_argument_value) ..
           " indication_api=" .. type(list_indication))
 end
 
--- Query only on input. Never log the indication contents.
+-- Query on input and while watching the open grid. Never log the indication contents.
 local function checkTac(method, quiet)
     local id = index:get()
     local result
@@ -75,7 +150,10 @@ end
 local function toggle(method)
     if visible then reset() else
         visible = true
-        focus:set(1)
+        for code in pairs(axisHeld) do forward(code,0) end
+        axisHeld = {}
+        hideBezel()
+        focus:set(0)
         page:set(1)
     end
     trace("toggle method=" .. method .. " page=" .. tostring(page:get()))
@@ -102,8 +180,51 @@ local function interact(command, source)
         " focus=" .. focus:get() .. " cursor=" .. cursor:get() .. " selected=" .. picked:get())
 end
 
+-- Capture only while the grid is open. Do not send a release to a
+-- different device if a button is held across an HSD transition.
+local translated = {[3102]=3006,[3103]=3007,[3104]=3008,[3105]=3009,
+                    [3106]=3004,[3107]=3010,[3108]=3011}
+local function routeInput(code,value)
+    if code == 3107 or code == 3108 then
+        if visible then return translated[code] end
+        axisHeld[code] = value ~= 0 or nil
+        forward(code,value)
+        return
+    end
+    if value == 0 then
+        local owner = owners[code]
+        owners[code]=nil
+        if owner == "native" then forward(code,0)
+        elseif owner == "hsd" then return translated[code] end
+        return
+    end
+    if owners[code] then return end
+    if not visible and not (code == 3202 and checkTac("PB2-key")) then
+        owners[code]="native"
+        forward(code,value)
+        return
+    end
+    owners[code]="hsd"
+    if code == 3202 then toggle("PB2-key")
+    elseif code >= 3201 then
+        trace("bezel blocked PB="..(code-3200))
+    elseif code == 3101 then
+        if checkTac("SCS-left") then
+            focus:set(1)
+            trace("input method=SCS-left HSD focus=1")
+        end
+    else
+        return translated[code]
+    end
+end
+
 function SetCommand(command, value)
     if not active or type(value) ~= "number" then return end
+    local routed = original[command] ~= nil
+    if routed then
+        command = routeInput(command,value)
+        if not command then return end
+    end
     if command == 3001 then
         if value == 1 and not bound then
             trace("SetCommand binding=3001 down")
@@ -122,12 +243,12 @@ function SetCommand(command, value)
         axes[axis] = 1
         local direction = axis == 1 and (value > 0 and 3007 or 3006)
             or (value > 0 and 3008 or 3009)
-        if checkTac("axis") then interact(direction, axis == 1 and "axisX" or "axisY") end
+        if checkTac("axis") then interact(direction, (routed and "TDC-" or "") .. (axis == 1 and "axisX" or "axisY")) end
     elseif command >= 3002 and command <= 3009 then
         if value ~= 1 then downKeys[command] = nil
         elseif not downKeys[command] then
             downKeys[command] = true
-            if checkTac("button") then interact(command,"button") end
+            if checkTac("button") then interact(command,routed and "TDC" or "button") end
         end
     end
 end

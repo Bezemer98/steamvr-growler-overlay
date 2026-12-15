@@ -576,15 +576,15 @@ def render_mfd_probe(output):
     image.fill(QColor('#111921'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
-    for i, label in enumerate(['LEFT TAC  /  READY', 'HSD  /  CURSOR 06   SELECTED 05']):
+    for i, label in enumerate(['HSD  /  WAITING FOR FOCUS', 'HSD  /  CURSOR 06   SELECTED 05']):
         left = 24 + 532*i
         painter.fillRect(left, 58, 500, 500, QColor('#030b08'))
         painter.setPen(QColor('#cddde4'))
         painter.setFont(QFont('Consolas', 12))
         painter.drawText(left, 37, label)
         painter.setPen(QColor('#6aff89'))
-        params = dict(GRW_L_TEST_ENABLED=1, GRW_L_TEST_PAGE=i, GRW_HSD_FOCUS=1,
-                      GRW_HSD_CURSOR=6, GRW_HSD_PICK=5)
+        params = dict(GRW_L_TEST_ENABLED=1, GRW_L_TEST_PAGE=1, GRW_HSD_FOCUS=i,
+                      GRW_HSD_CURSOR=6, GRW_HSD_PICK=5*i, GRW_HSD_BEZEL=i)
         for item in lua.globals()['items'].values():
             parent = item.parent
             while parent:

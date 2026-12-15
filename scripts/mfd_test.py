@@ -19,6 +19,41 @@ REVISION_2 = {
     MENU: "aaa3d666610354f5ce253260036c5b1d84d3f29c6e10a27df871e970008f1242",
     DEVICE: "cdde30647822069f907c18f726c922b0f8124cd18151258ee5713e2125120e01",
 }
+REVISION_3 = {
+    MENU: "b24660946a9a5579aa430168dde90f46936327f3a883e0266c5869c59b5e2749",
+    DEVICE: "c20ed6b035a43ff36a854d17c85fcf6cbd03190653c6a4f7bcf02076b0311651",
+}
+# Retain the CJS names and default combos. Only these EA-18G rows change owner.
+ROUTER = b"""
+do
+    local h = hotas_commands
+    local hotas = {
+        [h.STICK_SENSOR_CONTROL_LEFT]=3101,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_LEFT]=3102,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_RIGHT]=3103,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_UP]=3104,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_DOWN]=3105,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_DEPRESS]=3106,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_HOR_AXIS]=3107,
+        [h.THROTTLE_DESIGNATOR_CONTROLLER_VERT_AXIS]=3108,
+    }
+    local buttons = {}
+    for i=1,20 do buttons[MDI_commands["MDI_PB_"..i]]=3200+i end
+    local function route(rows)
+        for _, row in ipairs(rows or {}) do
+            local map = row.cockpit_device_id == devices.HOTAS and hotas
+                or row.cockpit_device_id == devices.MDI_LEFT and buttons
+            local code = map and map[row.down or row.action]
+            if code then
+                row.cockpit_device_id = devices.GROWLER_MFD_TEST
+                if row.action then row.action=code else row.down=code; row.up=code end
+            end
+        end
+    end
+    route(res.keyCommands)
+    route(res.axisCommands)
+end
+"""
 KEYS = ("Test Toggle", "Focus", "Step", "Select", "Back", "Left", "Right", "Up", "Down")
 HASHES = {
     DEVICES: "f55ec72f5e7e4ff9171b650cf838e54ee586ec7c7ee2b86ef10938984322701d",
@@ -29,7 +64,7 @@ HASHES = {
 }
 
 
-def patched(original):
+def patched(original, *, routed=True):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
@@ -63,7 +98,7 @@ def patched(original):
                     commands.append(
                         f'res.axisCommands[#res.axisCommands+1] = {{name="Growler HSD Slew {axis}", '
                         f'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, action={code}}}\n')
-            out[path] = head + "".join(commands).encode() + marker + tail
+            out[path] = head + "".join(commands).encode() + (ROUTER if routed else b"") + marker + tail
     return out
 
 
@@ -104,9 +139,11 @@ def apply(root, mode, report=lambda message: None):
     if restoring or installed:
         current = {name: (root / name).read_bytes() for name in paths}
         legacy = any(all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items())
-                     for version in (PREVIOUS, REVISION_2))
+                     for version in (PREVIOUS, REVISION_2, REVISION_3))
         if legacy:
-            # Both earlier releases installed only the first binding.
+            changes = patched(original, routed=False)
+        if legacy and hashlib.sha256(current[DEVICE]).hexdigest() != REVISION_3[DEVICE]:
+            # Revisions 1 and 2 installed only the first binding.
             for name in original:
                 if name.startswith("Input/"):
                     prefix, _, tail = original[name].rpartition(b"return res")

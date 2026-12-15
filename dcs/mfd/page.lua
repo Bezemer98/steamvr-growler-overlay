@@ -23,17 +23,18 @@ addStrokeText("GRW_LEFT_TAC", "HSD", STROKE_FNT_DFLT_120, "LeftCenter", {-485,-1
 local plot = gate("GRW_LEFT_PLOT",root,"GRW_L_TEST_PAGE",1)
 label("GRW_HSD_READY","HSD   /   HOTAS TEST",0,435,plot)
 label("GRW_RETURN","TAC",-428,-194,plot)
-label("GRW_FOCUS_ON","FOCUS ON",0,350,gate("GRW_ON",plot,"GRW_HSD_FOCUS",1))
-label("GRW_FOCUS_OFF","FOCUS OFF",0,350,gate("GRW_OFF",plot,"GRW_HSD_FOCUS",0))
+label("GRW_FOCUS_ON","HSD CURSOR ON",0,350,gate("GRW_ON",plot,"GRW_HSD_FOCUS",1))
+label("GRW_FOCUS_OFF","PRESS SCS LEFT",0,350,gate("GRW_OFF",plot,"GRW_HSD_FOCUS",0))
 for i=1,9 do
     local x, y = ((i-1)%3-1)*265, 225-math.floor((i-1)/3)*210
     local id = "GRW_CELL_" .. i
     label(id,"0"..i,x,y,plot)
     addStrokeBox(id.."_BOX",150,140,"CenterCenter",{x,y},
-        gate(id.."_CURSOR",plot,"GRW_HSD_CURSOR",i))
+        gate(id.."_CURSOR","GRW_ON","GRW_HSD_CURSOR",i))
     addStrokeCircle(id.."_RING",51,{x,y},gate(id.."_PICK",plot,"GRW_HSD_PICK",i))
 end
-label("GRW_HINT","BOX CURSOR    RING SELECT",0,-348,plot)
-addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_120, "CenterCenter", {0,-423}, plot,
+label("GRW_HINT","BOX CURSOR    RING SELECT",0,-310,gate("GRW_LOCKED",plot,"GRW_HSD_BEZEL",1))
+label("GRW_WARN","BEZEL MAY STILL BE ACTIVE",0,-310,gate("GRW_UNLOCKED",plot,"GRW_HSD_BEZEL",0))
+addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_120, "CenterCenter", {0,-367}, plot,
     {{"text_using_parameter",0,0}}, {"GRW_L_TEST_SECONDS"}, {"TEST   %03.0f S"})
-trace("page.ready left TAC elements registered revision=3")
+trace("page.ready left TAC elements registered revision=4")

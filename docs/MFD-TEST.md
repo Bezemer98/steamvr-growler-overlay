@@ -1,14 +1,14 @@
 # EA-18G left DDI test
 
-Revision 3 tests a fullscreen input grid inside the CJS left TAC subset. It hides the stock TAC menu labels locally while open. The underlying aircraft page and stock bezel actions are still active. Use only PB2 and the dedicated Growler bindings during the test. The mission, server, native panel and aircraft systems are unchanged.
+Revision 4 is an experimental EA-18G input router for the left TAC grid. SCS Left activates the local HSD cursor. This does not establish native aircraft SOI. The underlying TAC page and some common symbols remain loaded. Keep this build in a test installation until the original controls have been checked outside the grid.
 
-![Generated preview of the added elements with the pattern off and on](../screenshots/mfd/mfd-test.png)
+![Generated examples of a partial bezel lock with focus off and a successful lock with focus on](../screenshots/mfd/mfd-test.png)
 
-The preview omits the stock TAC labels and bezel. Check their clearance in DCS. To regenerate with PySide6 and lupa, run `python docs/render_native_ui.py --mfd-test --output-dir screenshots/mfd`.
+The warning appears only if fewer than 19 mouse click points could be disabled. Click suppression and cursor focus are independent. Regenerate with `python docs/render_native_ui.py --mfd-test --output-dir screenshots/mfd`.
 
 ## Prepare the client
 
-If you already installed a previous test, close DCS and run **uninstall-mfd.bat** first. The revision 3 uninstaller recognizes both earlier builds. If you have the standalone ZIP, extract it and run **autoinstall-mfd.bat** from the extracted folder. The generic installer is for full checkouts only.
+If you already installed a previous test, close DCS and run **uninstall-mfd.bat** first. The revision 4 uninstaller recognizes revisions 1–3. Export your DCS control profiles first. Changed device and command IDs can require rebinding even though the row names remain the same. If you have the standalone ZIP, extract it and run **autoinstall-mfd.bat** from the extracted folder. The generic installer is for full checkouts only.
 
 For a Git checkout on the pilot PC, verify a baseline EA-18G slot in a test installation, then close DCS. In PowerShell from the project root, check for local changes and update the test branch. Keep any local work intact.
 
@@ -36,27 +36,17 @@ Continue only after `check OK`. The check requires the exact five original files
 .\autoinstall.bat mfd-test install "$player"
 ```
 
-The optional batch mode backs up five files under `.growler-mfd-test-backup` in the Player Module, appends a device ID and device registration, extends the TAC subset and adds dedicated unassigned inputs to the G keyboard and joystick profiles. It adds `Cockpit/Scripts/GrowlerMfdTest.lua`. The shared cockpit loads the device on E/F too, with the display disabled unless the device identifies the exact EA-18G. Stock clickables and existing bindings are unchanged.
+The optional batch mode backs up five files under `.growler-mfd-test-backup` in the Player Module, appends a device ID and device registration, extends the TAC subset and adds dedicated unassigned inputs to the G keyboard and joystick profiles. It adds `Cockpit/Scripts/GrowlerMfdTest.lua`. The shared cockpit loads the device on E/F too, with the display disabled unless the device identifies the exact EA-18G. The EA-18G input profiles route SCS Left, TDC directions, depress, both axes and the 20 left MDI buttons through the test device. It requests native dispatch when the grid is closed, except for PB2 on TAC. No user binding files are edited.
 
 ## Test on desktop first
 
-In DCS Controls select **E/A-18G Growler**. Search for **Growler HSD**. Bind spare controls without duplicate stock actions. These actions are local to the test device. They do not redirect the stock TDC or sensor switch.
+1. Check the existing **Sensor Control Switch - Left**, **Throttle Designator Controller** buttons and axes, and **Left MDI PB** assignments in EA-18G Controls. Reassign missing entries. Avoid binding the same input to a Growler fallback. In a local test slot, verify the original display controls outside the grid. If input is missing or stuck, stop and uninstall.
+2. Open left TAC and press PB2. Expect **PRESS SCS LEFT** and no box. If **BEZEL MAY STILL BE ACTIVE** appears, avoid other bezel clicks and save the log. PB2 is the exit. In a successful lock the remaining 19 mouse points should be inactive and routed left MDI buttons should be ignored.
+3. Press SCS Left. Expect **HSD CURSOR ON** and a box on 05. A second press should keep focus. The supplied keyboard defaults are Right Alt + comma for SCS Left, Enter for TDC depress and / for TDC right. Check your profile first.
+4. Depress TDC then move right. Expect the ring to stay on 05 and the box to move to 06. For axes, cross 60% and return below 25% before the next step. This test moves by cells. Reverse the axis in the test profile if needed.
+5. Exit via PB2. Confirm original left display buttons, SCS and TDC behavior return. Check right DDI, center display, SUPT and slot changes separately. Record the screenshot and filtered logs. Desktop, VR and native dispatch need live validation.
 
-| Growler HSD action | Test |
-|---|---|
-| Test Toggle | Open from left TAC or exit the grid. PB2 also works. |
-| Step | Advance once, wrapping from 09 to 01. |
-| Select | Ring the current cell. Moving the box leaves the ring in place. |
-| Back | Clear a ring. With no ring, return to TAC. |
-| Focus | Toggle movement and selection. Back and exit remain available. |
-| Left, Right, Up, Down | Move one cell per hat press. |
-| Slew X, Slew Y | Optional joystick axes under Axis Commands. Move past 60% then center below 25% before moving again. Positive X goes right, positive Y goes up. Invert in DCS if necessary. |
-
-1. Enter a powered EA-18G in a local test flight. Open left TAC and check the HSD label at PB2. Check that the right display and AMPCD remain unchanged.
-2. Press PB2. Expect **HSD / HOTAS TEST**, **FOCUS ON**, a box on 05 and no stock TAC menu labels. Record any common symbols still visible. If the grid immediately closes, check the marker logs below.
-3. Press Select then Step. Expect a ring on 05 and a box on 06, as in the preview. Holding Step should only advance once. Test each hat direction and both axes separately.
-4. Toggle Focus off. Movement and Select should have no effect. Turn it back on. Press Back twice to clear selection and restore the stock menu. Check PB2 and the dedicated toggle independently.
-5. Check normal TAC and SUPT behavior after exit. Verify no HSD appears in E/F slots. Record DCS and CJS versions, screenshot, bindings tested and filtered log lines. VR readability and physical HOTAS routing require client testing.
+Dedicated **Growler HSD** actions remain available to isolate routing failures. Test Toggle opens or closes the grid. Focus toggles cursor visibility, Step advances one cell, Select places a ring and Back clears the ring or closes the grid. Left, Right, Up, Down and Slew X/Y provide separate test inputs.
 
 ## Diagnostics
 
@@ -71,12 +61,14 @@ Select-String -LiteralPath (Join-Path $profileDir 'Logs\dcs.log') -Pattern 'Grow
 
 | Log entry | What to check |
 | --- | --- |
-| `device.load revision=3`, `post_initialize`, `update started` | Expect `aircraft=EA-18G enabled=true`. The two API fields show which functions DCS exposes. |
+| `device.load revision=4`, `post_initialize`, `update started` | Expect `aircraft=EA-18G enabled=true`. The two API fields show which functions DCS exposes. |
 | `page.load`, `page.ready` | Only the left TAC subset should register the added elements. Verify the actual image on the DDI separately. |
 | `SetCommand` or `update PB2` | Look for a down and up pair for the binding, or a change in argument 55 for the bezel button. A read error disables PB2 observation until reload. Try the binding. |
 | `checkTac` | Only `marker_found` allows PB2 to toggle. `marker_absent` or `empty` means the left TAC marker was missing. `api_unavailable`, `invalid_index` or `read_failed` means the query could not run successfully. Opening and local actions require a visible marker. Test Toggle can always close an open grid. Display contents are never logged. |
 | `toggle`, `update counter`, `release` | Check the method and selected page (1 on, 0 off). The counter logs at one second and every 60 simulated seconds while open. Two consecutive missing markers at 4 Hz close the grid. `release` records device cleanup. |
-| `input method=` | Look for `button`, `axisX` or `axisY`, the action, focus, cursor and selection. Zero selection means no ring. |
+| `routes loaded=true` | Check available dispatch and clickable APIs. A native dispatch request shows an attempted call. Verify the effect in DCS. |
+| `bezel hidden=19/19` | All 19 hide calls completed. Check actual behavior and watch for restore errors on exit. |
+| `input method=` | Look for `SCS-left`, `TDC`, `TDC-axisX` and `TDC-axisY`. The dedicated fallback actions log `button`, `axisX` or `axisY`. |
 
 ## Remove
 

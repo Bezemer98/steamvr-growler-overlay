@@ -11,12 +11,35 @@ from lupa.lua51 import LuaRuntime
 from scripts import mfd_test as patch
 
 
+PROFILE = """
+devices={GROWLER_MFD_TEST=42,HOTAS=13,MDI_LEFT=35,MDI_RIGHT=36}
+MDI_commands={}
+for i=1,20 do MDI_commands["MDI_PB_"..i]=3010+i end
+hotas_commands={STICK_SENSOR_CONTROL_LEFT=3007,
+    THROTTLE_DESIGNATOR_CONTROLLER_LEFT=3021,
+    THROTTLE_DESIGNATOR_CONTROLLER_RIGHT=3022,
+    THROTTLE_DESIGNATOR_CONTROLLER_UP=3019,
+    THROTTLE_DESIGNATOR_CONTROLLER_DOWN=3020,
+    THROTTLE_DESIGNATOR_CONTROLLER_DEPRESS=3023,
+    THROTTLE_DESIGNATOR_CONTROLLER_HOR_AXIS=3044,
+    THROTTLE_DESIGNATOR_CONTROLLER_VERT_AXIS=3043}
+"""
+
+
 class MfdProbeTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime()
         self.g = self.lua.globals()
+        self.lua.execute(PROFILE)
         self.lua.execute("""
             model='EA-18G'
+            LockOn_Options={script_path='test/'}
+            function dofile() end
+            sent={}; hidden={}
+            function dispatch_action(d,k,v) table.insert(sent, {d,k,v}) end
+            function get_clickable_element_reference(n)
+                return {hide=function(_,state) hidden[n]=state end}
+            end
             events={}
             log={INFO=1,write=function(tag,level,msg) table.insert(events,tag.." "..msg) end}
             params={LMDI_INDICATOR_INDEX=2}
@@ -112,6 +135,7 @@ class MfdProbeTests(unittest.TestCase):
         p = self.g.params
         self.tap(3001)
         self.g.screen = 'GRW_HSD_READY'
+        self.tap(3002)
         self.tap(3007)
         self.assertEqual(p.GRW_HSD_CURSOR, 6)
         self.tap(3007)
@@ -135,6 +159,7 @@ class MfdProbeTests(unittest.TestCase):
         g = self.g
         self.tap(3001)
         g.screen = 'GRW_HSD_READY'
+        self.tap(3002)
         for v in (0.2, 0.7, 0.5, -0.8):
             g.SetCommand(3010, v)
         self.assertEqual(g.params.GRW_HSD_CURSOR, 6)
@@ -150,6 +175,70 @@ class MfdProbeTests(unittest.TestCase):
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
         self.tap(3001)
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
+
+    def test_native_routing_and_bezel_restore(self):
+        g = self.g
+        self.tap(3101)
+        self.assertEqual(len(g.sent), 2)
+        self.assertEqual(tuple(g.sent[1].values()), (13, 3007, 1))
+        g.SetCommand(3107, 0.8)
+        self.tap(3202)
+        self.assertEqual(g.sent[4][3], 0)
+        self.assertEqual(g.params.GRW_HSD_FOCUS, 0)
+        self.assertEqual(sum(g.hidden.values()), 19)
+        self.assertIsNone(g.hidden.pnt_55)
+        self.tap(3204)
+        self.tap(3103)
+        self.assertEqual(g.params.GRW_HSD_CURSOR, 5)
+        self.tap(3101)
+        self.tap(3101)
+        self.tap(3103)
+        self.tap(3106)
+        g.SetCommand(3108, 1)
+        self.assertEqual((g.params.GRW_HSD_CURSOR, g.params.GRW_HSD_PICK), (3, 6))
+        self.tap(3202)
+        self.assertFalse(any(g.hidden.values()))
+        self.assertEqual(len(g.sent), 4)
+        self.tap(3204)
+        self.assertEqual(tuple(g.sent[5].values()), (35, 3014, 1))
+        self.assertEqual(tuple(g.sent[6].values()), (35, 3014, 0))
+
+    def test_bezel_unavailable_warns_and_focus_can_still_work(self):
+        self.g.get_clickable_element_reference = None
+        self.tap(3001)
+        self.tap(3101)
+        self.assertEqual(self.g.params.GRW_HSD_BEZEL, 0)
+        self.assertEqual(self.g.params.GRW_HSD_FOCUS, 1)
+        self.assertIn('bezel hidden=0/19', self.lua.eval("table.concat(events,'|')"))
+
+    def test_release_owner_across_transitions(self):
+        g = self.g
+        g.SetCommand(3102, 1)
+        self.tap(3001)
+        g.SetCommand(3102, 0)
+        self.assertEqual(len(g.sent), 2)
+        g.SetCommand(3201, 1)
+        g.screen = 'SUPT'
+        for _ in range(10):
+            g.update()
+        self.assertFalse(any(g.hidden.values()))
+        g.SetCommand(3201, 0)
+        self.assertEqual(len(g.sent), 2)
+        self.tap(3202)
+        self.assertEqual(len(g.sent), 4)
+
+    def test_profile_changes_only_relevant_rows(self):
+        profile = self.lua.execute("""
+            local res={keyCommands={
+                {down=3007,up=3007,cockpit_device_id=13},
+                {down=3011,up=3011,cockpit_device_id=35},
+                {down=3011,up=3011,cockpit_device_id=36},
+                {down=3011,up=3011,cockpit_device_id=13}},
+                axisCommands={{action=3044,cockpit_device_id=13}}}
+        """ + patch.ROUTER.decode() + "return res")
+        self.assertEqual([x.down for x in profile.keyCommands.values()], [3101,3201,3011,3011])
+        self.assertEqual(profile.axisCommands[1].action, 3107)
+        self.assertEqual(profile.axisCommands[1].cockpit_device_id, 42)
 
     def test_other_airframes(self):
         for model in ['FA-18E', 'FA-18F', None]:
@@ -247,7 +336,8 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 installed = device.read_bytes()
                 for kind, count in (("joystick", 2), ("keyboard", 0)):
                     lua = LuaRuntime()
-                    lua.execute("devices={GROWLER_MFD_TEST=42};res={keyCommands={},axisCommands={}}")
+                    lua.execute(PROFILE)
+                    lua.execute("res={keyCommands={},axisCommands={}}")
                     profile = lua.execute((root / f"Input/EA-18G/{kind}/default.lua").read_bytes())
                     self.assertEqual(len(profile.keyCommands), 9)
                     self.assertEqual(len(profile.axisCommands), count)

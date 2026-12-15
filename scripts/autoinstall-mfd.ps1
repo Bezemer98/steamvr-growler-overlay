@@ -83,7 +83,7 @@ function Invoke-MfdSetup {
     & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
     if ($Mode -eq 'install') {
-        Write-Host 'EA-18G Controls: bind Growler HSD Step, Select, Back and Focus. Open left TAC and press PB2.'
+        Write-Host 'EA-18G test only. Check SCS Left, TDC and left MDI bindings. Open left TAC, press PB2, then SCS Left.'
         Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
     }
 }
