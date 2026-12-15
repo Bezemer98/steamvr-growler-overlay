@@ -6,6 +6,9 @@ panel uses the DCS cursor and opens with **Ctrl+Shift+J**.
 
 ## Install
 
+For the optional EA-18G cockpit test, close DCS and double-click
+**autoinstall-mfd.bat**. See [MFD testing and rollback](docs/MFD-TEST.md).
+
 - On the dedicated server, close DCS and run **autoinstall-server.bat**. It
   backs up the Growler hook and the selected mission before updating them.
 - On each pilot PC, close DCS and run **autoinstall.bat**. It finds the DCS

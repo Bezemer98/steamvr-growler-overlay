@@ -8,9 +8,19 @@ The preview omits the stock TAC labels and bezel. Check their clearance in DCS. 
 
 ## Prepare the client
 
-1. Use a PC with this local branch and Python 3.10+ on PATH. The branch has not been published. A different PC will need the branch through the project GitHub workflow once publishing is authorized.
-2. Confirm the active DCS profile and the CJS **Player Module** actually used by that client. Use an isolated test installation. Verify a baseline EA-18G slot first, then close DCS. Leave the Core Module and the stock F/A-18C alone.
-3. In PowerShell from the project root, enter the absolute Player Module folder when prompted. It must contain `Cockpit\Scripts` and `Input\EA-18G`. Use the same folder and checkout for removal.
+On the pilot PC, verify a baseline EA-18G slot in a test installation, then close DCS. In PowerShell from the project root, check for local changes and update the test branch. Keep any local work intact.
+
+```powershell
+git status --short
+git fetch origin
+git switch MFD-test
+git pull --ff-only origin MFD-test
+git rev-parse HEAD origin/MFD-test
+```
+
+Confirm both hashes match. Double-click **autoinstall-mfd.bat**. It reuses Python 3.10+ from the native panel or your system and searches client Saved Games profiles and detected DCS installations. Select the active **Player Module** if several are listed. If none are found, enter the full Player Module folder containing `Cockpit\Scripts` and `Input\EA-18G`. Wait for **MFD test install OK**. Running the installer again verifies the installed files.
+
+For a specific location or a read-only check, use the commands below instead.
 
 ```powershell
 git branch --show-current
@@ -37,7 +47,7 @@ The optional batch mode backs up five files under `.growler-mfd-test-backup` in 
 
 ## Remove
 
-Clear the optional binding, close DCS and use the same PowerShell variable and project revision.
+Clear the optional binding, close DCS and double-click **uninstall-mfd.bat** from the same project revision. Alternatively, use the same PowerShell variable as above.
 
 ```powershell
 .\autoinstall.bat mfd-test remove "$player"

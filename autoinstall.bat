@@ -7,5 +7,7 @@ pause
 exit /b %result%
 
 :mfd
-python "%~dp0scripts\mfd_test.py" "%~2" "%~3"
+set "mode=%~2"
+if not defined mode set "mode=install"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\autoinstall-mfd.ps1" -Mode "%mode%" -Player "%~3"
 exit /b %errorlevel%

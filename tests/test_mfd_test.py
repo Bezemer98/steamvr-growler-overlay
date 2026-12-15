@@ -1,5 +1,8 @@
 import hashlib
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -86,6 +89,41 @@ class MfdProbeTests(unittest.TestCase):
 
 
 class PatchTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows launcher")
+    def test_auto_selects_client_and_blocks_active_dcs(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            scripts = base / "scripts"
+            scripts.mkdir()
+            for name in ("autoinstall.bat", "autoinstall-mfd.bat", "uninstall-mfd.bat",
+                         "scripts/autoinstall-mfd.ps1", "scripts/growler-task.ps1"):
+                shutil.copyfile(project / name, base / name)
+            with (scripts / "growler-task.ps1").open("a") as helper:
+                helper.write("""
+function Get-ItemProperty {}
+function Get-GrowlerSavedGames { $env:TEST_SAVED }
+function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
+""")
+            (scripts / "mfd_test.py").write_text(
+                "import sys, os\nassert sys.argv[1:] == [os.environ['TEST_MODE'], os.environ['TEST_PLAYER']]\n")
+            for profile in ("DCS.server", "DCS.client"):
+                player = base / profile / "Mods/aircraft/CJS Player"
+                (player / "Input/EA-18G").mkdir(parents=True)
+                (player / "Cockpit/Scripts").mkdir(parents=True)
+                (player / "Cockpit/Scripts/device_init.lua").touch()
+                (player / "entry.lua").touch()
+            for mode, name, busy in (("install", "autoinstall", "1"), ("install", "autoinstall", ""),
+                                     ("remove", "uninstall", "")):
+                env = dict(os.environ, TEST_SAVED=tmp, TEST_BUSY=busy, TEST_MODE=mode, TEST_PLAYER=str(player))
+                run = subprocess.run([str(base / (name + "-mfd.bat"))], env=env, input=b"\n",
+                                     capture_output=True, timeout=20)
+                if busy:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn(b"Close DCS", run.stderr)
+                else:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_round_trip(self):
         from unittest.mock import patch as override
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,7 +139,12 @@ class PatchTests(unittest.TestCase):
                 patch.apply(root, 'install')
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
+                patch.apply(root, 'install')
+                patch.apply(root, 'check')
+                self.assertEqual(device.read_bytes(), installed)
                 device.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    patch.apply(root, 'install')
                 with self.assertRaises(ValueError):
                     patch.apply(root, 'remove')
                 device.write_bytes(installed)

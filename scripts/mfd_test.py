@@ -61,23 +61,27 @@ def apply(root, mode):
             raise ValueError(f"Unexpected link at {name}")
     saved = {name: backup / (name.replace("/", "_") + ".bak") for name in HASHES}
     restoring = mode == "remove"
+    installed = backup.is_dir() and (root / DEVICE).is_file()
     original = {}
     for name, digest in HASHES.items():
-        path = saved[name] if restoring else root / name
+        path = saved[name] if restoring or installed else root / name
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"Unsupported version or modified file: {path}")
         original[name] = data
     changes = patched(original)
-    if not restoring and (backup.exists() or (root / DEVICE).exists()):
-        raise ValueError("Existing backup or test device. Check installation first.")
-    if mode == "check":
-        return
-    if restoring:
+    if restoring or installed:
         for name, data in changes.items():
             if (root / name).read_bytes() != data:
                 raise ValueError(f"Changed since install, refusing to overwrite {name}")
+        if not restoring:
+            print("Already installed and verified.")
+            return
     else:
+        if backup.exists() or (root / DEVICE).exists():
+            raise ValueError("Existing backup or test device. Check installation first.")
+        if mode == "check":
+            return
         backup.mkdir()
         for name, path in saved.items():
             path.write_bytes(original[name])
