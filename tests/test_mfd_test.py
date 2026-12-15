@@ -26,6 +26,7 @@ class MfdProbeTests(unittest.TestCase):
                 return {get=function() return params[k] end,
                         set=function(_,v) params[k]=v end}
             end
+            screen='GRW_LEFT_TAC'
             function get_cockpit_draw_argument_value(a) assert(a==55) return pb end
             function list_indication(id) assert(id==2) return screen end
         """)
@@ -34,7 +35,7 @@ class MfdProbeTests(unittest.TestCase):
 
     def test_method_logging_is_bounded_and_omits_display_contents(self):
         self.lua.execute("""
-            screen='PRIVATE TEST CONTENT'
+            screen='GRW_LEFT_TAC PRIVATE TEST CONTENT'
             SetCommand(3001,1)
             SetCommand(3001,0)
             for i=1,1200 do update() end
@@ -43,7 +44,7 @@ class MfdProbeTests(unittest.TestCase):
         trace = self.lua.eval("table.concat(events,'|')")
         for event in ('GrowlerMFD device.load', 'post_initialize aircraft=EA-18G enabled=true',
                       'SetCommand binding=3001 down', 'SetCommand binding=3001 up',
-                      'checkTac method=binding index=2 result=marker_absent',
+                      'checkTac method=binding index=2 result=marker_found',
                       'toggle method=binding page=1', 'update counter=60', 'release active=true'):
             self.assertIn(event, trace)
         self.assertNotIn('PRIVATE', trace)
@@ -52,6 +53,7 @@ class MfdProbeTests(unittest.TestCase):
 
     def test_argument_failure_logged_once_and_binding_still_works(self):
         self.lua.execute("""
+            screen='GRW_LEFT_TAC'
             function get_cockpit_draw_argument_value() error('unavailable') end
             for i=1,100 do update() end
             SetCommand(3001,1)
@@ -90,11 +92,63 @@ class MfdProbeTests(unittest.TestCase):
         g.update()
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
         g.SetCommand(3001, 1)
+        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
+        g.SetCommand(3001, 0)
+        self.lua.execute("function list_indication() return 'GRW_LEFT_TAC' end")
+        g.SetCommand(3001, 1)
         g.SetCommand(3001, 1)
         g.SetCommand(3001, 0)
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 1)
         g.release()
         self.assertEqual(g.params.GRW_L_TEST_ENABLED, 0)
+        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
+
+    def tap(self, command):
+        self.g.SetCommand(command, 1)
+        self.g.SetCommand(command, 1)
+        self.g.SetCommand(command, 0)
+
+    def test_hat_focus_select_back(self):
+        p = self.g.params
+        self.tap(3001)
+        self.g.screen = 'GRW_HSD_READY'
+        self.tap(3007)
+        self.assertEqual(p.GRW_HSD_CURSOR, 6)
+        self.tap(3007)
+        self.tap(3009)
+        self.assertEqual(p.GRW_HSD_CURSOR, 9)
+        self.tap(3002)
+        self.tap(3003)
+        self.tap(3004)
+        self.assertEqual((p.GRW_HSD_CURSOR, p.GRW_HSD_PICK), (9, 0))
+        self.tap(3002)
+        self.tap(3003)
+        self.tap(3004)
+        self.tap(3009)
+        self.assertEqual((p.GRW_HSD_CURSOR, p.GRW_HSD_PICK), (4, 1))
+        self.tap(3005)
+        self.assertEqual((p.GRW_L_TEST_PAGE, p.GRW_HSD_PICK), (1, 0))
+        self.tap(3005)
+        self.assertEqual((p.GRW_L_TEST_PAGE, p.GRW_HSD_FOCUS), (0, 0))
+
+    def test_axes_and_departure(self):
+        g = self.g
+        self.tap(3001)
+        g.screen = 'GRW_HSD_READY'
+        for v in (0.2, 0.7, 0.5, -0.8):
+            g.SetCommand(3010, v)
+        self.assertEqual(g.params.GRW_HSD_CURSOR, 6)
+        g.SetCommand(3010, 0)
+        g.SetCommand(3010, -1)
+        g.SetCommand(3011, 1)
+        self.assertEqual(g.params.GRW_HSD_CURSOR, 2)
+        g.screen = 'SUPT'
+        self.tap(3004)
+        self.assertEqual(g.params.GRW_HSD_PICK, 0)
+        for _ in range(10):
+            g.update()
+        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
+        self.tap(3001)
         self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
 
     def test_other_airframes(self):
@@ -115,6 +169,7 @@ class MfdProbeTests(unittest.TestCase):
                 addStrokeText=addPlaceholderParam
                 addStrokeTextParam=addPlaceholderParam
                 addStrokeCircle=addPlaceholderParam
+                addStrokeBox=addPlaceholderParam
             """)
             self.lua.execute(page)
             self.assertEqual(bool(self.g.seen.GRW_TIME), name == 'MDI_left')
@@ -167,6 +222,7 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             root = Path(tmp)
             data = {n: b'-- fixture\nreturn res\n' if n.startswith('Input/') else b'-- fixture\n'
                     for n in patch.HASHES}
+            data[patch.MENU] = b'add_PB_label(1, {"A", nil})\naddMenuLabel("TAC", rootName, nil, true)\n'
             for name, raw in data.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_bytes(raw)
@@ -189,6 +245,27 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 patch.apply(root, 'install')
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
+                for kind, count in (("joystick", 2), ("keyboard", 0)):
+                    lua = LuaRuntime()
+                    lua.execute("devices={GROWLER_MFD_TEST=42};res={keyCommands={},axisCommands={}}")
+                    profile = lua.execute((root / f"Input/EA-18G/{kind}/default.lua").read_bytes())
+                    self.assertEqual(len(profile.keyCommands), 9)
+                    self.assertEqual(len(profile.axisCommands), count)
+                    self.assertEqual(profile.keyCommands[9].down, 3009)
+                menu = (root / patch.MENU).read_bytes()
+                for display, parent in (("left", "GRW_STOCK_TAC"), ("right", None)):
+                    lua = LuaRuntime()
+                    lua.globals().MDG_init_specifics = f"MDI_{display}_specifics.lua"
+                    lua.execute("""
+                        function add_PB_label(i,t) pbParent=t[2] end
+                        function addMenuLabel(n,p) titleParent=p end
+                        function noop() end
+                        addPlaceholderParam=noop;addStrokeText=noop;addStrokeTextParam=noop
+                        addStrokeBox=noop;addStrokeCircle=noop;print=noop
+                    """)
+                    lua.execute(menu)
+                    self.assertEqual(lua.globals().pbParent, parent)
+                    self.assertEqual(lua.globals().titleParent, parent)
                 patch.apply(root, 'install')
                 patch.apply(root, 'check')
                 self.assertEqual(device.read_bytes(), installed)

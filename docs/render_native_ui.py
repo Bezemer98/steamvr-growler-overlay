@@ -554,7 +554,13 @@ def render_mfd_probe(output):
         STROKE_FNT_DFLT_120=24
         STROKE_FNT_DFLT_150=30
         items={}
-        function addPlaceholderParam() end
+        gates={}
+        function addPlaceholderParam(n,p,parent,c,h)
+            gates[n]={parent=parent,param=h[1],low=c[1][3],high=c[1][4]}
+        end
+        function addStrokeBox(n,w,h,a,p,parent)
+            table.insert(items,{width=w,height=h,pos=p,parent=parent})
+        end
         function addStrokeText(name,value,size,align,pos,parent)
             table.insert(items,{value=value,size=size,align=align,pos=pos,parent=parent})
         end
@@ -570,18 +576,29 @@ def render_mfd_probe(output):
     image.fill(QColor('#111921'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
-    for i, label in enumerate(['LEFT TAC  /  READY', 'LEFT TAC  /  TEST ACTIVE']):
+    for i, label in enumerate(['LEFT TAC  /  READY', 'HSD  /  CURSOR 06   SELECTED 05']):
         left = 24 + 532*i
         painter.fillRect(left, 58, 500, 500, QColor('#030b08'))
         painter.setPen(QColor('#cddde4'))
         painter.setFont(QFont('Consolas', 12))
         painter.drawText(left, 37, label)
         painter.setPen(QColor('#6aff89'))
+        params = dict(GRW_L_TEST_ENABLED=1, GRW_L_TEST_PAGE=i, GRW_HSD_FOCUS=1,
+                      GRW_HSD_CURSOR=6, GRW_HSD_PICK=5)
         for item in lua.globals()['items'].values():
-            if not i and item.parent == 'GRW_LEFT_PLOT':
+            parent = item.parent
+            while parent:
+                gate = lua.globals().gates[parent]
+                if not gate.low < params[gate.param] < gate.high:
+                    break
+                parent = gate.parent
+            if parent:
                 continue
             x, y = left+250+item.pos[1]/2, 308-item.pos[2]/2
-            if item.radius:
+            if item.width:
+                painter.drawRect(round(x-item.width/4), round(y-item.height/4),
+                                 round(item.width/2), round(item.height/2))
+            elif item.radius:
                 painter.drawEllipse(QPointF(x,y), item.radius/2, item.radius/2)
             else:
                 font = QFont('Consolas')

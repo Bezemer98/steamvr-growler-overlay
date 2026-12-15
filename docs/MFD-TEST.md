@@ -1,6 +1,6 @@
 # EA-18G left DDI test
 
-This is a local cockpit display experiment for the CJS Player Module on branch `MFD-test`. It adds an HSD label beside left TAC pushbutton 2 and a switchable test pattern. The rings and elapsed simulation seconds are generated inside the cockpit. No mission script, server, relay or F-16 installation is required. The existing native panel stays available.
+Revision 3 tests a fullscreen input grid inside the CJS left TAC subset. It hides the stock TAC menu labels locally while open. The underlying aircraft page and stock bezel actions are still active. Use only PB2 and the dedicated Growler bindings during the test. The mission, server, native panel and aircraft systems are unchanged.
 
 ![Generated preview of the added elements with the pattern off and on](../screenshots/mfd/mfd-test.png)
 
@@ -8,7 +8,9 @@ The preview omits the stock TAC labels and bezel. Check their clearance in DCS. 
 
 ## Prepare the client
 
-On the pilot PC, verify a baseline EA-18G slot in a test installation, then close DCS. In PowerShell from the project root, check for local changes and update the test branch. Keep any local work intact.
+If you already installed a previous test, close DCS and run **uninstall-mfd.bat** first. The revision 3 uninstaller recognizes both earlier builds. If you have the standalone ZIP, extract it and run **autoinstall-mfd.bat** from the extracted folder. The generic installer is for full checkouts only.
+
+For a Git checkout on the pilot PC, verify a baseline EA-18G slot in a test installation, then close DCS. In PowerShell from the project root, check for local changes and update the test branch. Keep any local work intact.
 
 ```powershell
 git status --short
@@ -34,20 +36,29 @@ Continue only after `check OK`. The check requires the exact five original files
 .\autoinstall.bat mfd-test install "$player"
 ```
 
-The optional batch mode backs up five files under `.growler-mfd-test-backup` in the Player Module, appends a device ID and device registration, extends the TAC subset and adds an unassigned action to the G keyboard and joystick profiles. It adds `Cockpit/Scripts/GrowlerMfdTest.lua`. The shared cockpit loads the device on E/F too, with the display disabled unless the device identifies the exact EA-18G. Stock clickables and existing bindings are unchanged.
+The optional batch mode backs up five files under `.growler-mfd-test-backup` in the Player Module, appends a device ID and device registration, extends the TAC subset and adds dedicated unassigned inputs to the G keyboard and joystick profiles. It adds `Cockpit/Scripts/GrowlerMfdTest.lua`. The shared cockpit loads the device on E/F too, with the display disabled unless the device identifies the exact EA-18G. Stock clickables and existing bindings are unchanged.
 
 ## Test on desktop first
 
-1. Start DCS. In Controls, select **E/A-18G Growler** and search for **Growler HSD Test Toggle** under Growler. Assign a spare key or joystick button. Avoid bindings that also send PB2.
-2. Fly a powered EA-18G in a local mission. Use left MENU (PB18) to reach TAC. Look for **HSD** beside PB2, second from the bottom on the left edge. Check that the right DDI and center AMPCD have no added label.
-3. Use the assigned action. Expect **EA-18G HSD TEST**, two rings, a center cross and a seconds counter. Let the counter advance, then toggle again. The plot should disappear. Reopening starts at zero.
-4. Separately click left PB2 on TAC, holding for about a quarter second. One press should toggle once. Release and repeat to close. This experimental path samples the button at 20 Hz and requires DCS to expose the named TAC element through `list_indication`. The stock device receives its normal click. If only the binding works, record that separately. Stop if PB2 invokes an unexpected stock action.
-5. Switch to SUPT. The added elements must disappear and PB2 should still open HSI. The test selection persists when TAC is hidden, so returning to TAC can show the running counter. Toggle off before slot changes. Check re-entry, power cycling, and an E/F slot for unintended labels. After desktop success, check VR readability and bezel alignment on the VR PC.
-6. If anything fails, record the aircraft, CJS and DCS versions, screen, input method and a screenshot. Check the active profile's `Logs/dcs.log` for `GrowlerMfdTest`, `Menu_TAC`, `device_init` or Lua errors. A working counter proves local rendering only. Multiplayer, simultaneous pages and live Growler data remain separate tests.
+In DCS Controls select **E/A-18G Growler**. Search for **Growler HSD**. Bind spare controls without duplicate stock actions. These actions are local to the test device. They do not redirect the stock TDC or sensor switch.
+
+| Growler HSD action | Test |
+|---|---|
+| Test Toggle | Open from left TAC or exit the grid. PB2 also works. |
+| Step | Advance once, wrapping from 09 to 01. |
+| Select | Ring the current cell. Moving the box leaves the ring in place. |
+| Back | Clear a ring. With no ring, return to TAC. |
+| Focus | Toggle movement and selection. Back and exit remain available. |
+| Left, Right, Up, Down | Move one cell per hat press. |
+| Slew X, Slew Y | Optional joystick axes under Axis Commands. Move past 60% then center below 25% before moving again. Positive X goes right, positive Y goes up. Invert in DCS if necessary. |
+
+1. Enter a powered EA-18G in a local test flight. Open left TAC and check the HSD label at PB2. Check that the right display and AMPCD remain unchanged.
+2. Press PB2. Expect **HSD / HOTAS TEST**, **FOCUS ON**, a box on 05 and no stock TAC menu labels. Record any common symbols still visible. If the grid immediately closes, check the marker logs below.
+3. Press Select then Step. Expect a ring on 05 and a box on 06, as in the preview. Holding Step should only advance once. Test each hat direction and both axes separately.
+4. Toggle Focus off. Movement and Select should have no effect. Turn it back on. Press Back twice to clear selection and restore the stock menu. Check PB2 and the dedicated toggle independently.
+5. Check normal TAC and SUPT behavior after exit. Verify no HSD appears in E/F slots. Record DCS and CJS versions, screenshot, bindings tested and filtered log lines. VR readability and physical HOTAS routing require client testing.
 
 ## Diagnostics
-
-If you installed the earlier probe from `14342f3`, close DCS and run `uninstall-mfd.bat` before installing this version. The uninstaller recognizes both versions.
 
 The launcher overwrites the latest transcript for each operation in `build\mfd-install.log`, `build\mfd-check.log` or `build\mfd-remove.log`. Look for the selected module, Python executable, file hashes, backup steps, verified writes and any rollback. If recording fails, copy the console output. These logs can include usernames and local paths. Redact them before sharing.
 
@@ -60,15 +71,16 @@ Select-String -LiteralPath (Join-Path $profileDir 'Logs\dcs.log') -Pattern 'Grow
 
 | Log entry | What to check |
 | --- | --- |
-| `device.load revision=2`, `post_initialize`, `update started` | Expect `aircraft=EA-18G enabled=true`. The two API fields show which functions DCS exposes. |
+| `device.load revision=3`, `post_initialize`, `update started` | Expect `aircraft=EA-18G enabled=true`. The two API fields show which functions DCS exposes. |
 | `page.load`, `page.ready` | Only the left TAC subset should register the added elements. Verify the actual image on the DDI separately. |
 | `SetCommand` or `update PB2` | Look for a down and up pair for the binding, or a change in argument 55 for the bezel button. A read error disables PB2 observation until reload. Try the binding. |
-| `checkTac` | Only `marker_found` allows PB2 to toggle. `marker_absent` or `empty` means the left TAC marker was missing. `api_unavailable`, `invalid_index` or `read_failed` means the query could not run successfully. The binding can toggle in all cases. Display contents are never logged. |
-| `toggle`, `update counter`, `release` | Check the method and selected page (1 on, 0 off). The counter logs at one second and every 60 simulated seconds while selected, even if TAC is hidden. `release` records device cleanup. |
+| `checkTac` | Only `marker_found` allows PB2 to toggle. `marker_absent` or `empty` means the left TAC marker was missing. `api_unavailable`, `invalid_index` or `read_failed` means the query could not run successfully. Opening and local actions require a visible marker. Test Toggle can always close an open grid. Display contents are never logged. |
+| `toggle`, `update counter`, `release` | Check the method and selected page (1 on, 0 off). The counter logs at one second and every 60 simulated seconds while open. Two consecutive missing markers at 4 Hz close the grid. `release` records device cleanup. |
+| `input method=` | Look for `button`, `axisX` or `axisY`, the action, focus, cursor and selection. Zero selection means no ring. |
 
 ## Remove
 
-Clear the optional binding, close DCS and double-click **uninstall-mfd.bat** from the same project revision. Alternatively, use the same PowerShell variable as above.
+Clear the optional bindings, close DCS and double-click **uninstall-mfd.bat** from the same project revision. Alternatively, use the same PowerShell variable as above.
 
 ```powershell
 .\autoinstall.bat mfd-test remove "$player"

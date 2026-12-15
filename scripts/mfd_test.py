@@ -15,6 +15,11 @@ PREVIOUS = {
     MENU: "29ad49612e97a4d16e98fce9936bbd9fcb607cba232e21175faa24d5a8ef3b4c",
     DEVICE: "c3aef6f68a98b6983d2faf4694bca968da1254b98a1b26f56103859a09bf5dca",
 }
+REVISION_2 = {
+    MENU: "aaa3d666610354f5ce253260036c5b1d84d3f29c6e10a27df871e970008f1242",
+    DEVICE: "cdde30647822069f907c18f726c922b0f8124cd18151258ee5713e2125120e01",
+}
+KEYS = ("Test Toggle", "Focus", "Step", "Select", "Back", "Left", "Right", "Up", "Down")
 HASHES = {
     DEVICES: "f55ec72f5e7e4ff9171b650cf838e54ee586ec7c7ee2b86ef10938984322701d",
     INIT: "a62b81f259137a4b2da0ebdf786632c583a3977459ed5f800f1e95ff29f6e483",
@@ -29,18 +34,36 @@ def patched(original):
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
-    out[MENU] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
+    # All PB label tuples in this pinned menu have a nil parent. Only reparent
+    # these and the title, preserving the original controller arguments.
+    pre, marker, labels = original[MENU].partition(b'add_PB_label(1,')
+    if not marker or b'addMenuLabel("TAC", rootName,' not in labels:
+        raise ValueError("Unexpected TAC menu layout")
+    body = (marker + labels).replace(b'", nil', b'", grwParent')
+    body = body.replace(b'"TAC", rootName,', b'"TAC", grwParent or rootName,')
+    out[MENU] = (pre + b'local grwParent\n'
+                 b'if type(MDG_init_specifics)=="string" and MDG_init_specifics:match("MDI_left_specifics%.lua$") then\n'
+                 b'    grwParent="GRW_STOCK_TAC"\n'
+                 b'    addPlaceholderParam(grwParent,{0,0},nil,{{"parameter_in_range",0,-0.5,0.5}},{"GRW_L_TEST_PAGE"})\n'
+                 b'end\n' + body + b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n")
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
         if path.startswith("Input/"):
             head, marker, tail = original[path].rpartition(b"return res")
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
-            out[path] = head + (
-                b'res.keyCommands[#res.keyCommands+1] = {name="Growler HSD Test Toggle", '
-                b'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, '
-                b'down=3001, up=3001, value_down=1, value_up=0}\n'
-            ) + marker + tail
+            commands = []
+            for code, label in enumerate(KEYS, 3001):
+                commands.append(
+                    f'res.keyCommands[#res.keyCommands+1] = {{name="Growler HSD {label}", '
+                    f'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, '
+                    f'down={code}, up={code}, value_down=1, value_up=0}}\n')
+            if "/joystick/" in path:
+                for code, axis in enumerate(("X", "Y"), 3010):
+                    commands.append(
+                        f'res.axisCommands[#res.axisCommands+1] = {{name="Growler HSD Slew {axis}", '
+                        f'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, action={code}}}\n')
+            out[path] = head + "".join(commands).encode() + marker + tail
     return out
 
 
@@ -80,7 +103,14 @@ def apply(root, mode, report=lambda message: None):
     changes = patched(original)
     if restoring or installed:
         current = {name: (root / name).read_bytes() for name in paths}
-        legacy = all(hashlib.sha256(current[n]).hexdigest() == h for n,h in PREVIOUS.items())
+        legacy = any(all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items())
+                     for version in (PREVIOUS, REVISION_2))
+        if legacy:
+            # Both earlier releases installed only the first binding.
+            for name in original:
+                if name.startswith("Input/"):
+                    prefix, _, tail = original[name].rpartition(b"return res")
+                    changes[name] = prefix + changes[name][len(prefix):].splitlines(True)[0] + b"return res" + tail
         for name, data in changes.items():
             if current[name] != data and not (legacy and name in PREVIOUS):
                 raise ValueError(f"Changed since install, refusing to overwrite {name}")

@@ -9,16 +9,31 @@ if type(MDG_init_specifics) ~= "string" or not MDG_init_specifics:match("MDI_lef
 
 local root = "GRW_LEFT_ROOT"
 addPlaceholderParam(root, {0,0}, nil, {{"parameter_in_range",0,0.5,1.5}}, {"GRW_L_TEST_ENABLED"})
-addStrokeText("GRW_LEFT_TAC", "HSD", STROKE_FNT_DFLT_120, "LeftCenter", {-485,-194}, root)
+local function gate(name, parent, parameter, value)
+    addPlaceholderParam(name, {0,0}, parent,
+        {{"parameter_in_range",0,value-0.5,value+0.5}}, {parameter})
+    return name
+end
+local function label(name, value, x, y, parent)
+    addStrokeText(name, value, STROKE_FNT_DFLT_150, "CenterCenter", {x,y}, parent)
+end
+local entry = gate("GRW_ENTRY",root,"GRW_L_TEST_PAGE",0)
+addStrokeText("GRW_LEFT_TAC", "HSD", STROKE_FNT_DFLT_120, "LeftCenter", {-485,-194}, entry)
 
-local plot = "GRW_LEFT_PLOT"
-addPlaceholderParam(plot, {0,0}, root, {{"parameter_in_range",0,0.5,1.5}}, {"GRW_L_TEST_PAGE"})
-addStrokeText("GRW_TITLE", "EA-18G   HSD TEST", STROKE_FNT_DFLT_150, "CenterCenter", {0,292}, plot)
-addStrokeCircle("GRW_OUTER", 202, {0,42}, plot)
-addStrokeCircle("GRW_INNER", 101, {0,42}, plot)
-addStrokeText("GRW_NORTH", "N", STROKE_FNT_DFLT_120, "CenterCenter", {0,211}, plot)
-addStrokeText("GRW_CENTER", "+", STROKE_FNT_DFLT_150, "CenterCenter", {0,42}, plot)
-addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_150, "CenterCenter", {0,-221}, plot,
+local plot = gate("GRW_LEFT_PLOT",root,"GRW_L_TEST_PAGE",1)
+label("GRW_HSD_READY","HSD   /   HOTAS TEST",0,435,plot)
+label("GRW_RETURN","TAC",-428,-194,plot)
+label("GRW_FOCUS_ON","FOCUS ON",0,350,gate("GRW_ON",plot,"GRW_HSD_FOCUS",1))
+label("GRW_FOCUS_OFF","FOCUS OFF",0,350,gate("GRW_OFF",plot,"GRW_HSD_FOCUS",0))
+for i=1,9 do
+    local x, y = ((i-1)%3-1)*265, 225-math.floor((i-1)/3)*210
+    local id = "GRW_CELL_" .. i
+    label(id,"0"..i,x,y,plot)
+    addStrokeBox(id.."_BOX",150,140,"CenterCenter",{x,y},
+        gate(id.."_CURSOR",plot,"GRW_HSD_CURSOR",i))
+    addStrokeCircle(id.."_RING",51,{x,y},gate(id.."_PICK",plot,"GRW_HSD_PICK",i))
+end
+label("GRW_HINT","BOX CURSOR    RING SELECT",0,-348,plot)
+addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_120, "CenterCenter", {0,-423}, plot,
     {{"text_using_parameter",0,0}}, {"GRW_L_TEST_SECONDS"}, {"TEST   %03.0f S"})
-addStrokeText("GRW_RETURN", "HSD TO RETURN", STROKE_FNT_DFLT_120, "CenterCenter", {0,-287}, plot)
-trace("page.ready left TAC elements registered")
+trace("page.ready left TAC elements registered revision=3")
