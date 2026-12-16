@@ -272,6 +272,166 @@ class MfdProbeTests(unittest.TestCase):
         self.assertEqual(len(g.sent), 0)
         self.assertIn("method=probe-SCS-left HSD focus=1", self.lua.eval("table.concat(events,'|')"))
 
+    def open_jam(self):
+        self.tap(3001)
+        self.tap(3111)
+        self.g.SetCommand(3118, 0.6)
+        self.g.SetCommand(3118, 0)
+        self.assertEqual(self.g.params.GRW_HSD_CURSOR, 2)
+        self.tap(3116)
+        self.g.screen = 'GRW_JAM_READY'
+        self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 2)
+
+    def test_jam_local_navigation_edit_cancel_and_back(self):
+        self.open_jam()
+        g = self.g
+        self.assertEqual(g.params.GRW_JAM_LINK, 3)
+        self.tap(3105)
+        self.tap(3116)
+        self.tap(3103)
+        self.assertEqual((g.params.GRW_JAM_CELL, g.params.GRW_JAM_EDIT, g.params.GRW_JAM_1_4), (4, 4, 4))
+        self.tap(3104)
+        self.assertEqual((g.params.GRW_JAM_EDIT, g.params.GRW_JAM_1_4), (0, 3))
+        self.tap(3116)
+        self.tap(3103)
+        self.tap(3116)
+        self.assertEqual((g.params.GRW_JAM_EDIT, g.params.GRW_JAM_1_4), (0, 4))
+        for _ in range(3):
+            self.tap(3105)
+        self.assertEqual(g.params.GRW_JAM_CELL, 13)
+        self.tap(3116)
+        self.assertEqual((g.params.GRW_L_TEST_PAGE, g.params.GRW_HSD_CURSOR), (1, 2))
+        self.assertEqual(len(g.sent), 0)
+
+    def jam_fixture(self):
+        from tests.test_native_panel_lua import NativePanelLuaTests
+        panel = NativePanelLuaTests()
+        def load_panel():
+            panel.lua.execute("""
+                local originalOpen, originalUdp = io.open, package.loaded.socket.udp
+                io.open=function(path,...)
+                    if path:find('mfd7.link',1,true) then
+                        return {read=function()return 55001,' '..string.rep('f',64)end,close=function()end}
+                    end
+                    return originalOpen(path,...)
+                end
+                panelEvents={}
+                log.write=function(_,_,msg)table.insert(panelEvents,msg)end
+                package.loaded.socket.udp=function()
+                    local u=originalUdp()
+                    function u:settimeout(t) assert(t==0); return true end
+                    function u:setsockname(ip,port) assert(ip=='127.0.0.1' and port==55001); return true end
+                    function u:receivefrom(n) return popRequest(),'127.0.0.1',55002 end
+                    function u:sendto(msg,addr,port) assert(addr=='127.0.0.1' and port==55002); pushReply(msg) end
+                    function u:close() closed=true end
+                    return u
+                end
+            """)
+            gp = panel.lua.globals()
+            gp.popRequest = lambda: self.outgoing.pop(0) if self.outgoing else None
+            gp.pushReply = self.replies.append
+            panel.lua.execute(patch.patch_panel(Path('dcs/Growler_NativePanel.lua').read_bytes()))
+        self.outgoing, self.replies = [], []
+        panel.load_hook = load_panel
+        panel.setUp()
+        self.panel = panel
+        self.g.pushRequest = self.outgoing.append
+        self.g.popReply = lambda: self.replies.pop(0) if self.replies else None
+        self.lua.execute("""
+            now=100
+            io.open=function()return {read=function()return 55001,' '..string.rep('f',64)end,close=function()end} end
+            package.loaded.socket={gettime=function()return now end,udp=function()return {
+                settimeout=function(_,t) assert(t==0); return true end,
+                setpeername=function(_,ip,port) assert(ip=='127.0.0.1' and port==55001); return true end,
+                send=function(_,msg)pushRequest(msg); return #msg end,
+                receive=function()return popReply()end,close=function()closed=true end}end}
+        """)
+        self.status=panel.jamming_status(commandContext="session1",unit="demo",slotId="1")
+        panel.update(status=self.status)
+        self.open_jam()
+        self.frames(6)
+        self.assertEqual(self.g.params.GRW_JAM_LINK, 1, panel.lua.eval("table.concat(panelEvents,'|')"))
+
+    def frames(self, count):
+        for _ in range(count):
+            self.g.now += .05
+            self.g.update()
+            self.panel.lua.globals().now = self.g.now
+            self.panel.lua.execute("hook.onSimulationFrame()")
+
+    def test_jam_hidden_native_panel_sends_once_and_waits_for_status(self):
+        self.jam_fixture()
+        p = self.g.params
+        self.assertEqual((p.GRW_JAM_1_1, p.GRW_JAM_1_7), (3, 42))
+        original = p.GRW_JAM_1_5
+        self.tap(3105)
+        self.tap(3105)
+        self.tap(3116)
+        self.tap(3103)
+        self.assertNotEqual(p.GRW_JAM_1_5, original)
+        self.tap(3116)
+        self.assertEqual((p.GRW_JAM_1_5, p.GRW_JAM_MSG), (original, 2))
+        self.outgoing.extend([self.outgoing[-1], self.outgoing[-1].replace('f'*64, '0'*64)])
+        self.frames(5)
+        self.tap(3116)
+        requests = [r for r in self.panel.requests if r.get('kind')=='set']
+        self.assertEqual([(r['action'],r['value'],r['command_context']) for r in requests],
+                         [('pod_power','P3:HIGH','session1')])
+        self.assertEqual(p.GRW_JAM_MSG, 2)
+        self.status['jammingPods'][0]['power']='HIGH'
+        self.panel.update(status=self.status)
+        self.frames(5)
+        self.assertEqual((p.GRW_JAM_1_5,p.GRW_JAM_MSG),(3,4))
+        self.panel.lua.execute('hook.onSimulationStop()')
+        self.assertTrue(self.panel.lua.globals().closed)
+        self.g.release()
+        self.assertTrue(self.g.closed)
+
+    def test_jam_context_change_rejects_stale_edit_and_loss_closes_connection(self):
+        self.jam_fixture()
+        self.tap(3116)
+        self.tap(3103)
+        self.tap(3116)
+        self.status['commandContext']='session2'
+        self.panel.update(status=self.status)
+        self.frames(4)
+        self.assertFalse(any(r.get('kind')=='set' for r in self.panel.requests))
+        self.assertEqual(self.g.params.GRW_JAM_MSG, 5)
+        for _ in range(35):
+            self.g.update()
+        self.assertTrue(self.g.closed)
+        self.assertEqual((self.g.params.GRW_JAM_LINK,self.g.params.GRW_JAM_1_1),(2,0))
+
+    def test_jam_lost_edit_never_retried_and_stale_status_never_applied(self):
+        self.jam_fixture()
+        self.tap(3116)
+        self.tap(3103)
+        self.tap(3116)
+        lost = self.outgoing.pop()
+        # Continue answering polls with the unchanged authoritative state.
+        for _ in range(7):
+            self.frames(10)
+            self.panel.update(status=self.status)
+        self.outgoing.append(lost)
+        self.frames(5)
+        self.assertEqual(self.g.params.GRW_JAM_MSG, 6)
+        self.assertFalse(any(r.get('kind') == 'set' for r in self.panel.requests))
+        self.assertIn('timeout - no retry', self.lua.eval("table.concat(events,'|')"))
+
+    def test_jam_transfer_lock_and_pilot_exit(self):
+        self.jam_fixture()
+        self.tap(3116)
+        self.tap(3103)
+        self.tap(3116)
+        self.panel.update(status=self.status, jet={'busy': True})
+        self.frames(5)
+        self.assertFalse(any(r.get('kind') == 'set' for r in self.panel.requests))
+        self.assertEqual(self.g.params.GRW_JAM_LINK, 2)
+        self.g.pb = 1
+        self.g.update()
+        self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 0)
+        self.assertFalse(any(self.g.hidden.values()))
+
     def test_display_gate(self):
         page = (patch.SOURCE / 'page.lua').read_text()
         for name in ['MDI_right', 'AMPCD', 'HUD', 'MDI_left']:
@@ -453,6 +613,19 @@ class ResolvedRouterTests(unittest.TestCase):
 
 
 class PatchTests(unittest.TestCase):
+    def test_panel_adapter_uses_existing_hook_and_rejects_duplicates(self):
+        panel = Path("dcs/Growler_NativePanel.lua").read_bytes()
+        for nl in (b"\n", b"\r\n"):
+            source = panel.replace(b"\r\n", b"\n").replace(b"\n", nl)
+            patched = patch.patch_panel(source)
+            LuaRuntime().compile(patched)
+            self.assertEqual(patched.count(b"DCS.setUserCallbacks(hook)"), 1)
+            self.assertEqual(patched.count(b"44324"), source.count(b"44324"))
+            with self.assertRaises(ValueError):
+                patch.patch_panel(patched)
+        with self.assertRaises(ValueError):
+            patch.patch_panel(b"-- unrelated client hook")
+
     @unittest.skipUnless(os.name == "nt", "Windows launcher")
     def test_auto_selects_client_and_blocks_active_dcs(self):
         project = Path(__file__).resolve().parents[1]
@@ -504,9 +677,15 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
 
     def test_round_trip(self):
         from unittest.mock import patch as override
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            client = root / "client"
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            profile = Path(tmp) / "DCS.test"
+            root = profile / "Mods/aircraft/CJS"
+            client = Path(tmp) / "client"
+            panel, link = profile / patch.PANEL, profile / patch.LINK
+            panel.parent.mkdir(parents=True)
+            link.parent.mkdir(parents=True)
+            panel_source = Path("dcs/Growler_NativePanel.lua").read_bytes()
+            panel.write_bytes(panel_source)
             loader = client / patch.LOADER
             loader.parent.mkdir(parents=True)
             loader.write_bytes(LOADER_FIXTURE)
@@ -548,6 +727,8 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
 
                 with override.object(patch, "replace", fail_loader_write), self.assertRaises(PermissionError):
                     patch.apply(root, "install", dcs_root=client)
+                self.assertEqual(panel.read_bytes(), panel_source)
+                self.assertFalse(link.exists())
                 self.assertFalse((root / patch.DEVICE).exists())
                 self.assertEqual(loader.read_bytes(), LOADER_FIXTURE)
                 (client / "bin/DCS_server.exe").touch()
@@ -555,7 +736,14 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                     patch.apply(root, "install", dcs_root=client)
                 (client / "bin/DCS_server.exe").unlink()
                 patch.apply(root, "check", dcs_root=client)
+                self.assertFalse(link.exists())
                 patch.apply(root, "install", dcs_root=client)
+                self.assertEqual(panel.read_bytes(), patch.patch_panel(panel_source))
+                self.assertRegex(link.read_text(), r"^\d{5} [0-9a-f]{64}\n$")
+                panel.write_bytes(panel.read_bytes() + b"-- modified")
+                with self.assertRaises(ValueError):
+                    patch.apply(root, "remove")
+                panel.write_bytes(patch.patch_panel(panel_source))
                 self.assertEqual(loader.read_bytes(), patch.patch_loader(LOADER_FIXTURE))
                 loader.write_bytes(LOADER_FIXTURE)
                 with self.assertRaisesRegex(ValueError, "Incomplete installation"):
@@ -604,9 +792,14 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 loader.write_bytes(patch.patch_loader(LOADER_FIXTURE))
                 patch.apply(root, 'remove')
                 self.assertEqual(loader.read_bytes(), LOADER_FIXTURE)
+                self.assertEqual(panel.read_bytes(), panel_source)
+                self.assertFalse(link.exists())
                 patch.apply(root, 'install', dcs_root=client)
                 loader.write_bytes(b'-- DCS repair')
+                panel.write_bytes(b'-- native panel reinstalled')
                 patch.apply(root, 'remove')
+                self.assertEqual(panel.read_bytes(), b'-- native panel reinstalled')
+                self.assertFalse(link.exists())
                 self.assertEqual(loader.read_bytes(), b'-- DCS repair')
                 self.assertFalse(device.exists())
                 for name, raw in data.items():

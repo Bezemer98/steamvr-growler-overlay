@@ -4,7 +4,7 @@ local function trace(message)
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
     if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
 end
-trace("device.load revision=6 period=0.05")
+trace("device.load revision=7 period=0.05")
 local enabled = get_param_handle("GRW_L_TEST_ENABLED")
 local page = get_param_handle("GRW_L_TEST_PAGE")
 local seconds = get_param_handle("GRW_L_TEST_SECONDS")
@@ -114,7 +114,219 @@ local function restoreBezel()
     end
 end
 
+-- JAM is a child of the left HSD. Rows are mode, band, power, role, return.
+-- Only this client-side UI talks to the panel. Never open a second relay session.
+local jam = {}
+local function jamParam(key) return get_param_handle("GRW_JAM_"..key) end
+local link,cell,feedback,editBox = jamParam("LINK"),jamParam("CELL"),jamParam("MSG"),jamParam("EDIT")
+local cards = {}
+for i=1,3 do
+    cards[i]={}
+    for j=1,9 do cards[i][j]=jamParam(i.."_"..j) end
+end
+local function jamDraw()
+    local at=cell:get()
+    for i,card in ipairs(cards) do
+        local p=jam.pods[i] or {}
+        for j,h in ipairs(card) do
+            local preview=jam.edit and j>=3 and j<=6 and (j-3)*3+i==at
+            h:set(preview and jam.edit or p[j] or 0)
+        end
+    end
+    editBox:set(jam.edit and at or 0)
+    feedback:set(jam.pending and 2 or jam.edit and 1 or jam.notice or
+        (at==13 and 7 or #jam.pods==0 and 8 or 0))
+end
+
+local function jamClose()
+    if jam.udp then pcall(function() jam.udp:close() end) end
+    jam={pods={}}
+    link:set(0)
+    cell:set(1)
+    jamDraw()
+end
+
+local function jamBack()
+    jamClose()
+    page:set(1)
+    cursor:set(2)
+    trace("jam return HSD")
+end
+
+local function jamOpenSocket()
+    -- Use only modules available in this DCS Lua environment.
+    jam.stage="read-link"
+    local path=LockOn_Options.script_path.."../../../../../Scripts/GrowlerNativePanel/mfd7.link"
+    local file=assert(io.open(path,"r"))
+    local port,key=file:read("*n","*l")
+    file:close()
+    jam.secret=assert(key:match("^ ([a-f0-9]+)$"))
+    assert(#jam.secret==64 and port>=49152 and port<=65535)
+    jam.stage="lua-socket"
+    local loaded,socket=pcall(require,"socket")
+    if not loaded then socket=require("socket.core") end
+    jam.stage="udp"
+    jam.now=assert(socket.gettime)
+    jam.udp=assert(socket.udp())
+    assert(jam.udp:settimeout(0))
+    assert(jam.udp:setpeername("127.0.0.1",port))
+    jam.stage="ready"
+end
+
+local function jamTest()
+    jamClose()
+    link:set(3)
+    jam.pods={{3,3,1,3,2,1,18,1,2},{6,1,1,2,1,1,32,0,2},{9,2,2,4,2,2,12,1,1}}
+    jamDraw()
+    trace("jam TEST local only - reopen to check link")
+end
+
+local function jamOpen()
+    jamClose()
+    page:set(2)
+    jam.opened=ticks
+    local ok=pcall(jamOpenSocket)
+    trace("jam open socket="..tostring(ok).." stage="..tostring(jam.stage)..
+        " require="..type(require).." io="..type(io))
+    if not ok then jamTest() end
+end
+
+local function jamSend(at,opt)
+    local stamp=math.max(math.floor(jam.now()*1000),(jam.sent or 0)+1)
+    local msg=string.format("M7 %s %.0f %.0f %d %d %d",jam.secret,stamp,jam.version or 0,
+        at and (at-1)%3+1 or 0,at and math.floor((at-1)/3)+1 or 0,opt or 0)
+    jam.sent=stamp
+    return jam.udp:send(msg) and stamp
+end
+
+local function jamRead(raw)
+    if #raw>=512 then return end
+    local key,stamp,rev,status,data=raw:match("^J7 (%x+) (%d+) (%d+) (%u+) ([%d,;]*)$")
+    stamp,rev=tonumber(stamp),tonumber(rev)
+    if key~=jam.secret or not stamp or not rev or stamp<=(jam.last or 0) or stamp>jam.sent
+        or math.abs(jam.now()*1000-stamp)>1000 then return end
+    local pods={}
+    for s in data:gmatch("[^;]+") do
+        if #pods>=3 or not s:match("^%d%d?,[0-3],[0-2],[0-5],[0-3],[0-2],%d%d?%d?,%d,%d$") then return end
+        local p={}
+        for value in s:gmatch("%d+") do p[#p+1]=tonumber(value) end
+        pods[#pods+1]=p
+    end
+    jam.last=stamp
+    if status=="WAIT" then
+        if not jam.wait then trace("jam panel replied WAIT"); jam.wait=true end
+        if jam.live then jamClose(); link:set(2); trace("jam unavailable - reopen") end
+        return
+    end
+    if status~="LIVE" and status~="SENT" and status~="REJECT" then return end
+    if not jam.live then trace("jam LIVE pods="..#pods) end
+    link:set(1)
+    jam.live=true
+    jam.fresh=ticks
+    if jam.version~=rev then
+        jam.edit=nil
+        if jam.version then jam.notice=nil end
+    end
+    jam.version=rev
+    jam.pods=pods
+    local pending=jam.pending
+    if pending and stamp>=pending.stamp then
+        local p=pods[pending.col]
+        if status=="REJECT" or not p or p[1]~=pending.id then
+            jam.pending=nil
+            jam.notice=5
+            trace("jam edit rejected or pod changed")
+        elseif p[pending.field]==pending.value then
+            jam.pending=nil
+            jam.notice=4
+            trace("jam edit confirmed by panel")
+        end
+    end
+    jamDraw()
+end
+
+local function jamUpdate()
+    if not jam.udp then return end
+    if not jam.live and ticks-jam.opened>=30 then
+        if not jam.wait then trace("jam panel no reply") end
+        jamTest()
+        return
+    end
+    if jam.live and ticks-jam.fresh>=30 then
+        jamClose()
+        link:set(2)
+        trace("jam stale - reopen")
+        return
+    end
+    for _=1,4 do
+        local raw=jam.udp:receive(512)
+        if not raw then break end
+        jamRead(raw)
+        if not jam.udp then return end
+    end
+    if jam.pending and ticks-jam.pending.tick>=60 then
+        jam.pending=nil
+        jam.notice=6
+        jamDraw()
+        trace("jam timeout - no retry")
+    end
+    if ticks%4==0 then jamSend() end
+end
+
+local bandChoices={{1,2},{3,4,5},{2,3,4}}
+local function jamChoices(p,row)
+    if not p or p[2]==0 or p[row+2]==0 then return end
+    if row==1 and p[6]==1 then return {1,2} end
+    if row==2 then return bandChoices[p[2]] end
+    if row==3 and p[3]==1 then return {1,2,3} end
+    if row==4 and p[3]==2 then return {1,2} end
+end
+
+local function jamInput(command,source)
+    local at=cell:get()
+    local col,row=(at-1)%3+1,math.floor((at-1)/3)+1
+    local p=jam.pods[col]
+    jam.notice=nil
+    if command==3005 or (at==13 and command==3004) then
+        if jam.edit then jam.edit=nil else jamBack(); return end
+    elseif jam.edit then
+        if command==3004 then
+            local value=jam.edit
+            jam.edit=nil
+            if value~=p[row+2] then
+                if link:get()==3 then
+                    p[row+2]=value
+                    jam.notice=4
+                elseif jam.live and ticks-jam.fresh<20 then
+                    local ok,stamp=pcall(jamSend,at,value)
+                    if ok and stamp then
+                        jam.pending={col=col,field=row+2,id=p[1],value=value,stamp=stamp,tick=ticks}
+                        trace("jam edit sent once col="..col.." row="..row)
+                    else jam.notice=5 end
+                else jam.notice=5 end
+            end
+        elseif command==3006 or command==3007 then
+            local choices=jamChoices(p,row) or {}
+            for i,v in ipairs(choices) do
+                if v==jam.edit then jam.edit=choices[(i-1+(command==3007 and 1 or -1))%#choices+1]; break end
+            end
+        else jam.edit=nil end
+    elseif command==3004 then
+        if not jam.pending and jamChoices(p,row) then jam.edit=p[row+2] else jam.notice=3 end
+    elseif command==3003 then cell:set(at%13+1)
+    elseif command==3006 and col>1 then cell:set(at-1)
+    elseif command==3007 and col<3 and at<13 then cell:set(at+1)
+    elseif command==3008 and row>1 then cell:set(at==13 and (jam.lastCell or 10) or at-3)
+    elseif command==3009 and row<5 then
+        if row==4 then jam.lastCell=at; cell:set(13) else cell:set(at+3) end
+    end
+    jamDraw()
+    trace("jam input method="..source.." action="..names[command-3001].." cell="..cell:get()..
+        " link="..link:get().." edit="..tostring(jam.edit).." msg="..feedback:get())
+end
+
 local function reset()
+    jamClose()
     restoreBezel()
     isolated:set(0)
     visible, ticks, misses = false, 0, 0
@@ -172,7 +384,8 @@ local function checkTac(method, quiet)
         local ok, text = pcall(list_indication, id)
         if not ok then result = "read_failed"
         elseif type(text) ~= "string" or text == "" then result = "empty"
-        elseif text:find("GRW_LEFT_TAC", 1, true) or text:find("GRW_HSD_READY", 1, true) then result = "marker_found"
+        elseif text:find("GRW_LEFT_TAC", 1, true) or text:find("GRW_HSD_READY", 1, true)
+            or text:find("GRW_JAM_READY", 1, true) then result = "marker_found"
         else result = "marker_absent" end
     end
     if not quiet then
@@ -197,6 +410,10 @@ end
 local function interact(command, source)
     local pos = cursor:get()
     local x, y = (pos-1)%3, math.floor((pos-1)/3)
+    if page:get()==2 and command~=3002 then
+        if focus:get()==1 or command==3005 then jamInput(command,source) end
+        return
+    end
     if command == 3005 then
         if picked:get() ~= 0 then picked:set(0) else toggle("back") end
     elseif command == 3002 then
@@ -206,6 +423,7 @@ local function interact(command, source)
         trace("input ignored focus=0 method=" .. source .. " action=" .. names[command-3001])
         return
     elseif command == 3003 then cursor:set(pos%9+1)
+    elseif command == 3004 and pos==2 then jamOpen()
     elseif command == 3004 then picked:set(pos)
     elseif command == 3006 and x > 0 then cursor:set(pos-1)
     elseif command == 3007 and x < 2 then cursor:set(pos+1)
@@ -314,6 +532,11 @@ function update()
                 reset()
                 return
             end
+        end
+        if page:get()==2 and not pcall(jamUpdate) then
+            jamClose()
+            link:set(2)
+            trace("jam link error - reopen")
         end
         if ticks % 20 == 0 then seconds:set(math.floor(ticks / 20) % 1000) end
         if ticks == 20 or ticks % 1200 == 0 then

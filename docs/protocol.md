@@ -138,6 +138,26 @@ Slot changes invalidate command context and outstanding mission replies.
 The local relay continues to use authenticated loopback UDP on 44324.
 Session SET exposes the native panel's action set and the waypoint snapshot.
 
+The optional [revision 7 JAM page](MFD-TEST.md) uses a separate local Lua
+exchange inside the pilot client. The installed native panel remains the
+only peer of the Python relay. No mission, server or session format changes.
+The installer creates a separate random port and 256-bit bearer credential
+in `Scripts/GrowlerNativePanel/mfd7.link`. Keep this file local. Both Lua
+endpoints use nonblocking UDP on IPv4 loopback and read up to four packets
+per update. Only the open JAM page polls, every four 50 ms cockpit ticks.
+
+- `M7 key stamp version column row option` is under 256 bytes. Zero indices
+  request status. The panel checks the key, monotonic millisecond timestamp
+  within 750 ms, current view version, slot context and existing UI checks.
+  Edits are limited to the four pod card fields. The panel consumes the
+  version before dispatch. The page never retries an edit.
+- `J7 key stamp version result cards` is under 512 bytes. The echoed stamp
+  must advance and be within one second. Cards contain only numeric UI
+  values for up to three pods. They omit contacts and pilot identifiers.
+  An acknowledgement is provisional until the panel reports the new value.
+  A missing live reply for 30 cockpit ticks clears the cards and closes the
+  connection. The isolated test view cannot submit requests.
+
 The relay sends the outstanding operation in a key-authenticated UDP poll
 reply with a single-use local ticket. The native hook dispatches a ticket
 once, then includes its RPC reply in subsequent polls until another operation

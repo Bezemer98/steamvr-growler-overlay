@@ -565,50 +565,62 @@ def render_mfd_probe(output):
             table.insert(items,{value=value,size=size,align=align,pos=pos,parent=parent})
         end
         function addStrokeTextParam(n,v,s,a,p,parent,c,h,f)
-            addStrokeText(n,string.format(f[1],12),s,a,p,parent)
+            table.insert(items,{fmt=f[1],param=h[1],size=s,align=a,pos=p,parent=parent})
         end
         function addStrokeCircle(n,r,p,parent)
             table.insert(items,{radius=r,pos=p,parent=parent})
         end
     """)
     lua.execute((Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text())
-    image = QImage(1080, 592, QImage.Format_RGB32)
-    image.fill(QColor('#111921'))
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.Antialiasing)
-    for i, label in enumerate(['HSD  /  WAITING FOR FOCUS', 'HSD  /  CURSOR 06   SELECTED 05']):
-        left = 24 + 532*i
-        painter.fillRect(left, 58, 500, 500, QColor('#030b08'))
-        painter.setPen(QColor('#cddde4'))
-        painter.setFont(QFont('Consolas', 12))
-        painter.drawText(left, 37, label)
-        painter.setPen(QColor('#6aff89'))
-        params = dict(GRW_L_TEST_ENABLED=1, GRW_L_TEST_PAGE=1, GRW_HSD_FOCUS=i,
-                      GRW_HSD_CURSOR=6, GRW_HSD_PICK=5*i, GRW_HSD_BEZEL=i)
-        for item in lua.globals()['items'].values():
-            parent = item.parent
-            while parent:
-                gate = lua.globals().gates[parent]
-                if not gate.low < params[gate.param] < gate.high:
-                    break
-                parent = gate.parent
-            if parent:
-                continue
-            x, y = left+250+item.pos[1]/2, 308-item.pos[2]/2
-            if item.width:
-                painter.drawRect(round(x-item.width/4), round(y-item.height/4),
-                                 round(item.width/2), round(item.height/2))
-            elif item.radius:
-                painter.drawEllipse(QPointF(x,y), item.radius/2, item.radius/2)
-            else:
-                font = QFont('Consolas')
-                font.setPixelSize(round(item.size*.65))
-                painter.setFont(font)
-                if item.align == 'CenterCenter':
-                    x -= painter.fontMetrics().horizontalAdvance(item.value)/2
-                painter.drawText(QPointF(x,y+item.size*.2), item.value)
-    painter.end()
-    assert image.save(str(output/'mfd-test.png'))
+    for jam, filename, labels in (
+            (False, 'mfd-test.png', ('HSD  /  WAITING FOR FOCUS', 'HSD  /  CURSOR 06   SELECTED 05')),
+            (True, 'mfd-jam.png', ('JAM  /  BROWSE', 'JAM  /  EDIT PREVIEW'))):
+        image = QImage(1080, 592, QImage.Format_RGB32)
+        image.fill(QColor('#111921'))
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for i, label in enumerate(labels):
+            left = 24 + 532*i
+            painter.fillRect(left, 58, 500, 500, QColor('#030b08'))
+            painter.setPen(QColor('#cddde4'))
+            painter.setFont(QFont('Consolas', 12))
+            painter.drawText(left, 37, label)
+            painter.setPen(QColor('#6aff89'))
+            params = dict(GRW_L_TEST_ENABLED=1, GRW_L_TEST_PAGE=1, GRW_HSD_FOCUS=i,
+                          GRW_HSD_CURSOR=6, GRW_HSD_PICK=5*i, GRW_HSD_BEZEL=i)
+            if jam:
+                params.update(GRW_L_TEST_PAGE=2, GRW_HSD_FOCUS=1, GRW_HSD_BEZEL=1,
+                              GRW_JAM_LINK=3, GRW_JAM_MSG=i, GRW_JAM_CELL=4, GRW_JAM_EDIT=i*4)
+                for col, pod in enumerate(((3,3,1,3+i,2,1,18,1,2), (6,1,1,2,1,1,32,0,2),
+                                           (9,2,2,4,2,2,12,1,1)), 1):
+                    for key, value in enumerate(pod, 1):
+                        params[f'GRW_JAM_{col}_{key}'] = value
+            params['GRW_L_TEST_SECONDS'] = 12
+            for item in lua.globals()['items'].values():
+                parent = item.parent
+                while parent:
+                    gate = lua.globals().gates[parent]
+                    if not gate.low < params.get(gate.param, 0) < gate.high:
+                        break
+                    parent = gate.parent
+                if parent:
+                    continue
+                x, y = left+250+item.pos[1]/2, 308-item.pos[2]/2
+                if item.width:
+                    painter.drawRect(round(x-item.width/4), round(y-item.height/4),
+                                     round(item.width/2), round(item.height/2))
+                elif item.radius:
+                    painter.drawEllipse(QPointF(x,y), item.radius/2, item.radius/2)
+                else:
+                    font = QFont('Consolas')
+                    font.setPixelSize(round(item.size*.65))
+                    painter.setFont(font)
+                    value = (item.fmt % params[item.param]) if item.fmt else item.value
+                    if item.align == 'CenterCenter':
+                        x -= painter.fontMetrics().horizontalAdvance(value)/2
+                    painter.drawText(QPointF(x,y+item.size*.2), value)
+        painter.end()
+        assert image.save(str(output/filename))
 
 
 def render_hsd_demo(output):
