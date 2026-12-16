@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-import tempfile
+import uuid
 
 SOURCE = Path(__file__).resolve().parents[1] / "dcs/mfd"
 SCRIPTS = "Cockpit/Scripts/"
@@ -125,10 +125,12 @@ def replace(path, data):
     if data is None:
         path.unlink()
         return
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        staged = Path(tmp.name)
-        tmp.write(data)
+    # Windows tempfile can retry an access denial as a filename collision.
+    staged = path.with_name(f".growler-{uuid.uuid4().hex}.tmp")
+    tmp = staged.open("xb")
     try:
+        with tmp:
+            tmp.write(data)
         staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)
@@ -200,6 +202,16 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         original[LOADER], changes[LOADER] = data, updated
         if installed:
             current[LOADER] = loader.read_bytes()
+            if not restoring and current[LOADER] == data and all(
+                    current[n] == changes[n] for n in files if n != LOADER):
+                report("Verified interrupted installation. Only the original client loader remains.")
+                if mode == "check":
+                    raise ValueError("Incomplete installation. Run install with DCS client write access.")
+                replace(loader, updated)
+                if loader.read_bytes() != updated:
+                    raise OSError("Loader verification failed. Preserve the backup.")
+                report(f"install verified {LOADER}")
+                return
             if restoring and b"growlerResolvedInput" not in current[LOADER]:
                 # DCS repair/update already removed the hook. Never roll back that update.
                 report("HSD hook absent. Preserving the current DCS loader.")
@@ -218,6 +230,10 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     else:
         if mode == "check":
             return
+        report(f"Checking write access to {loader.parent}")
+        probe = loader.with_name(f".growler-{uuid.uuid4().hex}.tmp")
+        probe.open("xb").close()
+        probe.unlink()
         backup.mkdir()
         try:
             for name, path in saved.items():
@@ -240,12 +256,13 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             path = files[name]
             if (path.read_bytes() if path.exists() else None) != before[name]:
                 raise OSError(f"File changed during {mode}: {name}")
+            report(f"{mode} writing {path}")
             replace(path, after[name])
             done.append(name)
             if (path.read_bytes() if path.exists() else None) != after[name]:
                 raise OSError(f"Write verification failed: {name}")
             report(f"{mode} verified {name}")
-    except OSError:
+    except (OSError, KeyboardInterrupt):
         report(f"rollback {len(done)} file(s)")
         for name in reversed(done):
             replace(files[name], before[name])

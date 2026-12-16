@@ -465,6 +465,14 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 patch.apply(root, "check", dcs_root=client)
                 patch.apply(root, "install", dcs_root=client)
                 self.assertEqual(loader.read_bytes(), patch.patch_loader(LOADER_FIXTURE))
+                loader.write_bytes(LOADER_FIXTURE)
+                with self.assertRaisesRegex(ValueError, "Incomplete installation"):
+                    patch.apply(root, "check")
+                with override.object(patch, "replace", fail_loader_write), self.assertRaises(PermissionError):
+                    patch.apply(root, "install")
+                self.assertEqual(loader.read_bytes(), LOADER_FIXTURE)
+                patch.apply(root, "install")
+                self.assertEqual(loader.read_bytes(), patch.patch_loader(LOADER_FIXTURE))
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
                 for kind, count in (("joystick", 2), ("keyboard", 0)):
