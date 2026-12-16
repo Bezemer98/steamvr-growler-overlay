@@ -2,6 +2,8 @@
 
 **Feasibility study · 14 December 2026 · runtime revision `dbbe396fee82` · includes PoBIT F-16V 3.1 comparison**
 
+**16 December update.** [The revision 4 client test and routing comparison](evidence/2026-12-16-mfd-routing.md) supersede the input assumptions below. TAC rendering works. Preserve stock binding identities and verify input delivery and native display ownership independently before expanding the page set.
+
 The supplied CJS Player Module has enough Lua display code to justify a prototype. Aim for five separately selectable Growler pages inside the existing TAC menu on the left DDI, right DDI and center AMPCD. Start with **HSD on the left DDI**. Keep the native panel available on Ctrl+Shift+J until the cockpit covers every workflow.
 
 **Revised recommendation.** Route selected bezel inputs through an EA-18G Lua device. Give each press and release to one recipient, either the Growler page or the original Hornet display. Use the existing TAC format to host the five pages. First prove that the correct display can be identified and that stock buttons still work outside TAC. The supplied files do not establish support for five additional compiled Hornet formats.

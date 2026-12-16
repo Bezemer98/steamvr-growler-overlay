@@ -1,6 +1,6 @@
 # EA-18G left DDI test
 
-Revision 4 is an experimental EA-18G input router for the left TAC grid. SCS Left activates the local HSD cursor. This does not establish native aircraft SOI. The underlying TAC page and some common symbols remain loaded. Keep this build in a test installation until the original controls have been checked outside the grid.
+**Revision 4 failed the client focus test.** SCS Left did not activate the HSD cursor and the mouse lock missed PB20. See the [log analysis and F-16 routing comparison](evidence/2026-12-16-mfd-routing.md). The steps below describe expected behavior for diagnosis. The underlying TAC page remains loaded and the grid has local focus only.
 
 ![Generated examples of a partial bezel lock with focus off and a successful lock with focus on](../screenshots/mfd/mfd-test.png)
 
