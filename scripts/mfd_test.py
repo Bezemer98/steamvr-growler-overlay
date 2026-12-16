@@ -3,7 +3,6 @@ import argparse
 import hashlib
 import json
 import re
-import secrets
 from pathlib import Path
 import uuid
 
@@ -37,12 +36,6 @@ REVISION_5 = {
     DEVICE: "18467e0d524f96a2e62d45229c81d865ad716c3f07507449aa4991049654650f",
 }
 R5_HELPER = "8da69c6b14d56311b50bc957391013485c5a9851d6d4cda4342c0361d073d120"
-REVISION_6 = {
-    MENU: "78ebb7c88e5fcee744c7d18326461d804460a39ce457fa564352e85dd71598a3",
-    DEVICE: "02307e9d6cc69b831c46a5e1453a0b40b51c5031bed19900ad96bd86c935031c",
-}
-PANEL = "Scripts/Hooks/Growler_NativePanel.lua"
-LINK = "Scripts/GrowlerNativePanel/mfd7.link"
 ROUTE_DEFS = {
     SCRIPTS + "command_defs.lua": "9d6b1dd53224e64dc4f6ec1da726687bae5e755b7497a21ef3209dee5b1be0c5",
     SCRIPTS + "clickabledata.lua": "1233c73254b60151bef87f9074906b231944cb83e656b1fdad4c9fe1367203e7",
@@ -58,7 +51,7 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=7):
+def patched(original, *, revision=6):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
@@ -82,8 +75,7 @@ def patched(original, *, revision=7):
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
             commands = []
-            # Revision 7 uses the unchanged revision 6 input layer.
-            flag = f"growler_hsd_rev={min(6, revision)}, " if revision >= 5 else ""
+            flag = f"growler_hsd_rev={revision}, " if revision >= 5 else ""
             labels = KEYS if revision >= 3 else KEYS[:1]
             for code, label in enumerate(labels, 3001):
                 commands.append(
@@ -97,19 +89,6 @@ def patched(original, *, revision=7):
                         f'{flag}category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, action={code}}}\n')
             out[path] = head + "".join(commands).encode() + marker + tail
     return out
-
-
-def patch_panel(data):
-    """Keep the installed panel and add an adapter inside its existing Lua scope."""
-    anchor = b"  DCS.setUserCallbacks(hook)"
-    required = (anchor, b"local function command(action, value)", b"function jamming.editable()",
-                b"function jamming.allowed(pod,action,value)", b"function hook.onSimulationFrame()",
-                b"function hook.onSimulationStop()", b"state.commandContext", b"state.jammingPods")
-    if b"mfd7.link" in data or data.count(anchor) != 1 or not all(item in data for item in required):
-        raise ValueError("Incompatible or previously patched Growler native panel. Preserve the backup.")
-    nl = b"\r\n" if b"\r\n" in data else b"\n"
-    adapter = (SOURCE / "jam_panel.lua").read_bytes().replace(b"\r\n", b"\n")
-    return data.replace(anchor, adapter.replace(b"\n", nl) + nl + anchor)
 
 
 def patch_loader(data, *, old_loader=None):
@@ -193,7 +172,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         if actual != digest:
             raise ValueError(f"Unsupported version or modified file: {name}")
         original[name] = data
-    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4, REVISION_5, REVISION_6)
+    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4, REVISION_5)
     legacy = None
     if installed:
         current = {name: path.read_bytes() for name, path in files.items()}
@@ -201,7 +180,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
                 legacy = number
                 break
-    changes = patched(original, revision=legacy or 7)
+    changes = patched(original, revision=legacy or 6)
     record = backup / "dcs-loader.json"
     if legacy:
         if not restoring:
@@ -238,43 +217,6 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         prior = current[LOADER] if legacy == 5 and b"growlerResolvedInput" in current[LOADER] else None
         updated = patch_loader(data, old_loader=prior)
         report(f"resolved input hook r{legacy or 6} sha256={hashlib.sha256(updated).hexdigest()}")
-        if not installed:
-            info = {"dcs": str(loader.parents[2]), "sha256": digest}
-
-        # Only attach to a panel in the Player Module's own Saved Games profile.
-        profile = root.parent.parent.parent
-        panel, link = profile / PANEL, profile / LINK
-        local_mod = root.parent.name.lower() == "aircraft" and root.parent.parent.name.lower() == "mods"
-        use_panel = "panel_sha256" in info if installed else (
-            local_mod and profile != loader.parents[2] and panel.is_file() and link.parent.is_dir())
-        if not legacy and use_panel:
-            if not local_mod or any(p.resolve() != p for p in (panel, link)):
-                raise ValueError("Unexpected panel path")
-            saved[PANEL] = backup / "NativePanel.lua.bak"
-            original[PANEL] = (saved[PANEL] if installed else panel).read_bytes()
-            original[LINK] = None
-            panel_digest = hashlib.sha256(original[PANEL]).hexdigest()
-            if installed:
-                current[PANEL] = panel.read_bytes()
-                current[LINK] = link.read_bytes()
-                if (panel_digest != info["panel_sha256"] or
-                        hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256")):
-                    raise ValueError("Panel backup or MFD link changed. Preserve the backup.")
-                changes[LINK] = current[LINK]
-            else:
-                if link.exists():
-                    raise ValueError("MFD link already exists. Preserve the existing installation.")
-                changes[LINK] = f"{49152 + secrets.randbelow(16384)} {secrets.token_hex(32)}\n".encode()
-                info.update(panel_sha256=panel_digest, link_sha256=hashlib.sha256(changes[LINK]).hexdigest())
-            files[LINK] = link
-            if installed and restoring and b"mfd7.link" not in current[PANEL]:
-                report("Panel already replaced. Preserving the current native panel.")
-            else:
-                changes[PANEL] = patch_panel(original[PANEL])
-                files[PANEL] = panel
-                report(f"JAM bridge using existing client hook: {panel}")
-        elif not legacy:
-            report("No adjacent native panel. JAM available in local TEST only.")
         files[LOADER] = loader
         original[LOADER], changes[LOADER] = data, updated
         if installed:
@@ -292,6 +234,8 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 # DCS repair/update already removed the hook. Never roll back that update.
                 report("HSD hook absent. Preserving the current DCS loader.")
                 del files[LOADER], original[LOADER], changes[LOADER]
+        else:
+            info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
     if installed:
         for name in files:

@@ -112,15 +112,14 @@ function Invoke-MfdSetup {
         Write-Host "DCS client: $DcsRoot"
         $extra = @('--dcs-root', $DcsRoot)
     }
-    Write-Host 'Revision 7 uses the client input loader and links JAM to the existing native panel if present.'
+    Write-Host 'Revision 6 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
     if ($Mode -eq 'install') {
-        Write-Host 'Keep the backup for removal. LIVE edits go through the panel. TEST edits stay local.'
+        Write-Host 'HSD only: matching VPC throttle layouts can test unused buttons 19, 13 and X/Y axes.'
     }
     & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player @extra | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
     if ($Mode -eq 'install') {
         Write-Host 'Use existing EA-18G bindings. Open left TAC, press PB2, then SCS Left. Look for GrowlerMFD in dcs.log.'
-        Write-Host 'From 05 slew up to JAM and press TDC. Check LIVE or TEST before editing.'
         Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
     }
 }

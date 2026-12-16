@@ -7,8 +7,7 @@ panel uses the DCS cursor and opens with **Ctrl+Shift+J**.
 ## Install
 
 The optional EA-18G cockpit test changes the CJS Player Module and the
-shared DCS client input loader. It links the JAM page to the existing native
-panel hook in the same profile when available. Close DCS, remove any earlier test with
+shared DCS client input loader. Close DCS, remove any earlier test with
 **uninstall-mfd.bat**, then run **autoinstall-mfd.bat**.
 See [MFD testing and rollback](docs/MFD-TEST.md).
 
