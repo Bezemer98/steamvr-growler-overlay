@@ -112,7 +112,10 @@ function Invoke-MfdSetup {
         Write-Host "DCS client: $DcsRoot"
         $extra = @('--dcs-root', $DcsRoot)
     }
-    Write-Host 'Revision 5 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
+    Write-Host 'Revision 6 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
+    if ($Mode -eq 'install') {
+        Write-Host 'HSD only: matching VPC throttle layouts can test unused buttons 19, 13 and X/Y axes.'
+    }
     & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player @extra | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
     if ($Mode -eq 'install') {

@@ -37,4 +37,4 @@ label("GRW_HINT","BOX CURSOR    RING SELECT",0,-310,gate("GRW_LOCKED",plot,"GRW_
 label("GRW_WARN","BEZEL MAY STILL BE ACTIVE",0,-310,gate("GRW_UNLOCKED",plot,"GRW_HSD_BEZEL",0))
 addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_120, "CenterCenter", {0,-367}, plot,
     {{"text_using_parameter",0,0}}, {"GRW_L_TEST_SECONDS"}, {"TEST   %03.0f S"})
-trace("page.ready left TAC elements registered revision=5")
+trace("page.ready left TAC elements registered revision=6")

@@ -4,7 +4,7 @@ local function trace(message)
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
     if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
 end
-trace("device.load revision=5 period=0.05")
+trace("device.load revision=6 period=0.05")
 local enabled = get_param_handle("GRW_L_TEST_ENABLED")
 local page = get_param_handle("GRW_L_TEST_PAGE")
 local seconds = get_param_handle("GRW_L_TEST_SECONDS")
@@ -43,6 +43,7 @@ end
 local warned, samples = {}, {}
 local received = 0
 local routedNames = {"SCS-left","TDC-left","TDC-right","TDC-up","TDC-down","TDC-depress","TDC-X","TDC-Y"}
+local probeNames = {[3111]="probe-SCS-left",[3116]="probe-TDC-depress",[3117]="probe-TDC-X",[3118]="probe-TDC-Y"}
 
 -- Never log identifiers, raw display contents or a stream of centered axis events.
 local function recordInput(code,value)
@@ -53,7 +54,7 @@ local function recordInput(code,value)
         samples[code] = sample
     end
     sample.count = sample.count+1
-    local axis = code==3107 or code==3108 or code==3010 or code==3011
+    local axis = code==3107 or code==3108 or code==3010 or code==3011 or code==3117 or code==3118
     local state = value
     if axis then
         if math.abs(value)<0.18 then state=0
@@ -62,7 +63,7 @@ local function recordInput(code,value)
     end
     if sample.state ~= state then
         sample.state = state
-        local name = routedNames[code-3100] or names[code-3001] or
+        local name = probeNames[code] or routedNames[code-3100] or names[code-3001] or
             ({[3001]="toggle",[3010]="axisX",[3011]="axisY"})[code] or "unknown"
         trace("rx code="..code.." action="..name.." value="..string.format("%.3f",value)..
             " count="..sample.count.." page="..page:get().." focus="..focus:get())
@@ -217,8 +218,13 @@ end
 -- Capture only while the grid is open. Do not send a release to a
 -- different device if a button is held across an HSD transition.
 local translated = {[3102]=3006,[3103]=3007,[3104]=3008,[3105]=3009,
-                    [3106]=3004,[3107]=3010,[3108]=3011}
+                    [3106]=3004,[3107]=3010,[3108]=3011,
+                    [3116]=3004,[3117]=3010,[3118]=3011}
 local function routeInput(code,value)
+    if code == 3117 or code == 3118 then
+        if visible then return translated[code] end
+        return
+    end
     if code == 3107 or code == 3108 then
         if visible then return translated[code] end
         axisHeld[code] = value ~= 0 or nil
@@ -234,16 +240,21 @@ local function routeInput(code,value)
     end
     if owners[code] then return end
     if not visible then
+        if probeNames[code] then
+            owners[code]="ignored"
+            return
+        end
         owners[code]="native"
         forward(code,value)
         return
     end
     owners[code]="hsd"
-    if code == 3101 then
-        if checkTac("SCS-left") then
+    if code == 3101 or code == 3111 then
+        local method = probeNames[code] or "SCS-left"
+        if checkTac(method) then
             if focus:get() == 0 then axes = {0,0} end
             focus:set(1)
-            trace("input method=SCS-left HSD focus=1 cursor="..cursor:get())
+            trace("input method="..method.." HSD focus=1 cursor="..cursor:get())
         end
     else
         return translated[code]
@@ -254,7 +265,7 @@ function SetCommand(command, value)
     if not active or type(value) ~= "number" then return end
     if value ~= value then return end
     recordInput(command,value)
-    local routed = original[command] ~= nil
+    local routed = original[command] ~= nil or probeNames[command] ~= nil
     if routed then
         command = routeInput(command,value)
         if not command then return end

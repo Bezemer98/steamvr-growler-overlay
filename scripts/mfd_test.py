@@ -31,6 +31,11 @@ REVISION_4 = {
     "Input/EA-18G/joystick/default.lua": "3a9ee4d4235441957797a5557fa078e44e890f8e7ac7b8db03aa9014b2e2ad12",
     "Input/EA-18G/keyboard/default.lua": "8798a04d12fd5c66b4355c57121089c6d2b47a19a2e7a50dc7ffc64283268c3b",
 }
+REVISION_5 = {
+    MENU: "2533054bd42c4a32d3cff76697cf60692c458fcb425d511cc5c67eb0ea3037df",
+    DEVICE: "18467e0d524f96a2e62d45229c81d865ad716c3f07507449aa4991049654650f",
+}
+R5_HELPER = "8da69c6b14d56311b50bc957391013485c5a9851d6d4cda4342c0361d073d120"
 ROUTE_DEFS = {
     SCRIPTS + "command_defs.lua": "9d6b1dd53224e64dc4f6ec1da726687bae5e755b7497a21ef3209dee5b1be0c5",
     SCRIPTS + "clickabledata.lua": "1233c73254b60151bef87f9074906b231944cb83e656b1fdad4c9fe1367203e7",
@@ -46,7 +51,7 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=5):
+def patched(original, *, revision=6):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
@@ -70,7 +75,7 @@ def patched(original, *, revision=5):
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
             commands = []
-            flag = "growler_hsd_rev=5, " if revision == 5 else ""
+            flag = f"growler_hsd_rev={revision}, " if revision >= 5 else ""
             labels = KEYS if revision >= 3 else KEYS[:1]
             for code, label in enumerate(labels, 3001):
                 commands.append(
@@ -86,11 +91,21 @@ def patched(original, *, revision=5):
     return out
 
 
-def patch_loader(data):
+def patch_loader(data, *, old_loader=None):
     """Add local Lua only at the two resolved-profile boundaries. Preserve other mods."""
     if b"growlerResolvedInput" in data or b"\0" in data:
         raise ValueError("Existing HSD hook or unsupported DCS input loader")
-    helper = (SOURCE / "resolved_input.lua").read_bytes().replace(b"\r\n", b"\n")
+    if old_loader is None:
+        helper = (SOURCE / "resolved_input.lua").read_bytes().replace(b"\r\n", b"\n")
+        args = b", profileName, modifiers"
+    else:
+        # Reconstruct the exact r5 patch against its backup, including other mods.
+        start = old_loader.find(b"-- GrowlerMFD resolved input r5.")
+        end = old_loader.find(b"local function addKeyCommands(", start)
+        helper = old_loader[start:end].replace(b"\r\n", b"\n").strip()
+        if start < 0 or end < 0 or hashlib.sha256(helper).hexdigest() != R5_HELPER:
+            raise ValueError("Unrecognized revision 5 loader. Preserve the backup.")
+        args = b""
     for kind, var, title in ((b"keys", b"keyCommands", b"Key"), (b"axes", b"axisCommands", b"Axis")):
         signature = rb"(?m)^local function add" + title + rb"Commands\(profileName, layerName, modifiers\)[ \t]*\r?\n"
         getter = rb"[ \t]+local " + var + rb"[ \t]*=[ \t]*InputData\.getProfile" + title + rb"Commands\(profileName\)[ \t]*\r?\n"
@@ -101,7 +116,7 @@ def patch_loader(data):
         match = matches[0]
         nl = b"\r\n" if match[0].endswith(b"\r\n") else b"\n"
         prefix = helper.rstrip().replace(b"\n", nl) + nl + nl if kind == b"keys" else b""
-        call = b'    ' + var + b' = growlerResolvedInput(layerName, "' + kind + b'", ' + var + b')' + nl
+        call = b'    ' + var + b' = growlerResolvedInput(layerName, "' + kind + b'", ' + var + args + b')' + nl
         data = data[:match.start()] + prefix + match[0] + call + data[match.end():]
     if data.find(b"local function growlerResolvedInput") > data.find(b"axisCommands = growlerResolvedInput"):
         raise ValueError("Unexpected DCS loader function order")
@@ -157,7 +172,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         if actual != digest:
             raise ValueError(f"Unsupported version or modified file: {name}")
         original[name] = data
-    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4)
+    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4, REVISION_5)
     legacy = None
     if installed:
         current = {name: path.read_bytes() for name, path in files.items()}
@@ -165,17 +180,18 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
                 legacy = number
                 break
-    changes = patched(original, revision=legacy or 5)
+    changes = patched(original, revision=legacy or 6)
     record = backup / "dcs-loader.json"
     if legacy:
-        if record.exists():
-            raise ValueError("Unexpected loader backup for older revision")
         if not restoring:
             raise ValueError(f"Revision {legacy} detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
         # Pinned hashes above cover the legacy menu, device and r4 input profiles.
         for name in revisions[legacy - 1]:
             changes[name] = current[name]
-        report(f"Removing verified revision {legacy}. DCS loader untouched.")
+        report(f"Removing verified revision {legacy}.")
+    if legacy and legacy < 5:
+        if record.exists():
+            raise ValueError("Unexpected loader backup for older revision")
     else:
         if not restoring:
             for name, expected in ROUTE_DEFS.items():
@@ -196,12 +212,14 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         report(f"verify {LOADER} sha256={digest}")
         if installed and digest != info.get("sha256"):
             raise ValueError("DCS loader backup hash mismatch")
-        updated = patch_loader(data)
-        report(f"resolved input hook r5 sha256={hashlib.sha256(updated).hexdigest()}")
+        if installed:
+            current[LOADER] = loader.read_bytes()
+        prior = current[LOADER] if legacy == 5 and b"growlerResolvedInput" in current[LOADER] else None
+        updated = patch_loader(data, old_loader=prior)
+        report(f"resolved input hook r{legacy or 6} sha256={hashlib.sha256(updated).hexdigest()}")
         files[LOADER] = loader
         original[LOADER], changes[LOADER] = data, updated
         if installed:
-            current[LOADER] = loader.read_bytes()
             if not restoring and current[LOADER] == data and all(
                     current[n] == changes[n] for n in files if n != LOADER):
                 report("Verified interrupted installation. Only the original client loader remains.")

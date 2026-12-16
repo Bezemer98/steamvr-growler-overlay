@@ -249,6 +249,29 @@ class MfdProbeTests(unittest.TestCase):
             self.assertEqual(self.g.params.GRW_L_TEST_ENABLED, 0)
             self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 0)
 
+    def test_vpc_probes_are_grid_only_and_never_forwarded(self):
+        g = self.g
+        self.tap(3116)
+        g.SetCommand(3117, 0.8)
+        g.SetCommand(3111, 1)
+        self.tap(3001)
+        g.SetCommand(3111, 0)
+        self.assertEqual(g.params.GRW_HSD_FOCUS, 0)
+        self.tap(3111)
+        self.tap(3111)
+        self.tap(3116)
+        g.SetCommand(3117, 0.7)
+        self.assertEqual((g.params.GRW_HSD_PICK, g.params.GRW_HSD_CURSOR), (5, 6))
+        g.SetCommand(3118, 0.8)
+        self.assertEqual(g.params.GRW_HSD_CURSOR, 3)
+        self.tap(3001)
+        g.SetCommand(3117, 0)
+        g.SetCommand(3118, 0)
+        self.tap(3111)
+        g.release()
+        self.assertEqual(len(g.sent), 0)
+        self.assertIn("method=probe-SCS-left HSD focus=1", self.lua.eval("table.concat(events,'|')"))
+
     def test_display_gate(self):
         page = (patch.SOURCE / 'page.lua').read_text()
         for name in ['MDI_right', 'AMPCD', 'HUD', 'MDI_left']:
@@ -280,8 +303,8 @@ local function addAxisCommands(profileName, layerName, modifiers)
     end
 end
 return function(layer)
-    addKeyCommands("test",layer,{})
-    addAxisCommands("test",layer,{})
+    addKeyCommands("test",layer,mods or {})
+    addAxisCommands("test",layer,mods or {})
 end
 """
 
@@ -297,11 +320,11 @@ class ResolvedRouterTests(unittest.TestCase):
                 keys[i]={cockpit_device_id=13,down=n,up=n,value_down=1,value_up=0,combos=combos}
             end
             keys[7]={cockpit_device_id=35,down=3012,up=3012}
-            keys[8]={cockpit_device_id=83,down=3001,growler_hsd_rev=5}
+            keys[8]={cockpit_device_id=83,down=3001,growler_hsd_rev=6}
             keys[9]={cockpit_device_id=14,down=3007,up=3007}
             axes[1]={cockpit_device_id=13,action=3044,combos={throttle={{valid=true,filter={invert=true}}}}}
             axes[2]={cockpit_device_id=13,action=3043}
-            axes[3]={cockpit_device_id=83,action=3010,growler_hsd_rev=5}
+            axes[3]={cockpit_device_id=83,action=3010,growler_hsd_rev=6}
             log={INFO=1,write=function(_,_,line)table.insert(events,line)end}
             InputData={getProfileKeyCommands=function()return keys end,
                        getProfileAxisCommands=function()return axes end}
@@ -337,6 +360,75 @@ class ResolvedRouterTests(unittest.TestCase):
         trace = self.lua.eval("table.concat(events,'|')")
         self.assertIn("keys routed=6", trace)
         self.assertIn("axes routed=2", trace)
+
+    def vpc_layout(self):
+        self.lua.execute("""
+            vpc = 'LEFT VPC Throttle MT-50CM3 {SIMULATED}'
+            InputUtils = {getInputEvent=function(key) return key end}
+            InputData.createAxisFilter=function(t) return t end
+            InputData.getKeyIsInUseInUiLayer=function(_,key) return key==uiKey end
+            for i,id in ipairs({3005,3006,3008,3045}) do
+                local button=({20,18,17,16})[i]
+                keys[9+i]={cockpit_device_id=13,down=id,up=id,
+                    combos={[vpc]={{key='JOY_BTN'..button,valid=true}}}}
+            end
+            keys[1].combos={Keyboard={{key=',',valid=true,reformers={'RAlt'}}}}
+            keys[6].combos={Keyboard={{key='Enter',valid=true}}}
+            axes[1].combos={[vpc]={}}
+        """)
+
+    def test_keyboard_only_vpc_layout_and_axis_probes(self):
+        self.vpc_layout()
+        for _ in range(2):
+            self.load()
+            self.lua.execute("""
+                assert(#keys==13 and #k==15 and #axes==3 and #a==5)
+                assert(k[1].combos.Keyboard[1].reformers[1]=='RAlt')
+                assert(k[14].down==3111 and k[14].up==3111 and k[14].combos[vpc][1].key=='JOY_BTN19')
+                assert(k[15].down==3116 and k[15].combos[vpc][1].key=='JOY_BTN13')
+                assert(a[4].action==3117 and not a[4].combos[vpc][1].filter.invert)
+                assert(a[5].action==3118 and a[5].combos[vpc][1].filter.invert)
+                for i=10,13 do assert(k[i]==keys[i]) end
+            """)
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertIn("keyboard=1 nonkeyboard=0", trace)
+        self.assertNotIn("SIMULATED", trace)
+
+    def test_existing_controls_ui_and_modifiers_win_over_probes(self):
+        self.vpc_layout()
+        self.lua.execute("""
+            keys[1].combos.stick={{key='JOY_BTN11',valid=true}}
+            mods={shift={deviceName=vpc,key='JOY_BTN13'}}
+            uiKey='JOY_X'
+            axes[4]={cockpit_device_id=20,action=3030,combos={[vpc]={{key='JOY_Y',valid=false}}}}
+        """)
+        self.load()
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3101 and a[4]==axes[4])")
+        trace = self.lua.eval("table.concat(events,'|')")
+        for reason in ('existing_controller_binding', 'modifier', 'ui_layer', 'assigned'):
+            self.assertIn('reason=' + reason, trace)
+
+    def test_incomplete_or_ambiguous_hat_never_guesses(self):
+        self.vpc_layout()
+        self.lua.execute("keys[13].combos[vpc][1].valid=false")
+        self.load()
+        self.lua.execute("""
+            assert(#k==#keys and #a==#axes)
+            keys[13].combos[vpc][1].valid=true
+            for i=10,13 do
+                keys[i].combos['LEFT VPC Throttle MT-50CM3 {SECOND}']=keys[i].combos[vpc]
+            end
+        """)
+        self.load()
+        self.lua.execute("assert(#k==#keys and #a==#axes)")
+
+    def test_unavailable_ui_checks_leave_native_routing_intact(self):
+        self.vpc_layout()
+        self.lua.execute("InputData.getKeyIsInUseInUiLayer=nil")
+        self.load()
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3101 and a[1].action==3107)")
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertIn('compatibility_check_failed stage=check_JOY_BTN19', trace)
 
     def test_other_layers_and_unmarked_profiles_pass_through(self):
         for layer in ("Unit FA-18E","Unit FA-18F","Unit F-16C_50","Unit EA-18G Test","UI"):
