@@ -72,7 +72,7 @@ class MfdProbeTests(unittest.TestCase):
             self.assertIn(event, trace)
         self.assertNotIn('PRIVATE', trace)
         self.assertEqual(trace.count('update counter='), 2)
-        self.assertLess(len(self.g.events), 15)
+        self.assertLess(len(self.g.events), 20)
 
     def test_argument_failure_logged_once_and_binding_still_works(self):
         self.lua.execute("""
@@ -182,12 +182,13 @@ class MfdProbeTests(unittest.TestCase):
         self.assertEqual(len(g.sent), 2)
         self.assertEqual(tuple(g.sent[1].values()), (13, 3007, 1))
         g.SetCommand(3107, 0.8)
-        self.tap(3202)
+        self.tap(3001)
         self.assertEqual(g.sent[4][3], 0)
         self.assertEqual(g.params.GRW_HSD_FOCUS, 0)
         self.assertEqual(sum(g.hidden.values()), 19)
         self.assertIsNone(g.hidden.pnt_55)
-        self.tap(3204)
+        self.assertIsNone(g.hidden.pnt_71)
+        self.assertTrue(g.hidden.pnt_75)
         self.tap(3103)
         self.assertEqual(g.params.GRW_HSD_CURSOR, 5)
         self.tap(3101)
@@ -196,12 +197,12 @@ class MfdProbeTests(unittest.TestCase):
         self.tap(3106)
         g.SetCommand(3108, 1)
         self.assertEqual((g.params.GRW_HSD_CURSOR, g.params.GRW_HSD_PICK), (3, 6))
-        self.tap(3202)
+        self.tap(3001)
         self.assertFalse(any(g.hidden.values()))
         self.assertEqual(len(g.sent), 4)
-        self.tap(3204)
-        self.assertEqual(tuple(g.sent[5].values()), (35, 3014, 1))
-        self.assertEqual(tuple(g.sent[6].values()), (35, 3014, 0))
+        self.tap(3104)
+        self.assertEqual(tuple(g.sent[5].values()), (13, 3019, 1))
+        self.assertEqual(tuple(g.sent[6].values()), (13, 3019, 0))
 
     def test_bezel_unavailable_warns_and_focus_can_still_work(self):
         self.g.get_clickable_element_reference = None
@@ -217,28 +218,28 @@ class MfdProbeTests(unittest.TestCase):
         self.tap(3001)
         g.SetCommand(3102, 0)
         self.assertEqual(len(g.sent), 2)
-        g.SetCommand(3201, 1)
+        g.SetCommand(3106, 1)
         g.screen = 'SUPT'
         for _ in range(10):
             g.update()
         self.assertFalse(any(g.hidden.values()))
-        g.SetCommand(3201, 0)
+        g.SetCommand(3106, 0)
         self.assertEqual(len(g.sent), 2)
-        self.tap(3202)
+        self.tap(3101)
         self.assertEqual(len(g.sent), 4)
 
-    def test_profile_changes_only_relevant_rows(self):
-        profile = self.lua.execute("""
-            local res={keyCommands={
-                {down=3007,up=3007,cockpit_device_id=13},
-                {down=3011,up=3011,cockpit_device_id=35},
-                {down=3011,up=3011,cockpit_device_id=36},
-                {down=3011,up=3011,cockpit_device_id=13}},
-                axisCommands={{action=3044,cockpit_device_id=13}}}
-        """ + patch.ROUTER.decode() + "return res")
-        self.assertEqual([x.down for x in profile.keyCommands.values()], [3101,3201,3011,3011])
-        self.assertEqual(profile.axisCommands[1].action, 3107)
-        self.assertEqual(profile.axisCommands[1].cockpit_device_id, 42)
+    def test_slew_logging_and_hysteresis(self):
+        self.tap(3001)
+        self.tap(3101)
+        g = self.g
+        for _ in range(500):
+            g.SetCommand(3107, 0.02)
+        for v in (0.50, 0.24, 0.49, 0.05, -0.5):
+            g.SetCommand(3107, v)
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertEqual(trace.count("rx code=3107"), 4)
+        self.assertEqual(trace.count("method=TDC-axisX"), 2)
+        self.assertEqual(g.params.GRW_HSD_CURSOR, 5)
 
     def test_other_airframes(self):
         for model in ['FA-18E', 'FA-18F', None]:
@@ -265,6 +266,100 @@ class MfdProbeTests(unittest.TestCase):
         self.assertEqual(self.lua.eval("table.concat(events,'|')").count("page.ready"), 1)
 
 
+LOADER_FIXTURE = b"""
+local function addKeyCommands(profileName, layerName, modifiers)
+    local keyCommands = InputData.getProfileKeyCommands(profileName)
+    for i, command in ipairs(keyCommands) do
+        Input.addKeyCombo(command)
+    end
+end
+local function addAxisCommands(profileName, layerName, modifiers)
+    local axisCommands = InputData.getProfileAxisCommands(profileName)
+    for i, command in ipairs(axisCommands) do
+        Input.addAxisCombo(command)
+    end
+end
+return function(layer)
+    addKeyCommands("test",layer,{})
+    addAxisCommands("test",layer,{})
+end
+"""
+
+
+class ResolvedRouterTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.g = self.lua.globals()
+        self.lua.execute("""
+            keys = {}; axes = {}; events = {}
+            local combos={stick={{key='JOY_BTN11',valid=true,reformers={'mod'}}}}
+            for i,n in ipairs({3007,3021,3022,3019,3020,3023}) do
+                keys[i]={cockpit_device_id=13,down=n,up=n,value_down=1,value_up=0,combos=combos}
+            end
+            keys[7]={cockpit_device_id=35,down=3012,up=3012}
+            keys[8]={cockpit_device_id=83,down=3001,growler_hsd_rev=5}
+            keys[9]={cockpit_device_id=14,down=3007,up=3007}
+            axes[1]={cockpit_device_id=13,action=3044,combos={throttle={{valid=true,filter={invert=true}}}}}
+            axes[2]={cockpit_device_id=13,action=3043}
+            axes[3]={cockpit_device_id=83,action=3010,growler_hsd_rev=5}
+            log={INFO=1,write=function(_,_,line)table.insert(events,line)end}
+            InputData={getProfileKeyCommands=function()return keys end,
+                       getProfileAxisCommands=function()return axes end}
+            Input={addKeyCombo=function(c)table.insert(k,c)end,
+                   addAxisCombo=function(c)table.insert(a,c)end}
+        """)
+        self.loader = self.lua.execute(patch.patch_loader(LOADER_FIXTURE))
+
+    def load(self, layer="Unit EA-18G"):
+        self.lua.execute("k={}; a={}")
+        self.loader(layer)
+
+    def test_late_binding_preserves_assignments_filters_and_originals(self):
+        for _ in range(2):
+            self.load()
+            self.lua.execute("""
+                for i=1,6 do
+                    assert(k[i].down==3100+i and k[i].up==k[i].down and k[i].cockpit_device_id==83)
+                    assert(keys[i].cockpit_device_id==13 and k[i].combos==keys[i].combos)
+                end
+                assert(keys[1].down==3007 and k[7]==keys[7] and k[8]==keys[8] and k[9]==keys[9])
+                assert(k[1].combos.stick[1].reformers[1]=='mod')
+                assert(a[1].action==3107 and a[2].action==3108 and axes[1].action==3044)
+                assert(a[1].combos==axes[1].combos and a[1].combos.throttle[1].filter.invert)
+            """)
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertIn("match=SCS-left native=13/3007 test=83/3101 valid=1", trace)
+        self.assertNotIn("JOY_BTN", trace)
+
+    def test_loader_logs_through_module_without_global_logger(self):
+        self.lua.execute("package.loaded.log=log; log=nil")
+        self.load()
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertIn("keys routed=6", trace)
+        self.assertIn("axes routed=2", trace)
+
+    def test_other_layers_and_unmarked_profiles_pass_through(self):
+        for layer in ("Unit FA-18E","Unit FA-18F","Unit F-16C_50","Unit EA-18G Test","UI"):
+            self.load(layer)
+            self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("keys[8].growler_hsd_rev=nil; axes[3].growler_hsd_rev=nil")
+        self.load()
+        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+
+    def test_malformed_and_duplicate_rows_fail_open(self):
+        self.lua.execute("keys[6].up=7; axes[4]=axes[2]")
+        self.load()
+        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("keys[6].up=3023; keys[2].combos=1; axes[4]=nil; axes[2].action=1")
+        self.load()
+        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+
+    def test_reject_ambiguous_loader(self):
+        for data in (b"return {}", LOADER_FIXTURE*2, patch.patch_loader(LOADER_FIXTURE)):
+            with self.assertRaises(ValueError):
+                patch.patch_loader(data)
+
+
 class PatchTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows launcher")
     def test_auto_selects_client_and_blocks_active_dcs(self):
@@ -283,16 +378,26 @@ function Get-GrowlerSavedGames { $env:TEST_SAVED }
 function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
 """)
             (scripts / "mfd_test.py").write_text(
-                "import sys, os\nassert sys.argv[1:] == [os.environ['TEST_MODE'], os.environ['TEST_PLAYER']]\n")
+                "import sys, os\nmode=os.environ['TEST_MODE']\n"
+                "extra=['--dcs-root',os.environ['TEST_DCS']] if mode=='install' else []\n"
+                "assert sys.argv[1:] == [mode, os.environ['TEST_PLAYER']]+extra\n")
+            client = base / "DCS World"
+            # Installation is outside the simulated Saved Games profile.
+            (client / "bin").mkdir(parents=True)
+            (client / "bin/DCS.exe").touch()
+            (client / patch.LOADER).parent.mkdir(parents=True)
+            (client / patch.LOADER).write_bytes(LOADER_FIXTURE)
             for profile in ("DCS.server", "DCS.client"):
                 player = base / profile / "Mods/aircraft/CJS Player"
                 (player / "Input/EA-18G").mkdir(parents=True)
                 (player / "Cockpit/Scripts").mkdir(parents=True)
                 (player / "Cockpit/Scripts/device_init.lua").touch()
                 (player / "entry.lua").touch()
+                (base / profile / "Logs").mkdir()
+                (base / profile / "Logs/dcs.log").write_text(f'Command line: "{client}/bin/DCS.exe"')
             for mode, name, busy in (("install", "autoinstall", "1"), ("install", "autoinstall", ""),
                                      ("remove", "uninstall", "")):
-                env = dict(os.environ, TEST_SAVED=tmp, TEST_BUSY=busy, TEST_MODE=mode, TEST_PLAYER=str(player))
+                env = dict(os.environ, TEST_SAVED=tmp, TEST_DCS=str(client), TEST_BUSY=busy, TEST_MODE=mode, TEST_PLAYER=str(player))
                 run = subprocess.run([str(base / (name + "-mfd.bat"))], env=env, input=b"\n",
                                      capture_output=True, timeout=20)
                 transcript = (base / "build" / f"mfd-{mode}.log").read_text(encoding="utf-8-sig")
@@ -309,6 +414,12 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
         from unittest.mock import patch as override
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            client = root / "client"
+            loader = client / patch.LOADER
+            loader.parent.mkdir(parents=True)
+            loader.write_bytes(LOADER_FIXTURE)
+            (client / "bin").mkdir()
+            (client / "bin/DCS.exe").touch()
             data = {n: b'-- fixture\nreturn res\n' if n.startswith('Input/') else b'-- fixture\n'
                     for n in patch.HASHES}
             data[patch.MENU] = b'add_PB_label(1, {"A", nil})\naddMenuLabel("TAC", rootName, nil, true)\n'
@@ -317,6 +428,12 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 (root / name).write_bytes(raw)
             with self.assertRaises(ValueError):
                 patch.apply(root, 'install')
+            for n in patch.ROUTE_DEFS:
+                (root / n).write_bytes(b"fixture")
+            defs = override.dict(patch.ROUTE_DEFS, {n: hashlib.sha256(b"fixture").hexdigest()
+                                                    for n in patch.ROUTE_DEFS})
+            defs.start()
+            self.addCleanup(defs.stop)
             with override.dict(patch.HASHES, {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}):
                 replace = patch.replace
                 events = []
@@ -327,11 +444,27 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                     replace(path, raw)
 
                 with override.object(patch, 'replace', fail_second_write), self.assertRaises(OSError):
-                    patch.apply(root, 'install', events.append)
+                    patch.apply(root, 'install', events.append, client)
                 self.assertIn(f"rollback restored {patch.DEVICES}", events)
                 self.assertEqual((root / patch.DEVICES).read_bytes(), data[patch.DEVICES])
                 self.assertFalse((root / ".growler-mfd-test-backup").exists())
-                patch.apply(root, 'install')
+
+                def fail_loader_write(path, raw):
+                    if path == loader:
+                        raise PermissionError("test loader write failure")
+                    replace(path, raw)
+
+                with override.object(patch, "replace", fail_loader_write), self.assertRaises(PermissionError):
+                    patch.apply(root, "install", dcs_root=client)
+                self.assertFalse((root / patch.DEVICE).exists())
+                self.assertEqual(loader.read_bytes(), LOADER_FIXTURE)
+                (client / "bin/DCS_server.exe").touch()
+                with self.assertRaises(ValueError):
+                    patch.apply(root, "install", dcs_root=client)
+                (client / "bin/DCS_server.exe").unlink()
+                patch.apply(root, "check", dcs_root=client)
+                patch.apply(root, "install", dcs_root=client)
+                self.assertEqual(loader.read_bytes(), patch.patch_loader(LOADER_FIXTURE))
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
                 for kind, count in (("joystick", 2), ("keyboard", 0)):
@@ -365,7 +498,16 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 with self.assertRaises(ValueError):
                     patch.apply(root, 'remove')
                 device.write_bytes(installed)
+                loader.write_bytes(patch.patch_loader(LOADER_FIXTURE) + b'-- changed')
+                with self.assertRaises(ValueError):
+                    patch.apply(root, 'remove')
+                loader.write_bytes(patch.patch_loader(LOADER_FIXTURE))
                 patch.apply(root, 'remove')
+                self.assertEqual(loader.read_bytes(), LOADER_FIXTURE)
+                patch.apply(root, 'install', dcs_root=client)
+                loader.write_bytes(b'-- DCS repair')
+                patch.apply(root, 'remove')
+                self.assertEqual(loader.read_bytes(), b'-- DCS repair')
                 self.assertFalse(device.exists())
                 for name, raw in data.items():
                     self.assertEqual((root / name).read_bytes(), raw)

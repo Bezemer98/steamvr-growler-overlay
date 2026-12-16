@@ -1,6 +1,8 @@
 """Opt-in local patch for the supplied CJS Player Module. No CJS files bundled."""
 import argparse
 import hashlib
+import json
+import re
 from pathlib import Path
 import tempfile
 
@@ -23,37 +25,17 @@ REVISION_3 = {
     MENU: "b24660946a9a5579aa430168dde90f46936327f3a883e0266c5869c59b5e2749",
     DEVICE: "c20ed6b035a43ff36a854d17c85fcf6cbd03190653c6a4f7bcf02076b0311651",
 }
-# Retain the CJS names and default combos. Only these EA-18G rows change owner.
-ROUTER = b"""
-do
-    local h = hotas_commands
-    local hotas = {
-        [h.STICK_SENSOR_CONTROL_LEFT]=3101,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_LEFT]=3102,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_RIGHT]=3103,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_UP]=3104,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_DOWN]=3105,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_DEPRESS]=3106,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_HOR_AXIS]=3107,
-        [h.THROTTLE_DESIGNATOR_CONTROLLER_VERT_AXIS]=3108,
-    }
-    local buttons = {}
-    for i=1,20 do buttons[MDI_commands["MDI_PB_"..i]]=3200+i end
-    local function route(rows)
-        for _, row in ipairs(rows or {}) do
-            local map = row.cockpit_device_id == devices.HOTAS and hotas
-                or row.cockpit_device_id == devices.MDI_LEFT and buttons
-            local code = map and map[row.down or row.action]
-            if code then
-                row.cockpit_device_id = devices.GROWLER_MFD_TEST
-                if row.action then row.action=code else row.down=code; row.up=code end
-            end
-        end
-    end
-    route(res.keyCommands)
-    route(res.axisCommands)
-end
-"""
+REVISION_4 = {
+    MENU: "5c8835516d1ef003127dc50a67e7a0d63e4fafcbcea162e99b3199511ef02248",
+    DEVICE: "e7039fbc93c8978880b5709c87b0d02782ed274b84c8a920d9c9e0a5559c1c1a",
+    "Input/EA-18G/joystick/default.lua": "3a9ee4d4235441957797a5557fa078e44e890f8e7ac7b8db03aa9014b2e2ad12",
+    "Input/EA-18G/keyboard/default.lua": "8798a04d12fd5c66b4355c57121089c6d2b47a19a2e7a50dc7ffc64283268c3b",
+}
+ROUTE_DEFS = {
+    SCRIPTS + "command_defs.lua": "9d6b1dd53224e64dc4f6ec1da726687bae5e755b7497a21ef3209dee5b1be0c5",
+    SCRIPTS + "clickabledata.lua": "1233c73254b60151bef87f9074906b231944cb83e656b1fdad4c9fe1367203e7",
+}
+LOADER = "Scripts/Input/Loader.lua"
 KEYS = ("Test Toggle", "Focus", "Step", "Select", "Back", "Left", "Right", "Up", "Down")
 HASHES = {
     DEVICES: "f55ec72f5e7e4ff9171b650cf838e54ee586ec7c7ee2b86ef10938984322701d",
@@ -64,7 +46,7 @@ HASHES = {
 }
 
 
-def patched(original, *, routed=True):
+def patched(original, *, revision=5):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
@@ -88,18 +70,55 @@ def patched(original, *, routed=True):
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
             commands = []
-            for code, label in enumerate(KEYS, 3001):
+            flag = "growler_hsd_rev=5, " if revision == 5 else ""
+            labels = KEYS if revision >= 3 else KEYS[:1]
+            for code, label in enumerate(labels, 3001):
                 commands.append(
                     f'res.keyCommands[#res.keyCommands+1] = {{name="Growler HSD {label}", '
-                    f'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, '
+                    f'{flag}category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, '
                     f'down={code}, up={code}, value_down=1, value_up=0}}\n')
-            if "/joystick/" in path:
+            if revision >= 3 and "/joystick/" in path:
                 for code, axis in enumerate(("X", "Y"), 3010):
                     commands.append(
                         f'res.axisCommands[#res.axisCommands+1] = {{name="Growler HSD Slew {axis}", '
-                        f'category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, action={code}}}\n')
-            out[path] = head + "".join(commands).encode() + (ROUTER if routed else b"") + marker + tail
+                        f'{flag}category="Growler", cockpit_device_id=devices.GROWLER_MFD_TEST, action={code}}}\n')
+            out[path] = head + "".join(commands).encode() + marker + tail
     return out
+
+
+def patch_loader(data):
+    """Add local Lua only at the two resolved-profile boundaries. Preserve other mods."""
+    if b"growlerResolvedInput" in data or b"\0" in data:
+        raise ValueError("Existing HSD hook or unsupported DCS input loader")
+    helper = (SOURCE / "resolved_input.lua").read_bytes().replace(b"\r\n", b"\n")
+    for kind, var, title in ((b"keys", b"keyCommands", b"Key"), (b"axes", b"axisCommands", b"Axis")):
+        signature = rb"(?m)^local function add" + title + rb"Commands\(profileName, layerName, modifiers\)[ \t]*\r?\n"
+        getter = rb"[ \t]+local " + var + rb"[ \t]*=[ \t]*InputData\.getProfile" + title + rb"Commands\(profileName\)[ \t]*\r?\n"
+        matches = list(re.finditer(signature + getter, data))
+        loop = re.findall(rb"(?m)^[ \t]*for i, command in ipairs\(" + var + rb"\) do", data)
+        if len(matches) != 1 or len(loop) != 1 or b"Input.add" + title + b"Combo(" not in data:
+            raise ValueError(f"Unknown DCS {kind.decode()} loader layout. No patch applied.")
+        match = matches[0]
+        nl = b"\r\n" if match[0].endswith(b"\r\n") else b"\n"
+        prefix = helper.rstrip().replace(b"\n", nl) + nl + nl if kind == b"keys" else b""
+        call = b'    ' + var + b' = growlerResolvedInput(layerName, "' + kind + b'", ' + var + b')' + nl
+        data = data[:match.start()] + prefix + match[0] + call + data[match.end():]
+    if data.find(b"local function growlerResolvedInput") > data.find(b"axisCommands = growlerResolvedInput"):
+        raise ValueError("Unexpected DCS loader function order")
+    return data
+
+
+def client_loader(dcs):
+    if not dcs:
+        raise ValueError("Specify the DCS client installation folder with --dcs-root.")
+    dcs = Path(dcs).resolve(strict=True)
+    if (not any((dcs / folder / "DCS.exe").is_file() for folder in ("bin", "bin-mt"))
+            or any((dcs / folder / "DCS_server.exe").is_file() for folder in ("bin", "bin-mt"))):
+        raise ValueError("Expected a DCS client installation, never a dedicated server.")
+    loader = dcs / LOADER
+    if not loader.is_file() or loader.resolve() != loader:
+        raise ValueError(f"Missing or linked loader: {loader}")
+    return loader
 
 
 def replace(path, data):
@@ -115,62 +134,100 @@ def replace(path, data):
         staged.unlink(missing_ok=True)
 
 
-def apply(root, mode, report=lambda message: None):
+def apply(root, mode, report=lambda message: None, dcs_root=None):
     root = root.resolve(strict=True)
     backup = root / ".growler-mfd-test-backup"
-    paths = [*HASHES, DEVICE]
-    for name in paths + [backup.name]:
-        if (root / name).resolve() != root / name:
-            raise ValueError(f"Unexpected link at {name}")
-    saved = {name: backup / (name.replace("/", "_") + ".bak") for name in HASHES}
     restoring = mode == "remove"
-    installed = backup.is_dir() and (root / DEVICE).is_file()
+    files = {name: root / name for name in (*HASHES, DEVICE)}
+    for path in [*files.values(), backup]:
+        if path.resolve() != path:
+            raise ValueError(f"Unexpected link at {path}")
+    installed = backup.is_dir() and files[DEVICE].is_file()
+    if not installed and (restoring or backup.exists() or files[DEVICE].exists()):
+        raise ValueError("Missing or incomplete installation. Check the device and backup before proceeding.")
     report(f"apply mode={mode} installed={installed} backup={backup}")
+    saved = {n: backup / (n.replace("/", "_") + ".bak") for n in HASHES}
     original = {}
     for name, digest in HASHES.items():
-        path = saved[name] if restoring or installed else root / name
-        data = path.read_bytes()
+        data = (saved[name] if installed else files[name]).read_bytes()
         actual = hashlib.sha256(data).hexdigest()
         report(f"verify {name} sha256={actual}")
         if actual != digest:
-            raise ValueError(f"Unsupported version or modified file: {path}")
+            raise ValueError(f"Unsupported version or modified file: {name}")
         original[name] = data
-    changes = patched(original)
-    if restoring or installed:
-        current = {name: (root / name).read_bytes() for name in paths}
-        legacy = any(all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items())
-                     for version in (PREVIOUS, REVISION_2, REVISION_3))
-        if legacy:
-            changes = patched(original, routed=False)
-        if legacy and hashlib.sha256(current[DEVICE]).hexdigest() != REVISION_3[DEVICE]:
-            # Revisions 1 and 2 installed only the first binding.
-            for name in original:
-                if name.startswith("Input/"):
-                    prefix, _, tail = original[name].rpartition(b"return res")
-                    changes[name] = prefix + changes[name][len(prefix):].splitlines(True)[0] + b"return res" + tail
-        for name, data in changes.items():
-            if current[name] != data and not (legacy and name in PREVIOUS):
+    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4)
+    legacy = None
+    if installed:
+        current = {name: path.read_bytes() for name, path in files.items()}
+        for number, version in enumerate(revisions, 1):
+            if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
+                legacy = number
+                break
+    changes = patched(original, revision=legacy or 5)
+    record = backup / "dcs-loader.json"
+    if legacy:
+        if record.exists():
+            raise ValueError("Unexpected loader backup for older revision")
+        if not restoring:
+            raise ValueError(f"Revision {legacy} detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
+        # Pinned hashes above cover the legacy menu, device and r4 input profiles.
+        for name in revisions[legacy - 1]:
+            changes[name] = current[name]
+        report(f"Removing verified revision {legacy}. DCS loader untouched.")
+    else:
+        if not restoring:
+            for name, expected in ROUTE_DEFS.items():
+                if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
+                    raise ValueError(f"Unsupported CJS input definitions: {name}")
+        saved[LOADER] = backup / "Loader.lua.bak"
+        if installed:
+            info = json.loads(record.read_text(encoding="utf-8"))
+            if not isinstance(info, dict) or not isinstance(info.get("dcs"), str):
+                raise ValueError("Invalid loader backup metadata")
+            if dcs_root and Path(dcs_root).resolve() != Path(info["dcs"]):
+                raise ValueError("The installed DCS root differs from the selected root.")
+            dcs_root = info["dcs"]
+        loader = client_loader(dcs_root)
+        report(f"Client input loader: {loader}")
+        data = (saved[LOADER] if installed else loader).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        report(f"verify {LOADER} sha256={digest}")
+        if installed and digest != info.get("sha256"):
+            raise ValueError("DCS loader backup hash mismatch")
+        updated = patch_loader(data)
+        report(f"resolved input hook r5 sha256={hashlib.sha256(updated).hexdigest()}")
+        files[LOADER] = loader
+        original[LOADER], changes[LOADER] = data, updated
+        if installed:
+            current[LOADER] = loader.read_bytes()
+            if restoring and b"growlerResolvedInput" not in current[LOADER]:
+                # DCS repair/update already removed the hook. Never roll back that update.
+                report("HSD hook absent. Preserving the current DCS loader.")
+                del files[LOADER], original[LOADER], changes[LOADER]
+        else:
+            info = {"dcs": str(loader.parents[2]), "sha256": digest}
+
+    if installed:
+        for name in files:
+            if current[name] != changes[name]:
                 raise ValueError(f"Changed since install, refusing to overwrite {name}")
             report(f"verify installed {name} OK")
-        if legacy:
-            if not restoring:
-                raise ValueError("Older probe detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
-            changes = current
         if not restoring:
             report("Already installed and verified.")
             return
     else:
-        if backup.exists() or (root / DEVICE).exists():
-            raise ValueError("Existing backup or test device. Check installation first.")
         if mode == "check":
             return
         backup.mkdir()
         try:
             for name, path in saved.items():
                 path.write_bytes(original[name])
+                if path.read_bytes() != original[name]:
+                    raise OSError(f"Backup verification failed: {name}")
                 report(f"backup {name}")
+            record.write_text(json.dumps(info), encoding="utf-8")
         except OSError:
-            for path in saved.values():
+            for path in [*saved.values(), record]:
                 path.unlink(missing_ok=True)
             backup.rmdir()
             raise
@@ -178,28 +235,29 @@ def apply(root, mode, report=lambda message: None):
     before, after = (changes, original) if restoring else (original, changes)
     done = []
     try:
-        for name in paths:
-            replace(root / name, after[name])
+        # Install the shared hook last and restore it first.
+        for name in (reversed(files) if restoring else files):
+            path = files[name]
+            if (path.read_bytes() if path.exists() else None) != before[name]:
+                raise OSError(f"File changed during {mode}: {name}")
+            replace(path, after[name])
             done.append(name)
-            if after[name] is None:
-                if (root / name).exists():
-                    raise OSError(f"Removal failed: {name}")
-            elif (root / name).read_bytes() != after[name]:
+            if (path.read_bytes() if path.exists() else None) != after[name]:
                 raise OSError(f"Write verification failed: {name}")
             report(f"{mode} verified {name}")
     except OSError:
         report(f"rollback {len(done)} file(s)")
         for name in reversed(done):
-            replace(root / name, before[name])
+            replace(files[name], before[name])
             report(f"rollback restored {name}")
         if not restoring:
-            for path in saved.values():
+            for path in [*saved.values(), record]:
                 path.unlink()
             backup.rmdir()
         raise
     if restoring:
-        for path in saved.values():
-            path.unlink()
+        for path in [*saved.values(), record]:
+            path.unlink(missing_ok=True)
         backup.rmdir()
 
 
@@ -207,9 +265,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["check", "install", "remove"])
     parser.add_argument("player", type=Path)
+    parser.add_argument("--dcs-root", type=Path)
     args = parser.parse_args()
     try:
-        apply(args.player, args.mode, print)
+        apply(args.player, args.mode, print, args.dcs_root)
     except (OSError, ValueError) as exc:
         print(f"MFD test stopped: {exc}")
         parser.exit(1)

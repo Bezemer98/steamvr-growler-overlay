@@ -4,7 +4,7 @@ local function trace(message)
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
     if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
 end
-trace("device.load revision=4 period=0.05")
+trace("device.load revision=5 period=0.05")
 local enabled = get_param_handle("GRW_L_TEST_ENABLED")
 local page = get_param_handle("GRW_L_TEST_PAGE")
 local seconds = get_param_handle("GRW_L_TEST_SECONDS")
@@ -20,7 +20,7 @@ local argumentFailed, firstUpdate = false, true
 make_default_activity(0.05)
 need_to_be_closed = false
 
--- Only the EA-18G input profiles send the routed commands. Resolve original
+-- Only the resolved EA-18G layer sends the routed commands. Resolve original
 -- IDs from the installed module, keeping native press/release ownership paired.
 local original, owners, axisHeld, hidden = {}, {}, {}, {}
 local function loadRoutes()
@@ -38,10 +38,37 @@ local function loadRoutes()
         h.THROTTLE_DESIGNATOR_CONTROLLER_VERT_AXIS
     }
     for i=1,8 do original[3100+i]={devices.HOTAS,assert(cmds[i])} end
-    for i=1,20 do original[3200+i]={devices.MDI_LEFT,assert(MDI_commands["MDI_PB_"..i])} end
 end
 
-local warned = {}
+local warned, samples = {}, {}
+local received = 0
+local routedNames = {"SCS-left","TDC-left","TDC-right","TDC-up","TDC-down","TDC-depress","TDC-X","TDC-Y"}
+
+-- Never log identifiers, raw display contents or a stream of centered axis events.
+local function recordInput(code,value)
+    received = received+1
+    local sample = samples[code]
+    if not sample then
+        sample = {count=0}
+        samples[code] = sample
+    end
+    sample.count = sample.count+1
+    local axis = code==3107 or code==3108 or code==3010 or code==3011
+    local state = value
+    if axis then
+        if math.abs(value)<0.18 then state=0
+        elseif math.abs(value)>=0.35 then state=value>0 and 1 or -1
+        else state=sample.state or 0 end
+    end
+    if sample.state ~= state then
+        sample.state = state
+        local name = routedNames[code-3100] or names[code-3001] or
+            ({[3001]="toggle",[3010]="axisX",[3011]="axisY"})[code] or "unknown"
+        trace("rx code="..code.." action="..name.." value="..string.format("%.3f",value)..
+            " count="..sample.count.." page="..page:get().." focus="..focus:get())
+    end
+end
+
 local function forward(code,value)
     local route = original[code]
     if not route then return end
@@ -60,14 +87,18 @@ local function forward(code,value)
     end
 end
 
+-- From the pinned CJS clickabledata.lua. PB18..20 skip connector numbers.
+local connectors = {54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,72,73,75}
 local function hideBezel()
     local count = 0
-    for n=1,20 do
+    for n,id in ipairs(connectors) do
         if n ~= 2 then
-            local ok,ref = pcall(get_clickable_element_reference,"pnt_"..(53+n))
+            local ok,ref = pcall(get_clickable_element_reference,"pnt_"..id)
             if ok and ref and pcall(function() ref:hide(true) end) then
                 hidden[n] = ref
                 count = count+1
+            else
+                trace("bezel hide failed PB="..n.." connector=pnt_"..id)
             end
         end
     end
@@ -99,7 +130,8 @@ local function clear()
         if owner=="native" then forward(code,0) end
     end
     for code in pairs(axisHeld) do forward(code,0) end
-    owners, axisHeld = {}, {}
+    owners, axisHeld, original = {}, {}, {}
+    warned, samples, received = {}, {}, 0
     active, held, bound = false, false, false
     argumentFailed, firstUpdate = false, true
     enabled:set(0)
@@ -116,7 +148,8 @@ function post_initialize()
     local ok, model = pcall(get_aircraft_type)
     active = ok and model == "EA-18G"
     if active then
-        local loaded = pcall(loadRoutes)
+        local loaded, err = pcall(loadRoutes)
+        if not loaded then trace("route definitions failed "..tostring(err)) end
         trace("routes loaded="..tostring(loaded).." dispatch="..type(dispatch_action)..
               " clickable="..type(get_clickable_element_reference))
         enabled:set(1)
@@ -156,7 +189,7 @@ local function toggle(method)
         focus:set(0)
         page:set(1)
     end
-    trace("toggle method=" .. method .. " page=" .. tostring(page:get()))
+    trace("toggle method=" .. method .. " page=" .. tostring(page:get()).." rx="..received)
 end
 
 -- Local input proof. One move per button press or centered axis excursion.
@@ -167,8 +200,9 @@ local function interact(command, source)
         if picked:get() ~= 0 then picked:set(0) else toggle("back") end
     elseif command == 3002 then
         focus:set(1-focus:get())
+        axes = {0,0}
     elseif focus:get() == 0 then
-        trace("input ignored focus=0 method=" .. source)
+        trace("input ignored focus=0 method=" .. source .. " action=" .. names[command-3001])
         return
     elseif command == 3003 then cursor:set(pos%9+1)
     elseif command == 3004 then picked:set(pos)
@@ -199,19 +233,17 @@ local function routeInput(code,value)
         return
     end
     if owners[code] then return end
-    if not visible and not (code == 3202 and checkTac("PB2-key")) then
+    if not visible then
         owners[code]="native"
         forward(code,value)
         return
     end
     owners[code]="hsd"
-    if code == 3202 then toggle("PB2-key")
-    elseif code >= 3201 then
-        trace("bezel blocked PB="..(code-3200))
-    elseif code == 3101 then
+    if code == 3101 then
         if checkTac("SCS-left") then
+            if focus:get() == 0 then axes = {0,0} end
             focus:set(1)
-            trace("input method=SCS-left HSD focus=1")
+            trace("input method=SCS-left HSD focus=1 cursor="..cursor:get())
         end
     else
         return translated[code]
@@ -220,6 +252,8 @@ end
 
 function SetCommand(command, value)
     if not active or type(value) ~= "number" then return end
+    if value ~= value then return end
+    recordInput(command,value)
     local routed = original[command] ~= nil
     if routed then
         command = routeInput(command,value)
@@ -238,8 +272,8 @@ function SetCommand(command, value)
     if not visible then return end
     if command == 3010 or command == 3011 then
         local axis = command-3009
-        if math.abs(value) < 0.25 then axes[axis] = 0 end
-        if axes[axis] ~= 0 or math.abs(value) < 0.6 then return end
+        if math.abs(value) < 0.18 then axes[axis] = 0 end
+        if axes[axis] ~= 0 or math.abs(value) < 0.35 then return end
         axes[axis] = 1
         local direction = axis == 1 and (value > 0 and 3007 or 3006)
             or (value > 0 and 3008 or 3009)
@@ -272,7 +306,8 @@ function update()
         end
         if ticks % 20 == 0 then seconds:set(math.floor(ticks / 20) % 1000) end
         if ticks == 20 or ticks % 1200 == 0 then
-            trace("update counter=" .. tostring(seconds:get()) .. " ticks=" .. ticks)
+            trace("update counter=" .. tostring(seconds:get()) .. " ticks=" .. ticks ..
+                " focus="..focus:get().." cursor="..cursor:get().." selected="..picked:get().." rx="..received)
         end
     end
     -- Observe a rising edge only. The original clickable remains untouched.

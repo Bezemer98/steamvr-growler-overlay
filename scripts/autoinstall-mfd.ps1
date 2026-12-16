@@ -1,12 +1,13 @@
 param(
     [ValidateSet('install','check','remove')][string]$Mode = 'install',
-    [string]$Player
+    [string]$Player,
+    [string]$DcsRoot
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'growler-task.ps1')
 
-function Get-MfdPlayerModules {
+function Get-MfdRoots {
     $savedGames = Get-GrowlerSavedGames
     $profiles = Get-ChildItem -LiteralPath $savedGames -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -notlike '*server*' -and ($_.Name -like 'DCS*' -or
@@ -29,7 +30,11 @@ function Get-MfdPlayerModules {
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 223750',
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DCS World*' -ErrorAction SilentlyContinue
     $roots = @($roots) + @($registered | ForEach-Object { $_.Path; $_.InstallPath; $_.InstallLocation })
-    foreach ($root in ($roots | Where-Object { $_ -match '^[A-Z]:[\\/]' -and $_ -notmatch 'server[\\/]*$' } | Sort-Object -Unique)) {
+    $roots | Where-Object { $_ -match '^[A-Z]:[\\/]' -and $_ -notmatch 'server[\\/]*$' } | Sort-Object -Unique
+}
+
+function Get-MfdPlayerModules {
+    foreach ($root in (Get-MfdRoots)) {
         $mods = Join-Path $root 'Mods\aircraft'
         foreach ($module in (Get-ChildItem -LiteralPath $mods -Directory -ErrorAction SilentlyContinue)) {
             $folder = $module.FullName
@@ -38,6 +43,17 @@ function Get-MfdPlayerModules {
                 (Test-Path -LiteralPath (Join-Path $folder 'entry.lua') -PathType Leaf)) {
                 $folder
             }
+        }
+    }
+}
+
+function Get-MfdClientRoots {
+    foreach ($root in (Get-MfdRoots)) {
+        if ((Test-Path -LiteralPath (Join-Path $root 'Scripts\Input\Loader.lua') -PathType Leaf) -and
+            ((Test-Path -LiteralPath (Join-Path $root 'bin\DCS.exe') -PathType Leaf) -or
+             (Test-Path -LiteralPath (Join-Path $root 'bin-mt\DCS.exe') -PathType Leaf)) -and
+            -not (Test-Path -LiteralPath (Join-Path $root 'bin\DCS_server.exe'))) {
+            (Get-Item -LiteralPath $root).FullName
         }
     }
 }
@@ -80,10 +96,27 @@ function Invoke-MfdSetup {
     if ($Mode -ne 'check' -and (Get-Process -Name DCS -ErrorAction SilentlyContinue)) {
         throw 'Close DCS before changing the cockpit files.'
     }
-    & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player | Out-Host
+    $extra = @()
+    if ($Mode -ne 'remove' -and -not $DcsRoot -and
+        -not (Test-Path -LiteralPath (Join-Path $Player '.growler-mfd-test-backup'))) {
+        $clients = @(Get-MfdClientRoots | Sort-Object -Unique)
+        if ($clients.Count) {
+            $DcsRoot = Select-GrowlerCandidate $clients 'DCS client installation'
+        } else {
+            $DcsRoot = (Read-Host 'Enter the DCS client installation folder containing bin and Scripts').Trim('"')
+            if (-not $DcsRoot) { throw 'No DCS client selected.' }
+        }
+    }
+    if ($DcsRoot) {
+        if ($DcsRoot -notmatch '^[A-Z]:[\\/]') { throw 'Select a local DCS client folder.' }
+        Write-Host "DCS client: $DcsRoot"
+        $extra = @('--dcs-root', $DcsRoot)
+    }
+    Write-Host 'Revision 5 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
+    & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player @extra | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
     if ($Mode -eq 'install') {
-        Write-Host 'EA-18G test only. Check SCS Left, TDC and left MDI bindings. Open left TAC, press PB2, then SCS Left.'
+        Write-Host 'Use existing EA-18G bindings. Open left TAC, press PB2, then SCS Left. Look for GrowlerMFD in dcs.log.'
         Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
     }
 }
