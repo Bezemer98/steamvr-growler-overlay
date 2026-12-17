@@ -1,26 +1,20 @@
-# EA-18G HSD · checklist HOTAS test · revision 9
+# EA-18G · SA with native EW status · revision 10
 
-Open **left SUPT → CHKLST (PB11)**. Revision 9 appends test indicators to the normal checklist on the EA-18G left display. The original TAC menu and SA page stay untouched. The stock checklist has no cursor. This test checks whether CJS allows native priority and exposes SA cursor coordinates on that format. It never simulates focus or slew.
+Open **left TAC → SA (PB13)**. The original CHKLST and TAC pages are untouched. Native SA still owns the cursor, priority and pushbuttons. The new read-only Lua link mirrors the existing panel's collection mode and transmit status, including while the panel is hidden. No command, target or aircraft identifier crosses this link.
 
-![Simulated checklist states](../screenshots/mfd/mfd-test.png)
+![Generated preview of simulated EW states over a simplified SA background](../screenshots/mfd/mfd-test.png)
 
-## Install on the client
+## Client test
 
-1. Close DCS. Extract the full ZIP or update the MFD-test checkout below. Use Python 3.10+ and run both launchers as administrator if DCS is protected.
-2. With revision 8 installed, run **uninstall-mfd.bat** from this package first. Wait for `MFD test remove OK`. This restores the original SA and TAC files. For JAM revision 7 use its own uninstaller. Revisions 1–6 are also recognized.
-3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Wait for `MFD test install OK`. Keep the backup inside the Player Module.
+1. Close DCS and extract the whole ZIP. Use Python 3.10+ and run the launchers as administrator if DCS is protected.
+2. Run **uninstall-mfd.bat** first for revision 9 or 8. Wait for removal to complete. For JAM revision 7 use its own uninstaller.
+3. Ensure the normal native panel and relay are installed in the active client profile. Run **autoinstall-mfd.bat** and check for `Read-only EW display using existing client hook` and `MFD test install OK`. With no compatible installed panel the link cannot work.
+4. Start your usual Growler mission and relay. In the EA-18G check stock CHKLST, then open left SA. Compare the lower status line with the native panel (Ctrl+Shift+J). Change collection mode in the panel, hide it, and confirm the new mode remains on SA. Check TX against the panel. SA cannot change these settings in this test.
+5. In A/G try SCS Left, Right, Aft, Forward and Left. The EW box and plus should follow the left priority diamond. Check slew, TDC depress and STEP where available. Cursor ticks should follow the stock cursor. Check for overlap with map symbols. Right SA should remain unchanged.
 
-This opt-in build keeps revision 8 input handling, including the shared client loader patch. It changes five CJS files and adds a passive Lua device. Use a local desktop mission first. Multiplayer integrity checks and headset behavior are unverified.
+**EW NO LINK** means no recent local answer. **EW WAIT** means the panel answered without current usable data. Keep `build/mfd-install.log` and the same session's `Logs/dcs.log`. Search for `GrowlerMFD`, `revision=10`, `EW panel r10`, `EW unavailable stage=`, `EW status=` and `markers`. Code 0 means no link, 1 means waiting, 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS. Even mode codes mean TX off.
 
-## Flight test
-
-1. In an EA-18G in A/G, check normal left TAC and SA. The extra HSD labels, box and cursor ticks should be gone. Confirm SCS and TDC behavior on SA as a baseline.
-2. Give the right DDI priority. Open left **SUPT → CHKLST**. Look for HSD TEST above the checklist.
-3. Press SCS Left and pause. If CJS grants priority, expect a box around HSD TEST, TDC text and a diamond. If nothing changes or the format changes, record that result.
-4. Slew both axes. Note whether two cursor bars appear and whether they move and stop correctly. A stationary cursor or priority without a cursor is a useful result. TDC depress remains native and has no custom checklist action.
-5. Transfer right, aft and forward, returning left between tests. The box, TDC label, diamond and cursor should disappear on loss of priority. Recheck SA and the right checklist.
-
-Save `build/mfd-install.log`, the flight's `Logs/dcs.log` and ideally a short recording. Search for `GrowlerMFD`, `revision=9`, `LMDI=HSD`, `+priority`, `+diamond` and `+cursor`. The latter two identify test shapes. Only a visual check confirms movement. Missing exports are inconclusive. The log also samples PB11 and the other displays during the test.
+This opt-in test patches the client input loader, five CJS files and the existing profile's panel hook, adding a cockpit device and a private local link file. Remove before updating DCS, CJS or the native panel. Multiplayer integrity checks, cockpit LuaSocket access and VR behavior need live verification.
 
 ## Inputs and removal
 

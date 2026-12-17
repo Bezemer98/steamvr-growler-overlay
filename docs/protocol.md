@@ -341,3 +341,9 @@ solo mission and only to its authenticated owner-slot response: enabled, busy,
 live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
+
+## Optional SA display test r10
+
+The installed panel hook serves read-only display codes on IPv4 loopback. The installer generates a random high port and independent 64-character hex token in the profile's Scripts/GrowlerNativePanel/mfd10.link. Do not share that file. No relay credentials or SET commands are involved.
+
+The cockpit polls every 400 ms with the token, a space and a 13-digit millisecond timestamp. The panel checks source, token and one-second freshness, handles up to four packets of 100 bytes per 100 ms and echoes the request with one space and one digit. Code 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 respectively plus one for TX on. Cockpit code 0 means unavailable. Replies must match the current poll. Data expires after 1.5 seconds at each end. This optional display has no authority over mission state.

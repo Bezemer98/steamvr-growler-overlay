@@ -543,7 +543,7 @@ def render_pod_card_views(fixture, status, output):
 
 
 def render_mfd_probe(output):
-    """Render the CHKLST additions against a simplified checklist excerpt."""
+    """Render the SA status layer with simulated EW and priority inputs."""
     from lupa.lua51 import LuaRuntime
     from PySide6.QtGui import QPen
 
@@ -553,8 +553,11 @@ def render_mfd_probe(output):
     lua = LuaRuntime()
     lua.execute("""
         MDG_init_specifics='MDI_left_specifics.lua'
-        STROKE_FNT_DFLT_120=24
-        function addPlaceholderParam(n) shown[n]=true end
+        STROKE_FNT_DFLT_120=24; STROKE_FNT_DFLT_100=20; TDC_Root='cursor'
+        function addPlaceholderParam(n,p,parent,c,h)
+            local v=h[1]=='GRW_L_TEST_ENABLED' and 1 or status
+            shown[n]=(not parent or shown[parent]) and v>c[1][3] and v<c[1][4]
+        end
         function addPlaceholder(n,p,parent,c)
             local on={TDC_assignedDisplay=priority, MPD_SA_TDCPosition=position}
             shown[n]=shown[parent] and on[c[1][1]]
@@ -567,11 +570,11 @@ def render_mfd_probe(output):
             return {}
         end
         function addStrokeLine(n,l,p,r,parent)
-            if shown[parent] then lineAt(p[1],p[2],l) end
+            if shown[parent] then lineAt(p[1],p[2],l,r) end
         end
     """)
     page = (Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text()
-    image = QImage(1560, 484, QImage.Format_RGB32)
+    image = QImage(1560, 686, QImage.Format_RGB32)
     image.fill(QColor('#111c25'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
@@ -584,11 +587,11 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT SUPT > CHKLST   /   REV 09',780,34,25,'#eef6fa')
-    for i, title in enumerate(['No priority', 'Priority only', 'Priority and cursor']):
+    label('EA-18G   /   LEFT TAC > SA   /   REV 10',780,34,25,'#eef6fa')
+    for i, title in enumerate(['Panel unavailable', 'Panel connected', 'Left TDC priority']):
         cx = 268+512*i
         label(title,cx,83,21,'#cff3e1')
-        painter.fillRect(cx-250,112,500,304,QColor('#030b08'))
+        painter.fillRect(cx-250,112,500,500,QColor('#030b08'))
 
         def text_at(value,u,v,size):
             label(value,cx+u*.48,360-v*.48,size*.64,green)
@@ -601,21 +604,31 @@ def render_mfd_probe(output):
             painter.drawRect(round(-w*.24),round(-h*.24),round(w*.48),round(h*.48))
             painter.restore()
 
-        def line(u,v,length):
-            painter.setPen(QPen(QColor(green),1.8))
-            painter.drawLine(QPointF(cx+u*.48,360-v*.48),QPointF(cx+u*.48,360-(v+length)*.48))
+        def line(u,v,length,rotation):
+            painter.setPen(QPen(QColor('#fff196'),1.8))
+            x = cx+60+u*.48
+            painter.drawLine(QPointF(x,310),QPointF(x+(-1 if rotation>0 else 1)*length*.48,310))
 
-        for col,words in [(-98,['LAND','WHEELS','FLAPS','HOOK','ANTI SKID','HARNESS','DISPENSER']),
-                          (90,['T.O.','CONTROLS','WINGS','TRIM','FLAPS','HOOK','HARNESS'])]:
-            for j,word in enumerate(words):
-                label(word,cx+col,164+j*22,18,'#b6d6c6')
+        painter.setPen(QColor('#446455'))
+        painter.drawEllipse(QPointF(cx,360),192,192)
+        for word,u,v in [('N',0,355),('W',-360,0),('E',360,0),('MAP',-336,480),
+                         ('DCLTR',-167,480),('40',2,480),('DCNTR',340,480)]:
+            text_at(word,u,v,24)
+        painter.setPen(QColor('#b6d6c6'))
+        painter.drawLine(cx-12,360,cx+12,360)
+        painter.drawLine(cx,353,cx,369)
+        if i==2:
+            box(448,455,18,18,True)
+            painter.setPen(QColor('#fff196'))
+            for x in (cx+45,cx+75):
+                painter.drawLine(x,297,x,323)
         g = lua.globals()
         g.textAt, g.boxAt, g.lineAt = text_at, box, line
-        g.priority, g.position = i>0, i==2
-        g.shown = lua.table()
+        g.priority, g.status = i==2, [0,4,7][i]
+        g.shown = lua.table(cursor=i==2)
         lua.execute(page)
-    label('Generated preview   /   Simulated controller states and simplified checklist   /   Cursor travel pending DCS test',
-          780,450,17,'#9bbed0')
+    label('Generated preview   /   Simulated panel values and simplified SA background   /   Live DCS test pending',
+          780,650,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
 
@@ -673,7 +686,7 @@ def main():
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
     track_views.add_argument('--hsd-demo',action='store_true',help='Render offline HSD example pages')
-    track_views.add_argument('--mfd-test',action='store_true',help='Render checklist priority test')
+    track_views.add_argument('--mfd-test',action='store_true',help='Render SA and EW test')
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')

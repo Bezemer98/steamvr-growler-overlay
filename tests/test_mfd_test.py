@@ -53,7 +53,7 @@ class NativeDisplayTests(unittest.TestCase):
             indications[1]="TDC_Line_Right private"
             advance(10)
             assert(calls==3)
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY GRW_CHECK_DIAMOND GRW_HSD_TICK_L private"
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY TDC_diamond_box GRW_HSD_TICK_L private"
             advance(10)
             indications[1]="GRW_HSD_READY"
             indications[2]="TDC_diamond_box"
@@ -74,7 +74,7 @@ class NativeDisplayTests(unittest.TestCase):
             assert(calls==prior and params.GRW_L_TEST_ENABLED==0 and params.GRW_HSD_FOCUS==nil)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
-        for expected in ("LMDI=stock_cursor", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
+        for expected in ("LMDI=no_marker", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
                          "AMPCD=diamond", "HUD=dot", "LMDI=HSD+priority"):
             self.assertIn(expected, trace)
         self.assertNotIn("private", trace)
@@ -90,7 +90,7 @@ class NativeDisplayTests(unittest.TestCase):
             advance(10)
             list_indication=nil
             advance(40)
-            assert(params.GRW_L_TEST_ENABLED==1 and #events < 10)
+            assert(params.GRW_L_TEST_ENABLED==1 and #events < 13)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
         for expected in ("bad_index", "read_failed", "unavailable"):
@@ -105,43 +105,79 @@ class NativeDisplayTests(unittest.TestCase):
 
     def test_layer_uses_native_priority_and_cursor_transform(self):
         self.lua.execute("""
+            TDC_Root="nativeRoot"
             function addPlaceholderParam(n,p,parent,c,h)
-                assert(h[1]=="GRW_L_TEST_ENABLED")
-                visible[n]=enabled
+                local v=h[1]=="GRW_L_TEST_ENABLED" and (enabled and 1 or 0) or code
+                visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
             function addPlaceholder(n,p,parent,c)
-                if n=="GRW_HSD_SOI" then
-                    assert(c[1][1]=="TDC_assignedDisplay")
-                    visible[n]=visible[parent] and priority
-                else
-                    assert(parent=="GRW_HSD_SOI" and c[1][1]=="MPD_SA_TDCPosition")
-                    visible[n]=visible[parent] and position
-                end
+                assert(c[1][1]=="TDC_assignedDisplay")
+                visible[n]=visible[parent] and priority
             end
             function addStrokeText(n,v,s,a,p,parent) visible[n]=visible[parent] end
-            function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent]; return {} end
+            function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent] end
             function addStrokeLine(n,l,p,r,parent) visible[n]=visible[parent] end
         """)
         self.g.draw = self.lua.compile((patch.SOURCE / "page.lua").read_bytes())
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,7 do
+                for i=0,63 do
                     enabled=i%2==1
                     priority=i%4>=2
-                    position=i>=4
-                    visible={}
+                    position=i%8>=4
+                    code=math.floor(i/8)
+                    visible={nativeRoot=priority and position}
                     draw()
                     local left=display=='MDI_left' and enabled
                     assert((not not visible.GRW_HSD_READY)==left)
                     assert((not not visible.GRW_HSD_PRIORITY)==(left and priority))
-                    assert(visible.GRW_HSD_PRIORITY==visible.GRW_HSD_BOX)
-                    assert(visible.GRW_HSD_PRIORITY==visible.GRW_CHECK_DIAMOND)
                     assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position))
-                    assert(visible.GRW_HSD_TICK_R==visible.GRW_HSD_TICK_L)
+                    for j=1,8 do
+                        assert((not not visible['GRW_EW_LABEL_'..j])==(left and code==j-1))
+                    end
                 end
             end
         """)
+
+    def test_read_only_panel_poll_and_stale_cleanup(self):
+        self.lua.execute("""
+            now=1800000000; base=""; ready=true; running=true; lastReply=now
+            state={esm={task="FOCUS"},xmit=true}
+            LockOn_Options={script_path=""}
+            local secret=string.rep("a",64)
+            io.open=function()return {read=function()return 55555," "..secret end,close=function()end} end
+            hook={onSimulationFrame=function()frames=(frames or 0)+1 end,onSimulationStop=function()stopped=true end}
+            socket={gettime=function()return now end,udp=function()
+                return {settimeout=function()return true end,close=function()end,
+                    setpeername=function(_,ip) return ip=="127.0.0.1" end,
+                    setsockname=function(_,ip) return ip=="127.0.0.1" end,
+                    send=function(_,v) request=v end,
+                    receivefrom=function()local v=request; request=nil; return v,"127.0.0.1",32123 end,
+                    sendto=function(_,v) reply=v end,
+                    receive=function()local v=reply; reply=nil; return v end}
+            end}
+            package.loaded.socket=socket
+        """)
+        self.lua.execute((patch.SOURCE / "ew_panel.lua").read_bytes())
+        self.lua.execute("""
+            post_initialize()
+            update(); hook.onSimulationFrame(); update()
+            assert(params.GRW_EW_STATUS==7 and frames==1)
+            now=now+0.4; state.esm.task='WIDE'; state.xmit=false
+            advance(3); hook.onSimulationFrame(); update()
+            assert(params.GRW_EW_STATUS==2)
+            now=now+2; advance(3); hook.onSimulationFrame(); update()
+            assert(params.GRW_EW_STATUS==1)
+            hook.onSimulationStop(); assert(stopped)
+            now=now+2; reply=string.rep("b",64).." 1800000004400 7"; update()
+            assert(params.GRW_EW_STATUS==0)
+            release()
+        """)
+        panel = (patch.SOURCE.parent / "Growler_NativePanel.lua").read_bytes()
+        self.lua.compile(patch.patch_panel(panel))
+        with self.assertRaises(ValueError):
+            patch.patch_panel(patch.patch_panel(panel))
 
 
 LOADER_FIXTURE = b"""
@@ -421,8 +457,8 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             defs.start()
             self.addCleanup(defs.stop)
             digests = {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}
-            del digests[patch.SA]
-            with override.object(patch, 'CHECK_HASH', digests.pop(patch.CHECK)), override.dict(patch.HASHES, digests):
+            del digests[patch.CHECK]
+            with override.object(patch, 'SA_HASH', digests.pop(patch.SA)), override.dict(patch.HASHES, digests):
                 replace = patch.replace
                 events = []
 
@@ -478,17 +514,17 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                     self.assertIsNone(profile.keyCommands[2].growler_hsd_rev)
                     self.assertEqual(profile.axisCommands[1].growler_hsd_rev, 8)
                     self.assertEqual(profile.axisCommands[1].action, 3044)
-                for name in (patch.MENU, patch.SA):
+                for name in (patch.MENU, patch.CHECK):
                     self.assertEqual((root / name).read_bytes(), data[name])
-                checklist = root / patch.CHECK
-                content = checklist.read_bytes()
-                self.assertTrue(content.startswith(data[patch.CHECK]))
-                self.assertIn(b"GRW_CHECK_ROOT", content)
+                page = root / patch.SA
+                content = page.read_bytes()
+                self.assertTrue(content.startswith(data[patch.SA]))
+                self.assertIn(b"GRW_HSD_ROOT", content)
                 LuaRuntime().compile(content)
-                checklist.write_bytes(content + b"-- local edit")
+                page.write_bytes(content + b"-- local edit")
                 with self.assertRaisesRegex(ValueError, "Changed since install"):
                     patch.apply(root, 'remove')
-                checklist.write_bytes(content)
+                page.write_bytes(content)
                 patch.apply(root, 'install')
                 patch.apply(root, 'check')
                 self.assertEqual(device.read_bytes(), installed)
