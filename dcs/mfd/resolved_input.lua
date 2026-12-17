@@ -1,4 +1,4 @@
--- GrowlerMFD resolved input r6. Inserted locally before DCS registers combos.
+-- GrowlerMFD resolved input r8. Inserted locally before DCS registers combos.
 -- Keep the profile database and combo/filter tables intact.
 local function growlerResolvedInput(layer, kind, commands, profileName, modifiers)
     if layer ~= "Unit EA-18G" and layer ~= "EA-18G" then return commands end
@@ -8,7 +8,7 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
         if ok then logger = module end
     end
     local function trace(message)
-        local line = "loader r6 layer=" .. layer .. " " .. kind .. " " .. message
+        local line = "loader r8 layer=" .. layer .. " " .. kind .. " " .. message
         if type(logger) == "table" and type(logger.write) == "function" and
            pcall(logger.write, "GrowlerMFD", logger.INFO, line) then return end
         if type(print) == "function" then pcall(print, "GrowlerMFD " .. line) end
@@ -58,67 +58,66 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
         if InputData.getKeyIsInUseInUiLayer(device, key) then return "ui_layer" end
     end
 
-    -- These independent test actions are never forwarded to native controls.
-    -- BTN19 is the gap in the hat. The CJS MT-50CM3 template suggests the TDC.
-    local probeStage = "layout"
-    local function probes(occupied)
+    -- Only fill gaps verified on the r6 throttle layout. Register directly
+    -- with CJS, so the same control follows priority across all EA-18G pages.
+    local checkStage = "layout"
+    local function additions(occupied)
         local extra = {}
         local device = findThrottle()
         if not device then
-            trace("probe skipped reason=no_unique_vpc_layout")
+            trace("binding skipped reason=no_unique_vpc_layout")
             return extra
         end
-        local function candidate(native, key, id)
-            probeStage = "check_"..key
+        local function candidate(native, key)
+            checkStage = "check_"..key
             local reason = occupied[native] and "existing_controller_binding" or reserved(device, key)
             if reason then
-                trace("probe skipped input="..key.." reason="..reason)
+                trace("binding skipped input="..key.." reason="..reason)
                 return
             end
             local combo = {key=key,valid=true}
-            local row = {cockpit_device_id=83,combos={[device]={combo}}}
+            local row = {cockpit_device_id=13,combos={[device]={combo}}}
             if axis then
-                probeStage = "filter_"..key
+                checkStage = "filter_"..key
                 combo.filter = InputData.createAxisFilter({invert=key=="JOY_Y",deadzone=0.03})
-                row.action = id
+                row.action = native
             else
-                row.down, row.up, row.value_down, row.value_up = id, id, 1, 0
+                row.down, row.up, row.value_down, row.value_up = native, native, 1, 0
             end
-            extra[#extra+1] = row
-            trace("probe candidate input="..key.." code="..id.." scope=HSD")
+            extra[#extra+1] = {command=row, key=key, native=native}
         end
         if axis then
-            candidate(3044,"JOY_X",3117)
-            candidate(3043,"JOY_Y",3118)
+            candidate(3044,"JOY_X")
+            candidate(3043,"JOY_Y")
         else
-            candidate(3007,"JOY_BTN19",3111)
-            candidate(3023,"JOY_BTN13",3116)
+            candidate(3007,"JOY_BTN19")
+            candidate(3023,"JOY_BTN13")
         end
         return extra
     end
 
     local function resolve()
         -- Require the matching EA-18G test profile, even on another Saved Games instance.
-        local target
+        local marked
         for _, c in ipairs(commands) do
-            if c.growler_hsd_rev == 6 and c.cockpit_device_id == 83 and
-               ((axis and c.action == 3010) or (not axis and c.down == 3001)) then
-                target = c.cockpit_device_id
+            if c.growler_hsd_rev == 8 and c.cockpit_device_id == 13 and
+               ((axis and c.action == 3044) or (not axis and c.down == 3007)) then
+                marked = true
                 break
             end
         end
-        if not target then
+        if not marked then
             trace("bypass reason=missing_profile_marker")
             return commands
         end
 
         -- IDs verified against the pinned CJS command_defs.lua and devices.lua.
         local mapping = axis and {
-            [3044]={3107,"TDC-X"}, [3043]={3108,"TDC-Y"}
+            [3044]="TDC-X", [3043]="TDC-Y"
         } or {
-            [3007]={3101,"SCS-left"}, [3021]={3102,"TDC-left"},
-            [3022]={3103,"TDC-right"}, [3019]={3104,"TDC-up"},
-            [3020]={3105,"TDC-down"}, [3023]={3106,"TDC-depress"}
+            [3005]="SCS-forward", [3006]="SCS-aft", [3007]="SCS-left",
+            [3008]="SCS-right", [3045]="SCS-depress", [3021]="TDC-left", [3022]="TDC-right",
+            [3019]="TDC-up", [3020]="TDC-down", [3023]="TDC-depress"
         }
         local out, seen, occupied, count = {}, {}, {}, 0
         for i, c in ipairs(commands) do
@@ -132,11 +131,6 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
                     return commands
                 end
                 seen[native] = true
-                local copy = {}
-                for k,v in pairs(c) do copy[k] = v end
-                copy.cockpit_device_id = target
-                if axis then copy.action = route[1] else copy.down,copy.up = route[1],route[1] end
-                out[i] = copy
                 count = count+1
                 local valid, other, keyboard, controller = 0, 0, 0, 0
                 for device, combos in pairs(c.combos or {}) do
@@ -150,24 +144,26 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
                         end
                     end
                 end
-                trace("match=" .. route[2] .. " native=13/" .. native .. " test=" ..
-                    target .. "/" .. route[1] .. " valid=" .. valid .. " invalid=" .. other ..
+                trace("match=" .. route .. " native=13/" .. native .. " valid=" .. valid .. " invalid=" .. other ..
                     " keyboard="..keyboard.." nonkeyboard="..controller)
             end
         end
         for native, route in pairs(mapping) do
             if not seen[native] then
-                trace("bypass reason=missing_row action=" .. route[2])
+                trace("bypass reason=missing_row action=" .. route)
                 return commands
             end
         end
-        local ok, extra = pcall(probes, occupied)
+        local ok, extra = pcall(additions, occupied)
         if ok then
-            for _, row in ipairs(extra) do out[#out+1] = row end
+            for _, entry in ipairs(extra) do
+                out[#out+1] = entry.command
+                trace("binding added input="..entry.key.." native=13/"..entry.native.." scope=EA-18G")
+            end
         else
-            trace("probe skipped reason=compatibility_check_failed stage="..probeStage)
+            trace("binding skipped reason=compatibility_check_failed stage="..checkStage)
         end
-        trace("routed=" .. count .. " probes=" .. (#out-#commands))
+        trace("passthrough=" .. count .. " added=" .. (#out-#commands))
         return out
     end
     local ok, result = pcall(resolve)

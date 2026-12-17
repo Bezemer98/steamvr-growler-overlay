@@ -26,267 +26,129 @@ hotas_commands={STICK_SENSOR_CONTROL_LEFT=3007,
 """
 
 
-class MfdProbeTests(unittest.TestCase):
+class NativeDisplayTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime()
         self.g = self.lua.globals()
-        self.lua.execute(PROFILE)
         self.lua.execute("""
-            model='EA-18G'
-            LockOn_Options={script_path='test/'}
-            function dofile() end
-            sent={}; hidden={}
-            function dispatch_action(d,k,v) table.insert(sent, {d,k,v}) end
-            function get_clickable_element_reference(n)
-                return {hide=function(_,state) hidden[n]=state end}
+            params = {LMDI_INDICATOR_INDEX=1, RMDI_INDICATOR_INDEX=2, AMPCD_INDICATOR_INDEX=3,
+                      HUD_INDICATOR_INDEX=0}
+            aircraft='EA-18G'
+            function get_aircraft_type() return aircraft end
+            function get_param_handle(name)
+                return {get=function() return params[name] end, set=function(_,v) params[name]=v end}
             end
-            events={}
-            log={INFO=1,write=function(tag,level,msg) table.insert(events,tag.." "..msg) end}
-            params={LMDI_INDICATOR_INDEX=2}
-            function get_aircraft_type() return model end
-            function make_default_activity(dt) assert(dt==0.05) end
-            function get_param_handle(k)
-                return {get=function() return params[k] end,
-                        set=function(_,v) params[k]=v end}
-            end
-            screen='GRW_LEFT_TAC'
-            function get_cockpit_draw_argument_value(a) assert(a==55) return pb end
-            function list_indication(id) assert(id==2) return screen end
+            events,indications,calls={},{},0
+            log={INFO=1,write=function(_,_,line)table.insert(events,line)end}
+            function make_default_activity(t) period=t end
+            function list_indication(id) calls=calls+1; return indications[id] end
+            function advance(n) for i=1,n do update() end end
         """)
-        self.lua.execute((patch.SOURCE / 'device.lua').read_text())
-        self.g.post_initialize()
+        self.lua.execute((patch.SOURCE / "device.lua").read_bytes())
 
-    def test_method_logging_is_bounded_and_omits_display_contents(self):
+    def test_logging_is_passive_bounded_and_follows_transfer(self):
         self.lua.execute("""
-            screen='GRW_LEFT_TAC PRIVATE TEST CONTENT'
-            SetCommand(3001,1)
-            SetCommand(3001,0)
-            for i=1,1200 do update() end
+            post_initialize()
+            assert(SetCommand==nil and params.GRW_L_TEST_ENABLED==1)
+            indications[1]="GRW_LEFT_TAC private"
+            advance(10)
+            assert(calls==3)
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY TDC_diamond_box GRW_HSD_TICK_L private"
+            advance(10)
+            indications[1]="GRW_HSD_READY"
+            indications[2]="TDC_diamond_box"
+            advance(10)
+            indications[2]=nil
+            indications[3]="TDC_diamond_box"
+            advance(10)
+            indications[3]=nil
+            indications[0]="TDC_priority_symbol"
+            advance(10)
+            indications[0]=nil
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY SC Box"
+            advance(310)
+            assert(#events < 15 and calls < 750)
             release()
+            local prior=calls
+            advance(10)
+            assert(calls==prior and params.GRW_L_TEST_ENABLED==0 and params.GRW_HSD_FOCUS==nil)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
-        for event in ('GrowlerMFD device.load', 'post_initialize aircraft=EA-18G enabled=true',
-                      'SetCommand binding=3001 down', 'SetCommand binding=3001 up',
-                      'checkTac method=binding index=2 result=marker_found',
-                      'toggle method=binding page=1', 'update counter=60', 'release active=true'):
-            self.assertIn(event, trace)
-        self.assertNotIn('PRIVATE', trace)
-        self.assertEqual(trace.count('update counter='), 2)
-        self.assertLess(len(self.g.events), 20)
+        for expected in ("LMDI=TAC", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
+                         "AMPCD=diamond", "HUD=dot", "LMDI=HSD+priority+step"):
+            self.assertIn(expected, trace)
+        self.assertNotIn("private", trace)
 
-    def test_argument_failure_logged_once_and_binding_still_works(self):
+    def test_missing_telemetry_never_disables_overlay_or_assigns_focus(self):
         self.lua.execute("""
-            screen='GRW_LEFT_TAC'
-            function get_cockpit_draw_argument_value() error('unavailable') end
-            for i=1,100 do update() end
-            SetCommand(3001,1)
+            post_initialize()
+            params.LMDI_INDICATOR_INDEX=-1
+            advance(6)
+            params.LMDI_INDICATOR_INDEX=1
+            function list_indication() error('private') end
+            function get_cockpit_draw_argument_value() error('private') end
+            advance(10)
+            list_indication=nil
+            advance(40)
+            assert(params.GRW_L_TEST_ENABLED==1 and #events < 10)
         """)
-        self.assertEqual(self.lua.eval("table.concat(events,'|')").count('argument=55 read_failed'), 1)
-        self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 1)
-
-    def test_pb_edges_and_return(self):
-        g = self.g
-        g.screen, g.pb = 'SUPT', 1
-        g.update()
-        g.screen = 'GRW_LEFT_TAC'
-        g.update()
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-        g.pb = 0
-        g.update()
-        g.pb = 1
-        g.update()
-        for _ in range(20):
-            g.update()
-        self.assertEqual(g.params.GRW_L_TEST_SECONDS, 1)
-        g.pb = 0
-        g.update()
-        g.pb = 1
-        g.update()
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-        self.assertEqual(g.params.GRW_L_TEST_SECONDS, 0)
         trace = self.lua.eval("table.concat(events,'|')")
-        self.assertEqual(trace.count("checkTac method=PB2 index=2 result=marker_found"), 2)
-        self.assertEqual(trace.count("toggle method=PB2"), 2)
-
-    def test_binding_and_cleanup(self):
-        g = self.g
-        g.list_indication = None
-        g.pb = 1
-        g.update()
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-        g.SetCommand(3001, 1)
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-        g.SetCommand(3001, 0)
-        self.lua.execute("function list_indication() return 'GRW_LEFT_TAC' end")
-        g.SetCommand(3001, 1)
-        g.SetCommand(3001, 1)
-        g.SetCommand(3001, 0)
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 1)
-        g.release()
-        self.assertEqual(g.params.GRW_L_TEST_ENABLED, 0)
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-
-    def tap(self, command):
-        self.g.SetCommand(command, 1)
-        self.g.SetCommand(command, 1)
-        self.g.SetCommand(command, 0)
-
-    def test_hat_focus_select_back(self):
-        p = self.g.params
-        self.tap(3001)
-        self.g.screen = 'GRW_HSD_READY'
-        self.tap(3002)
-        self.tap(3007)
-        self.assertEqual(p.GRW_HSD_CURSOR, 6)
-        self.tap(3007)
-        self.tap(3009)
-        self.assertEqual(p.GRW_HSD_CURSOR, 9)
-        self.tap(3002)
-        self.tap(3003)
-        self.tap(3004)
-        self.assertEqual((p.GRW_HSD_CURSOR, p.GRW_HSD_PICK), (9, 0))
-        self.tap(3002)
-        self.tap(3003)
-        self.tap(3004)
-        self.tap(3009)
-        self.assertEqual((p.GRW_HSD_CURSOR, p.GRW_HSD_PICK), (4, 1))
-        self.tap(3005)
-        self.assertEqual((p.GRW_L_TEST_PAGE, p.GRW_HSD_PICK), (1, 0))
-        self.tap(3005)
-        self.assertEqual((p.GRW_L_TEST_PAGE, p.GRW_HSD_FOCUS), (0, 0))
-
-    def test_axes_and_departure(self):
-        g = self.g
-        self.tap(3001)
-        g.screen = 'GRW_HSD_READY'
-        self.tap(3002)
-        for v in (0.2, 0.7, 0.5, -0.8):
-            g.SetCommand(3010, v)
-        self.assertEqual(g.params.GRW_HSD_CURSOR, 6)
-        g.SetCommand(3010, 0)
-        g.SetCommand(3010, -1)
-        g.SetCommand(3011, 1)
-        self.assertEqual(g.params.GRW_HSD_CURSOR, 2)
-        g.screen = 'SUPT'
-        self.tap(3004)
-        self.assertEqual(g.params.GRW_HSD_PICK, 0)
-        for _ in range(10):
-            g.update()
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-        self.tap(3001)
-        self.assertEqual(g.params.GRW_L_TEST_PAGE, 0)
-
-    def test_native_routing_and_bezel_restore(self):
-        g = self.g
-        self.tap(3101)
-        self.assertEqual(len(g.sent), 2)
-        self.assertEqual(tuple(g.sent[1].values()), (13, 3007, 1))
-        g.SetCommand(3107, 0.8)
-        self.tap(3001)
-        self.assertEqual(g.sent[4][3], 0)
-        self.assertEqual(g.params.GRW_HSD_FOCUS, 0)
-        self.assertEqual(sum(g.hidden.values()), 19)
-        self.assertIsNone(g.hidden.pnt_55)
-        self.assertIsNone(g.hidden.pnt_71)
-        self.assertTrue(g.hidden.pnt_75)
-        self.tap(3103)
-        self.assertEqual(g.params.GRW_HSD_CURSOR, 5)
-        self.tap(3101)
-        self.tap(3101)
-        self.tap(3103)
-        self.tap(3106)
-        g.SetCommand(3108, 1)
-        self.assertEqual((g.params.GRW_HSD_CURSOR, g.params.GRW_HSD_PICK), (3, 6))
-        self.tap(3001)
-        self.assertFalse(any(g.hidden.values()))
-        self.assertEqual(len(g.sent), 4)
-        self.tap(3104)
-        self.assertEqual(tuple(g.sent[5].values()), (13, 3019, 1))
-        self.assertEqual(tuple(g.sent[6].values()), (13, 3019, 0))
-
-    def test_bezel_unavailable_warns_and_focus_can_still_work(self):
-        self.g.get_clickable_element_reference = None
-        self.tap(3001)
-        self.tap(3101)
-        self.assertEqual(self.g.params.GRW_HSD_BEZEL, 0)
-        self.assertEqual(self.g.params.GRW_HSD_FOCUS, 1)
-        self.assertIn('bezel hidden=0/19', self.lua.eval("table.concat(events,'|')"))
-
-    def test_release_owner_across_transitions(self):
-        g = self.g
-        g.SetCommand(3102, 1)
-        self.tap(3001)
-        g.SetCommand(3102, 0)
-        self.assertEqual(len(g.sent), 2)
-        g.SetCommand(3106, 1)
-        g.screen = 'SUPT'
-        for _ in range(10):
-            g.update()
-        self.assertFalse(any(g.hidden.values()))
-        g.SetCommand(3106, 0)
-        self.assertEqual(len(g.sent), 2)
-        self.tap(3101)
-        self.assertEqual(len(g.sent), 4)
-
-    def test_slew_logging_and_hysteresis(self):
-        self.tap(3001)
-        self.tap(3101)
-        g = self.g
-        for _ in range(500):
-            g.SetCommand(3107, 0.02)
-        for v in (0.50, 0.24, 0.49, 0.05, -0.5):
-            g.SetCommand(3107, v)
-        trace = self.lua.eval("table.concat(events,'|')")
-        self.assertEqual(trace.count("rx code=3107"), 4)
-        self.assertEqual(trace.count("method=TDC-axisX"), 2)
-        self.assertEqual(g.params.GRW_HSD_CURSOR, 5)
+        for expected in ("bad_index", "read_failed", "unavailable"):
+            self.assertIn(expected, trace)
+        self.assertNotIn("private", trace)
+        self.assertNotIn("HSD+priority", trace)
 
     def test_other_airframes(self):
-        for model in ['FA-18E', 'FA-18F', None]:
-            self.g.model = model
-            self.g.post_initialize()
-            self.g.SetCommand(3001, 1)
-            self.assertEqual(self.g.params.GRW_L_TEST_ENABLED, 0)
-            self.assertEqual(self.g.params.GRW_L_TEST_PAGE, 0)
+        for model in ("FA-18E", "FA-18F", "EA-18G-test", None):
+            self.g.aircraft = model
+            self.lua.execute("post_initialize(); advance(10); assert(params.GRW_L_TEST_ENABLED==0 and calls==0)")
 
-    def test_vpc_probes_are_grid_only_and_never_forwarded(self):
-        g = self.g
-        self.tap(3116)
-        g.SetCommand(3117, 0.8)
-        g.SetCommand(3111, 1)
-        self.tap(3001)
-        g.SetCommand(3111, 0)
-        self.assertEqual(g.params.GRW_HSD_FOCUS, 0)
-        self.tap(3111)
-        self.tap(3111)
-        self.tap(3116)
-        g.SetCommand(3117, 0.7)
-        self.assertEqual((g.params.GRW_HSD_PICK, g.params.GRW_HSD_CURSOR), (5, 6))
-        g.SetCommand(3118, 0.8)
-        self.assertEqual(g.params.GRW_HSD_CURSOR, 3)
-        self.tap(3001)
-        g.SetCommand(3117, 0)
-        g.SetCommand(3118, 0)
-        self.tap(3111)
-        g.release()
-        self.assertEqual(len(g.sent), 0)
-        self.assertIn("method=probe-SCS-left HSD focus=1", self.lua.eval("table.concat(events,'|')"))
-
-    def test_display_gate(self):
-        page = (patch.SOURCE / 'page.lua').read_text()
-        for name in ['MDI_right', 'AMPCD', 'HUD', 'MDI_left']:
-            self.g.MDG_init_specifics = 'path/' + name + '_specifics.lua'
-            self.lua.execute("""
-                seen={}
-                function addPlaceholderParam(n) seen[n]=true end
-                addStrokeText=addPlaceholderParam
-                addStrokeTextParam=addPlaceholderParam
-                addStrokeCircle=addPlaceholderParam
-                addStrokeBox=addPlaceholderParam
-            """)
-            self.lua.execute(page)
-            self.assertEqual(bool(self.g.seen.GRW_TIME), name == 'MDI_left')
-        self.assertEqual(self.lua.eval("table.concat(events,'|')").count("page.ready"), 1)
+    def test_layer_uses_native_priority_and_cursor_transform(self):
+        self.lua.execute("""
+            MDG_DISPL_FMT_LEV1={SA=123}; PB_positions={[13]={500,-27}}
+            TDC_Root="nativeRoot"
+            function addPlaceholderParam(n,p,parent,c,h)
+                assert(h[1]=="GRW_L_TEST_ENABLED" and c[1][1]=="parameter_in_range")
+                parents[n]=parent
+                visible[n]=enabled and (not parent or visible[parent])
+            end
+            function addPlaceholder(n,p,parent,c)
+                assert(c[1][1]=="TDC_assignedDisplay")
+                visible[n]=visible[parent] and priority
+            end
+            function addStrokeText(n,v,s,a,p,parent,c)
+                if c then assert(c[1][1]=="MPD_MENU_FormatLabelShow" and c[1][2]==123) end
+                visible[n]=visible[parent]
+            end
+            function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent] end
+            function addStrokeLine(n,l,p,r,parent,c)
+                assert(parents[parent]==TDC_Root)
+                visible[n]=visible[parent]
+            end
+        """)
+        self.g.draw = self.lua.execute("return function(growlerSurface) " +
+                                       (patch.SOURCE / "page.lua").read_text() + "\nend")
+        self.lua.execute("""
+            for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
+                MDG_init_specifics=display..'_specifics.lua'
+                for i=0,15 do
+                    enabled=i%2==1
+                    priority=i%4>=2
+                    local step=i%8>=4
+                    local sa=i>=8
+                    visible={nativeRoot=priority and not step}
+                    parents={}
+                    draw(sa and 'SA' or 'TAC')
+                    local left=display=='MDI_left' and enabled
+                    assert((not not visible.GRW_LEFT_TAC)==(left and not sa))
+                    assert((not not visible.GRW_HSD_READY)==(left and sa))
+                    assert((not not visible.GRW_HSD_PRIORITY)==(left and sa and priority))
+                    assert(visible.GRW_HSD_PRIORITY==visible.GRW_HSD_BOX)
+                    assert((not not visible.GRW_HSD_TICK_L)==(left and sa and visible.nativeRoot))
+                    assert(visible.GRW_HSD_TICK_R==visible.GRW_HSD_TICK_L)
+                end
+            end
+        """)
 
 
 LOADER_FIXTURE = b"""
@@ -320,11 +182,16 @@ class ResolvedRouterTests(unittest.TestCase):
                 keys[i]={cockpit_device_id=13,down=n,up=n,value_down=1,value_up=0,combos=combos}
             end
             keys[7]={cockpit_device_id=35,down=3012,up=3012}
-            keys[8]={cockpit_device_id=83,down=3001,growler_hsd_rev=6}
+            keys[8]={cockpit_device_id=35,down=3005,up=3005}
+            keys[1].growler_hsd_rev=8
             keys[9]={cockpit_device_id=14,down=3007,up=3007}
             axes[1]={cockpit_device_id=13,action=3044,combos={throttle={{valid=true,filter={invert=true}}}}}
             axes[2]={cockpit_device_id=13,action=3043}
-            axes[3]={cockpit_device_id=83,action=3010,growler_hsd_rev=6}
+            axes[3]={cockpit_device_id=35,action=3010}
+            for i,id in ipairs({3005,3006,3008,3045}) do
+                keys[9+i]={cockpit_device_id=13,down=id,up=id,value_down=1,value_up=0,combos={}}
+            end
+            axes[1].growler_hsd_rev=8
             log={INFO=1,write=function(_,_,line)table.insert(events,line)end}
             InputData={getProfileKeyCommands=function()return keys end,
                        getProfileAxisCommands=function()return axes end}
@@ -342,24 +209,24 @@ class ResolvedRouterTests(unittest.TestCase):
             self.load()
             self.lua.execute("""
                 for i=1,6 do
-                    assert(k[i].down==3100+i and k[i].up==k[i].down and k[i].cockpit_device_id==83)
+                    assert(k[i]==keys[i] and k[i].up==k[i].down and k[i].cockpit_device_id==13)
                     assert(keys[i].cockpit_device_id==13 and k[i].combos==keys[i].combos)
                 end
                 assert(keys[1].down==3007 and k[7]==keys[7] and k[8]==keys[8] and k[9]==keys[9])
                 assert(k[1].combos.stick[1].reformers[1]=='mod')
-                assert(a[1].action==3107 and a[2].action==3108 and axes[1].action==3044)
+                assert(a[1]==axes[1] and a[2]==axes[2] and axes[1].action==3044)
                 assert(a[1].combos==axes[1].combos and a[1].combos.throttle[1].filter.invert)
             """)
         trace = self.lua.eval("table.concat(events,'|')")
-        self.assertIn("match=SCS-left native=13/3007 test=83/3101 valid=1", trace)
+        self.assertIn("match=SCS-left native=13/3007 valid=1", trace)
         self.assertNotIn("JOY_BTN", trace)
 
     def test_loader_logs_through_module_without_global_logger(self):
         self.lua.execute("package.loaded.log=log; log=nil")
         self.load()
         trace = self.lua.eval("table.concat(events,'|')")
-        self.assertIn("keys routed=6", trace)
-        self.assertIn("axes routed=2", trace)
+        self.assertIn("keys passthrough=10", trace)
+        self.assertIn("axes passthrough=2", trace)
 
     def vpc_layout(self):
         self.lua.execute("""
@@ -369,32 +236,36 @@ class ResolvedRouterTests(unittest.TestCase):
             InputData.getKeyIsInUseInUiLayer=function(_,key) return key==uiKey end
             for i,id in ipairs({3005,3006,3008,3045}) do
                 local button=({20,18,17,16})[i]
-                keys[9+i]={cockpit_device_id=13,down=id,up=id,
-                    combos={[vpc]={{key='JOY_BTN'..button,valid=true}}}}
+                keys[9+i].combos[vpc]={{key='JOY_BTN'..button,valid=true}}
             end
             keys[1].combos={Keyboard={{key=',',valid=true,reformers={'RAlt'}}}}
             keys[6].combos={Keyboard={{key='Enter',valid=true}}}
             axes[1].combos={[vpc]={}}
         """)
 
-    def test_keyboard_only_vpc_layout_and_axis_probes(self):
+    def test_keyboard_only_vpc_layout_gets_native_buttons_and_axes(self):
         self.vpc_layout()
         for _ in range(2):
             self.load()
             self.lua.execute("""
                 assert(#keys==13 and #k==15 and #axes==3 and #a==5)
                 assert(k[1].combos.Keyboard[1].reformers[1]=='RAlt')
-                assert(k[14].down==3111 and k[14].up==3111 and k[14].combos[vpc][1].key=='JOY_BTN19')
-                assert(k[15].down==3116 and k[15].combos[vpc][1].key=='JOY_BTN13')
-                assert(a[4].action==3117 and not a[4].combos[vpc][1].filter.invert)
-                assert(a[5].action==3118 and a[5].combos[vpc][1].filter.invert)
-                for i=10,13 do assert(k[i]==keys[i]) end
+                assert(k[14].down==3007 and k[14].up==3007 and k[14].combos[vpc][1].key=='JOY_BTN19')
+                assert(k[15].down==3023 and k[15].up==3023 and k[15].combos[vpc][1].key=='JOY_BTN13')
+                assert(a[4].action==3044 and not a[4].combos[vpc][1].filter.invert)
+                assert(a[5].action==3043 and a[5].combos[vpc][1].filter.invert)
+                for i=1,13 do assert(k[i]==keys[i]) end
+                for i=14,15 do
+                    assert(k[i].cockpit_device_id==13 and k[i].value_down==1 and k[i].value_up==0)
+                end
+                assert(a[4].cockpit_device_id==13 and a[5].cockpit_device_id==13)
+                assert(a[4].combos[vpc][1].filter.deadzone==0.03)
             """)
         trace = self.lua.eval("table.concat(events,'|')")
         self.assertIn("keyboard=1 nonkeyboard=0", trace)
         self.assertNotIn("SIMULATED", trace)
 
-    def test_existing_controls_ui_and_modifiers_win_over_probes(self):
+    def test_existing_controls_ui_and_modifiers_win_over_additions(self):
         self.vpc_layout()
         self.lua.execute("""
             keys[1].combos.stick={{key='JOY_BTN11',valid=true}}
@@ -403,10 +274,24 @@ class ResolvedRouterTests(unittest.TestCase):
             axes[4]={cockpit_device_id=20,action=3030,combos={[vpc]={{key='JOY_Y',valid=false}}}}
         """)
         self.load()
-        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3101 and a[4]==axes[4])")
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3007 and a[4]==axes[4])")
         trace = self.lua.eval("table.concat(events,'|')")
         for reason in ('existing_controller_binding', 'modifier', 'ui_layer', 'assigned'):
             self.assertIn('reason=' + reason, trace)
+
+    def test_second_filter_failure_leaves_axes_unchanged_and_logs_no_additions(self):
+        self.vpc_layout()
+        self.lua.execute("""
+            function InputData.createAxisFilter(filter)
+                if filter.invert then error("incompatible") end
+                return filter
+            end
+        """)
+        self.load()
+        self.lua.execute("assert(#a==#axes and #k==15 and a[1]==axes[1])")
+        trace = self.lua.eval("table.concat(events,'|')")
+        self.assertIn('stage=filter_JOY_Y', trace)
+        self.assertNotIn('axes binding added', trace)
 
     def test_incomplete_or_ambiguous_hat_never_guesses(self):
         self.vpc_layout()
@@ -426,25 +311,39 @@ class ResolvedRouterTests(unittest.TestCase):
         self.vpc_layout()
         self.lua.execute("InputData.getKeyIsInUseInUiLayer=nil")
         self.load()
-        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3101 and a[1].action==3107)")
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1].down==3007 and a[1].action==3044)")
         trace = self.lua.eval("table.concat(events,'|')")
         self.assertIn('compatibility_check_failed stage=check_JOY_BTN19', trace)
 
     def test_other_layers_and_unmarked_profiles_pass_through(self):
+        self.vpc_layout()
         for layer in ("Unit FA-18E","Unit FA-18F","Unit F-16C_50","Unit EA-18G Test","UI"):
             self.load(layer)
-            self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
-        self.lua.execute("keys[8].growler_hsd_rev=nil; axes[3].growler_hsd_rev=nil")
+            self.lua.execute("assert(#k==#keys and #a==#axes and k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("keys[1].growler_hsd_rev=nil; axes[1].growler_hsd_rev=nil")
         self.load()
-        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1]==keys[1] and a[1]==axes[1])")
 
     def test_malformed_and_duplicate_rows_fail_open(self):
+        self.vpc_layout()
         self.lua.execute("keys[6].up=7; axes[4]=axes[2]")
         self.load()
-        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1]==keys[1] and a[1]==axes[1])")
         self.lua.execute("keys[6].up=3023; keys[2].combos=1; axes[4]=nil; axes[2].action=1")
         self.load()
-        self.lua.execute("assert(k[1]==keys[1] and a[1]==axes[1])")
+        self.lua.execute("assert(#k==#keys and #a==#axes and k[1]==keys[1] and a[1]==axes[1])")
+
+    def test_verified_r6_loader_removal_rejects_modified_helper(self):
+        from unittest.mock import patch as override
+        current = patch.patch_loader(LOADER_FIXTURE)
+        helper = current[current.index(b"-- GrowlerMFD"):current.index(b"local function addKeyCommands(")]
+        old_helper = helper.replace(b"input r8.", b"input r6.")
+        old_loader = current.replace(helper, old_helper)
+        with override.object(patch, "R6_HELPER", hashlib.sha256(old_helper.strip()).hexdigest()):
+            self.assertEqual(patch.patch_loader(LOADER_FIXTURE, old_loader=old_loader, legacy=6), old_loader)
+            changed = old_loader.replace(b"local function growler", b"local function other")
+            with self.assertRaisesRegex(ValueError, "Unrecognized revision 6"):
+                patch.patch_loader(LOADER_FIXTURE, old_loader=changed, legacy=6)
 
     def test_reject_ambiguous_loader(self):
         for data in (b"return {}", LOADER_FIXTURE*2, patch.patch_loader(LOADER_FIXTURE)):
@@ -514,6 +413,7 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             (client / "bin/DCS.exe").touch()
             data = {n: b'-- fixture\nreturn res\n' if n.startswith('Input/') else b'-- fixture\n'
                     for n in patch.HASHES}
+            data[patch.SA] = b'local TDC_Root = "TDC_Root"\n'
             data[patch.MENU] = b'add_PB_label(1, {"A", nil})\naddMenuLabel("TAC", rootName, nil, true)\n'
             for name, raw in data.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -526,7 +426,8 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                                                     for n in patch.ROUTE_DEFS})
             defs.start()
             self.addCleanup(defs.stop)
-            with override.dict(patch.HASHES, {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}):
+            digests = {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}
+            with override.object(patch, 'SA_HASH', digests.pop(patch.SA)), override.dict(patch.HASHES, digests):
                 replace = patch.replace
                 events = []
 
@@ -567,28 +468,32 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                 self.assertEqual(loader.read_bytes(), patch.patch_loader(LOADER_FIXTURE))
                 device = root / patch.DEVICE
                 installed = device.read_bytes()
-                for kind, count in (("joystick", 2), ("keyboard", 0)):
+                for kind in ("joystick", "keyboard"):
                     lua = LuaRuntime()
                     lua.execute(PROFILE)
-                    lua.execute("res={keyCommands={},axisCommands={}}")
-                    profile = lua.execute((root / f"Input/EA-18G/{kind}/default.lua").read_bytes())
-                    self.assertEqual(len(profile.keyCommands), 9)
-                    self.assertEqual(len(profile.axisCommands), count)
-                    self.assertEqual(profile.keyCommands[9].down, 3009)
-                menu = (root / patch.MENU).read_bytes()
-                for display, parent in (("left", "GRW_STOCK_TAC"), ("right", None)):
-                    lua = LuaRuntime()
-                    lua.globals().MDG_init_specifics = f"MDI_{display}_specifics.lua"
                     lua.execute("""
-                        function add_PB_label(i,t) pbParent=t[2] end
-                        function addMenuLabel(n,p) titleParent=p end
-                        function noop() end
-                        addPlaceholderParam=noop;addStrokeText=noop;addStrokeTextParam=noop
-                        addStrokeBox=noop;addStrokeCircle=noop;print=noop
+                        res={keyCommands={{cockpit_device_id=13,down=3007},{cockpit_device_id=35,down=3007}},
+                             axisCommands={{cockpit_device_id=13,action=3044}}}
                     """)
-                    lua.execute(menu)
-                    self.assertEqual(lua.globals().pbParent, parent)
-                    self.assertEqual(lua.globals().titleParent, parent)
+                    profile = lua.execute((root / f"Input/EA-18G/{kind}/default.lua").read_bytes())
+                    self.assertEqual(len(profile.keyCommands), 2)
+                    self.assertEqual(len(profile.axisCommands), 1)
+                    self.assertEqual(profile.keyCommands[1].growler_hsd_rev, 8)
+                    self.assertEqual(profile.keyCommands[1].down, 3007)
+                    self.assertIsNone(profile.keyCommands[2].growler_hsd_rev)
+                    self.assertEqual(profile.axisCommands[1].growler_hsd_rev, 8)
+                    self.assertEqual(profile.axisCommands[1].action, 3044)
+                for name, surface in ((patch.MENU, "TAC"), (patch.SA, "SA")):
+                    page = (root / name).read_bytes()
+                    self.assertTrue(page.startswith(data[name]))
+                    self.assertIn(f'local growlerSurface="{surface}"'.encode(), page)
+                    LuaRuntime().compile(page)
+                sa = root / patch.SA
+                content = sa.read_bytes()
+                sa.write_bytes(content + b"-- local edit")
+                with self.assertRaisesRegex(ValueError, "Changed since install"):
+                    patch.apply(root, 'remove')
+                sa.write_bytes(content)
                 patch.apply(root, 'install')
                 patch.apply(root, 'check')
                 self.assertEqual(device.read_bytes(), installed)

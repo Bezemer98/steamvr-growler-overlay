@@ -11,6 +11,8 @@ SCRIPTS = "Cockpit/Scripts/"
 DEVICES = SCRIPTS + "devices.lua"
 INIT = SCRIPTS + "device_init.lua"
 MENU = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Menu_TAC.lua"
+SA = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/SA/SA.lua"
+SA_HASH = "af15d3d4eb581040cbacce018137eab2d805825bcfc0c0f2b081963624aba3f9"
 DEVICE = SCRIPTS + "GrowlerMfdTest.lua"
 # Allow safe removal of the pre-diagnostics probe after updating this checkout.
 PREVIOUS = {
@@ -35,6 +37,11 @@ REVISION_5 = {
     MENU: "2533054bd42c4a32d3cff76697cf60692c458fcb425d511cc5c67eb0ea3037df",
     DEVICE: "18467e0d524f96a2e62d45229c81d865ad716c3f07507449aa4991049654650f",
 }
+REVISION_6 = {
+    MENU: "78ebb7c88e5fcee744c7d18326461d804460a39ce457fa564352e85dd71598a3",
+    DEVICE: "02307e9d6cc69b831c46a5e1453a0b40b51c5031bed19900ad96bd86c935031c",
+}
+R6_HELPER = "6ee77a0929de70b00407ee35bf1b27b1f6f1de742f89da6e15b8755ec7920202"
 R5_HELPER = "8da69c6b14d56311b50bc957391013485c5a9851d6d4cda4342c0361d073d120"
 ROUTE_DEFS = {
     SCRIPTS + "command_defs.lua": "9d6b1dd53224e64dc4f6ec1da726687bae5e755b7497a21ef3209dee5b1be0c5",
@@ -51,29 +58,39 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=6):
+def patched(original, *, revision=8):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
-    # All PB label tuples in this pinned menu have a nil parent. Only reparent
-    # these and the title, preserving the original controller arguments.
-    pre, marker, labels = original[MENU].partition(b'add_PB_label(1,')
-    if not marker or b'addMenuLabel("TAC", rootName,' not in labels:
-        raise ValueError("Unexpected TAC menu layout")
-    body = (marker + labels).replace(b'", nil', b'", grwParent')
-    body = body.replace(b'"TAC", rootName,', b'"TAC", grwParent or rootName,')
-    out[MENU] = (pre + b'local grwParent\n'
-                 b'if type(MDG_init_specifics)=="string" and MDG_init_specifics:match("MDI_left_specifics%.lua$") then\n'
-                 b'    grwParent="GRW_STOCK_TAC"\n'
-                 b'    addPlaceholderParam(grwParent,{0,0},nil,{{"parameter_in_range",0,-0.5,0.5}},{"GRW_L_TEST_PAGE"})\n'
-                 b'end\n' + body + b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n")
+    if revision == 8:
+        # Keep the native SA subset, including its cursor and PB controllers.
+        page = (SOURCE / "page.lua").read_bytes()
+        for path, surface in ((MENU, b"TAC"), (SA, b"SA")):
+            out[path] += b'\ndo\nlocal growlerSurface="' + surface + b'"\n' + page + b"\nend\n"
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
         if path.startswith("Input/"):
             head, marker, tail = original[path].rpartition(b"return res")
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
+            if revision == 8:
+                # Mark existing commands only. Do not change their DCS hashes or bindings.
+                tag = b"""
+for _, c in ipairs(res.keyCommands or {}) do
+    if c.cockpit_device_id == devices.HOTAS and c.down == hotas_commands.STICK_SENSOR_CONTROL_LEFT then
+        c.growler_hsd_rev = 8
+    end
+end
+for _, c in ipairs(res.axisCommands or {}) do
+    if c.cockpit_device_id == devices.HOTAS and c.action == hotas_commands.THROTTLE_DESIGNATOR_CONTROLLER_HOR_AXIS then
+        c.growler_hsd_rev = 8
+    end
+end
+"""
+                out[path] = head + tag + marker + tail
+                continue
+            # Reconstruct legacy profiles for byte-for-byte uninstall checks.
             commands = []
             flag = f"growler_hsd_rev={revision}, " if revision >= 5 else ""
             labels = KEYS if revision >= 3 else KEYS[:1]
@@ -91,7 +108,7 @@ def patched(original, *, revision=6):
     return out
 
 
-def patch_loader(data, *, old_loader=None):
+def patch_loader(data, *, old_loader=None, legacy=None):
     """Add local Lua only at the two resolved-profile boundaries. Preserve other mods."""
     if b"growlerResolvedInput" in data or b"\0" in data:
         raise ValueError("Existing HSD hook or unsupported DCS input loader")
@@ -99,13 +116,15 @@ def patch_loader(data, *, old_loader=None):
         helper = (SOURCE / "resolved_input.lua").read_bytes().replace(b"\r\n", b"\n")
         args = b", profileName, modifiers"
     else:
-        # Reconstruct the exact r5 patch against its backup, including other mods.
-        start = old_loader.find(b"-- GrowlerMFD resolved input r5.")
+        # Check the embedded helper and reconstruct the entire patch against
+        # the saved loader so edits outside our hook are also detected.
+        digest = {5: R5_HELPER, 6: R6_HELPER}[legacy]
+        start = old_loader.find(f"-- GrowlerMFD resolved input r{legacy}.".encode())
         end = old_loader.find(b"local function addKeyCommands(", start)
         helper = old_loader[start:end].replace(b"\r\n", b"\n").strip()
-        if start < 0 or end < 0 or hashlib.sha256(helper).hexdigest() != R5_HELPER:
-            raise ValueError("Unrecognized revision 5 loader. Preserve the backup.")
-        args = b""
+        if start < 0 or end < 0 or hashlib.sha256(helper).hexdigest() != digest:
+            raise ValueError(f"Unrecognized revision {legacy} loader. Preserve the backup.")
+        args = b"" if legacy == 5 else b", profileName, modifiers"
     for kind, var, title in ((b"keys", b"keyCommands", b"Key"), (b"axes", b"axisCommands", b"Axis")):
         signature = rb"(?m)^local function add" + title + rb"Commands\(profileName, layerName, modifiers\)[ \t]*\r?\n"
         getter = rb"[ \t]+local " + var + rb"[ \t]*=[ \t]*InputData\.getProfile" + title + rb"Commands\(profileName\)[ \t]*\r?\n"
@@ -155,7 +174,11 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     root = root.resolve(strict=True)
     backup = root / ".growler-mfd-test-backup"
     restoring = mode == "remove"
-    files = {name: root / name for name in (*HASHES, DEVICE)}
+    # Older revisions never touched SA. Do not overwrite it on their removal.
+    hashes = HASHES.copy()
+    if not backup.is_dir() or (backup / (SA.replace("/", "_") + ".bak")).is_file():
+        hashes[SA] = SA_HASH
+    files = {name: root / name for name in (*hashes, DEVICE)}
     for path in [*files.values(), backup]:
         if path.resolve() != path:
             raise ValueError(f"Unexpected link at {path}")
@@ -163,16 +186,16 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     if not installed and (restoring or backup.exists() or files[DEVICE].exists()):
         raise ValueError("Missing or incomplete installation. Check the device and backup before proceeding.")
     report(f"apply mode={mode} installed={installed} backup={backup}")
-    saved = {n: backup / (n.replace("/", "_") + ".bak") for n in HASHES}
+    saved = {n: backup / (n.replace("/", "_") + ".bak") for n in hashes}
     original = {}
-    for name, digest in HASHES.items():
+    for name, digest in hashes.items():
         data = (saved[name] if installed else files[name]).read_bytes()
         actual = hashlib.sha256(data).hexdigest()
         report(f"verify {name} sha256={actual}")
         if actual != digest:
             raise ValueError(f"Unsupported version or modified file: {name}")
         original[name] = data
-    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4, REVISION_5)
+    revisions = (PREVIOUS, REVISION_2, REVISION_3, REVISION_4, REVISION_5, REVISION_6)
     legacy = None
     if installed:
         current = {name: path.read_bytes() for name, path in files.items()}
@@ -180,7 +203,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
                 legacy = number
                 break
-    changes = patched(original, revision=legacy or 6)
+        if (SA in original) != (legacy is None):
+            raise ValueError("Unexpected or missing SA backup. Preserve the installation.")
+    changes = patched(original, revision=legacy or 8)
     record = backup / "dcs-loader.json"
     if legacy:
         if not restoring:
@@ -214,9 +239,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             raise ValueError("DCS loader backup hash mismatch")
         if installed:
             current[LOADER] = loader.read_bytes()
-        prior = current[LOADER] if legacy == 5 and b"growlerResolvedInput" in current[LOADER] else None
-        updated = patch_loader(data, old_loader=prior)
-        report(f"resolved input hook r{legacy or 6} sha256={hashlib.sha256(updated).hexdigest()}")
+        prior = current[LOADER] if legacy in (5, 6) and b"growlerResolvedInput" in current[LOADER] else None
+        updated = patch_loader(data, old_loader=prior, legacy=legacy)
+        report(f"resolved input hook r{legacy or 8} sha256={hashlib.sha256(updated).hexdigest()}")
         files[LOADER] = loader
         original[LOADER], changes[LOADER] = data, updated
         if installed:

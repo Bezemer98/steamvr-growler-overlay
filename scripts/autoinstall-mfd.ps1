@@ -112,14 +112,14 @@ function Invoke-MfdSetup {
         Write-Host "DCS client: $DcsRoot"
         $extra = @('--dcs-root', $DcsRoot)
     }
-    Write-Host 'Revision 6 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
+    Write-Host 'Revision 8 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
     if ($Mode -eq 'install') {
-        Write-Host 'HSD only: matching VPC throttle layouts can test unused buttons 19, 13 and X/Y axes.'
+        Write-Host 'Matching VPC layout only. Unassigned buttons 19, 13 and X/Y can control native HOTAS across all EA-18G pages.'
     }
     & $python -I -u (Join-Path $PSScriptRoot 'mfd_test.py') $Mode $Player @extra | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "MFD patch failed (exit $LASTEXITCODE)." }
     if ($Mode -eq 'install') {
-        Write-Host 'Use existing EA-18G bindings. Open left TAC, press PB2, then SCS Left. Look for GrowlerMFD in dcs.log.'
+        Write-Host 'Open left TAC > SA (PB13). In A/G, move SCS Left then Right and check the HSD box follows the diamond. Look for GrowlerMFD in dcs.log.'
         Write-Host 'To restore the original files, close DCS and run uninstall-mfd.bat.'
     }
 }

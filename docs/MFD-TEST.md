@@ -1,70 +1,54 @@
-# EA-18G HSD input test · revision 6
+# EA-18G HSD · native HOTAS test · revision 8
 
-This test checks whether **existing EA-18G HOTAS assignments** can control the grid on the left DDI. SCS Left gives the grid local cursor focus. The TAC page stays underneath. Native aircraft SOI and other HSD pages are outside this test.
+Open **left TAC → SA (PB13)**. The HSD test runs on the CJS SA format. The upper-left HSD box and plus use the same display priority controller as the native diamond. Two short outward ticks inherit the position and visibility of the SA cursor. The other displays keep their usual formats. The old PB2 grid, local focus, selection rings and bezel interception are gone.
 
-**Run this on the DCS client in a local desktop mission first.** The installer changes the CJS Player Module and the client's shared `Scripts\Input\Loader.lua`. Keep the backup and remove the test before updating DCS, updating CJS or joining a server that requires clean files. Multiplayer integrity checks and VR behavior are unverified.
+The test covers native SCS, TDC, priority transfers and SA pushbuttons. A separate selectable HSD format and the JAM page are outside this build. The native EW panel and mission scripts are unchanged.
+
+![Generated preview of TAC and the left SA display before and after transfer](../screenshots/mfd/mfd-test.png)
+
+The preview uses the new Lua elements with simulated priority and simplified background symbols. Check actual spacing, colors and motion in DCS.
 
 ## Install on the pilot PC
 
-1. Close DCS. Extract the complete test ZIP into a short, writable folder, or update your `MFD-test` checkout as described below. Use Python 3.10+ from the native panel or your system.
-2. If a previous test is installed, run **uninstall-mfd.bat** first. This build recognizes revisions 1–5. Wait for `MFD test remove OK`.
-3. Run **autoinstall-mfd.bat**. If the client installation is protected by Windows, run both launchers as administrator. Use the MFD launchers in the standalone ZIP. The generic client setup requires the full checkout.
-4. Check the detected CJS **Player Module** and DCS **client installation**. If prompted, select the module containing `Cockpit\Scripts` and `Input\EA-18G`, then the DCS folder containing `bin` and `Scripts`. Wait for `MFD test install OK`. Running the installer again verifies the installed files.
+1. Close DCS. Extract the complete ZIP to a writable folder or update the MFD-test checkout below. Use Python 3.10+ from the native panel or your system.
+2. Remove an existing test first. For revisions 1–6 run **uninstall-mfd.bat** from this package. If JAM revision 7 is installed, use its own uninstaller so it can also undo the panel link. Wait for `MFD test remove OK`.
+3. Run **autoinstall-mfd.bat**. Use **Run as administrator** for both launchers if the DCS folder is protected. Select the active CJS **Player Module** and DCS **client** if prompted. Wait for `MFD test install OK`. Running it again verifies the installed files.
+4. Start with a local desktop mission in the EA-18G. Keep your normal HOTAS bindings. No new Growler actions need to be assigned.
 
-Leave your normal control assignments and the optional **Growler HSD** actions alone. The installer does not edit Saved Games control profiles. Keep a separate copy of your working profiles before saving any changes in DCS Controls.
+This opt-in test changes six CJS files, adds a passive Lua device and patches the shared client `Scripts\Input\Loader.lua`. Keep the backup. Remove the test before DCS or CJS updates and before joining servers that require clean files. Multiplayer integrity checks and headset behavior are unverified.
 
-## What this build tries
+## Flight test
 
-The loader checks for a single **LEFT VPC Throttle MT-50CM3** with Sensor Control Switch Forward on 20, Aft on 18, Right on 17 and Depress on 16. With this layout it can temporarily test four otherwise unused inputs. **Button 19 for Left is inferred from the gap in the sequence.** The CJS throttle template suggests button 13 for TDC depress and X/Y for horizontal and vertical slew, with Y inverted. Physical assignments need confirmation.
+Use the supplied *DCS F/A-18C Hornet Guide*, page 180 for SCS by master mode, page 629 for SA and page 632 for STEP. The simulator determines which formats can accept TDC priority. Start in **A/G** with a TDC-capable format on the right DDI and the AMPCD. Observe the actual native symbols at every step. Pause briefly between changes for logging.
 
-An existing non-keyboard binding takes priority. An occupied input, a modifier or a UI assignment also blocks the corresponding test input. The extra actions only operate the open grid and never forward to stock pages. They do not appear in DCS Controls or restore missing native assignments.
-
-## Test in an EA-18G slot
-
-| Step | Expected result |
+| Action in DCS | What to check |
 | --- | --- |
-| 1. Check SCS Left and the TDC on a stock cursor page such as SA. | Compare with your baseline. Stop and uninstall if the test breaks a working control. |
-| 2. Open the **left TAC** menu and click **HSD** at PB2. | **PRESS SCS LEFT** appears with no box. |
-| 3. Center the TDC, then press and release **SCS Left**. | **HSD CURSOR ON** appears with a box on **05**. Another press keeps focus. |
-| 4. Press and release **TDC depress**. Slew right, then center the TDC. | The ring stays on **05** and the box moves to **06**. |
-| 5. Try left, up and down, centering after each movement. | Each direction moves one cell within the grid. A digital TDC press also moves one cell. |
-| 6. Click **TAC** at PB2 to exit. Repeat the stock page check. | TAC labels return and normal SCS and TDC behavior resumes. |
+| 1. Check stock SCS and TDC behavior before opening SA. Set priority away from the left DDI. Open left TAC and press SA at PB13. | The regular SA page loads with HSD in the upper left. Plain HSD means no left priority. If CJS assigns the page on entry, the box must already agree with the diamond. |
+| 2. Press SCS Left. Slew in both axes, diagonally and at different speeds, then center the control. | The upper-right diamond and boxed **HSD +** appear together. The native cursor and two small ticks move continuously and stop together. Check orientation and drift. |
+| 3. Press and release TDC depress on a valid SA interaction. Repeat with the keyboard command if needed. | Compare with normal SA behavior in the same context. Empty space may have no effect. No local selection ring or second action should appear. |
+| 4. With a track available, press STEP (PB19), then slew again. | The native STEP rectangle replaces the cursor and ticks. Slewing restores the cursor at the stepped location. |
+| 5. Try SCS Right, Left, Aft, Left, Forward, Left. Slew after each change. | Look for priority on the right DDI, left DDI, AMPCD, left DDI, HUD, then left DDI. Watch for a diamond on a display or the HUD dot. The HSD box and plus must clear whenever the left diamond clears. Only the assigned display should respond. |
+| 6. Transfer while slewing, center the TDC, then return left. Try a repeat Left and SCS depress. | No stuck slew, duplicate action or local toggle. Repeat and depress retain CJS behavior. |
+| 7. Check A/A and NAV, change pages, return to SA and re-enter the aircraft. | CJS retains mode-specific switch behavior. A/A can select acquisition modes. The HSD cue must always agree with actual priority. Stock PBs remain available. No HSD on right SA or AMPCD. |
 
-**If the grid stays on PRESS SCS LEFT**, try **Right Alt + comma** while the grid is open. If a box appears, press **Enter**, then **/**. These are the CJS default keyboard commands for focus, select and right. Note which inputs worked and which did not. Keep the same session log for both attempts.
+## Input and logging
 
-The grid uses the axis value after DCS applies your tuning. Move to at least 35% and return below 18% to arm another step. If a direction is reversed, record the direction and keep your profile unchanged for diagnosis.
+All existing rows, modifiers and filters pass through intact. The registration hook checks the marked EA-18G layer after DCS resolves the profile. It can supply missing controls for **one** LEFT VPC Throttle MT-50CM3 with Forward 20, Aft 18, Right 17 and SCS depress 16. The candidates are Left 19, TDC depress 13 and X/Y slew with Y inverted and a 3% dead zone. These are native controls **across the entire EA-18G** while this test is installed. Existing controller assignments, reserved inputs, ambiguous layouts and unsupported checks block the corresponding additions. Saved Games input profiles stay untouched.
 
-PB2 remains available as the exit. The test tries to hide the other 19 left bezel mouse points. **BEZEL MAY STILL BE ACTIVE** means at least one hide call failed. Hardware MDI buttons keep their stock actions, so avoid other bezel buttons while testing. A successful hide log alone cannot prove mouse isolation in DCS.
+Keep `build/mfd-install.log`, the same flight's `Logs/dcs.log` and ideally a short recording showing all displays. Search for `GrowlerMFD` and note the master mode, page and time for each failed transfer.
 
-![Generated preview of the waiting state with a bezel warning and the expected selection on 05 with cursor on 06](../screenshots/mfd/mfd-test.png)
-
-The preview is generated with `python docs/render_native_ui.py --mfd-test --output-dir screenshots/mfd`. It illustrates the expected states, without a live client capture.
-
-## Collect diagnostics
-
-Save **build\mfd-install.log** from the extracted folder and **Logs\dcs.log** from the active Saved Games profile before restarting DCS. Include a left DDI screenshot, the attempted sequence and whether the stock page worked before and after the test. The launcher overwrites `build\mfd-<operation>.log` on the next run of the same operation. Redact personal paths before sharing.
-
-```powershell
-$profileDir = (Read-Host 'Full path to the active DCS Saved Games profile').Trim('"')
-Select-String -LiteralPath (Join-Path $profileDir 'Logs\dcs.log') -Pattern 'GrowlerMFD|GrowlerMfdTest|Menu_TAC|device_init|Input[\\/]Loader\.lua'
-```
-
-| Look for | What it tells you |
+| Log entry | Meaning |
 | --- | --- |
-| `loader r6` with `keys routed=6` and `axes routed=2` | DCS reached the hook and matched the expected command rows. These totals count actions, including unbound ones. |
-| `match=SCS-left`, `match=TDC-depress`, `match=TDC-X` and `match=TDC-Y` | Check `keyboard=` and `nonkeyboard=` for separate counts of valid assignments. `bypass reason=` means that group stayed native. |
-| `probe candidate`, `probe skipped` and `probes=` | The loader reports which extra inputs it offered to DCS and why any were skipped. A candidate still needs a matching receive event. |
-| `rx code=3111`, `3116`, `3117`, `3118` | The grid device received temporary VPC Left, TDC depress, X or Y respectively. Look for `method=probe-SCS-left HSD focus=1` after the press. Centered axes can increase the overall receive count even without a switch press. |
-| `device.load revision=6`, `routes loaded=true`, `aircraft=EA-18G enabled=true`, `page.ready` | The device initialized and the left TAC elements registered. |
-| `update PB2`, `marker_found`, `bezel hidden=19/19`, `toggle method=PB2 page=1` | PB2 reached the page and the device attempted mouse isolation. A failed hide names the button and connector. |
-| `rx code=3101` and `input method=SCS-left HSD focus=1 cursor=5` | The switch reached the device and focus was granted. The first receive line records focus **before** processing the command. |
-| `rx code=3106`, `3107`, `3108` or `3102` through `3105` | TDC depress, X, Y or digital directions reached the device. Look for `cursor=6 selected=5` after moving right. Axis logs record threshold transitions to avoid logging every frame. |
-| `input ignored focus=0`, `marker_absent`, `watch left TAC marker lost` | A command arrived before focus, the display check failed, or the grid closed. The periodic `update counter` includes focus, cursor, selection and received event count. |
-| `native dispatch requested` or `route failed` | DCS was asked to forward a control while the grid was closed, or the call failed. Confirm the result on a stock page. |
+| `loader r8`, `match=`, `binding added`, `binding skipped`, `bypass` | Native assignment counts and decisions. For the six supplied profiles the offline replay produced `keys passthrough=10 added=2` and `axes passthrough=2 added=2`. |
+| `device.load revision=8`, `post_initialize`, `indices` | Check EA-18G enablement and the four indicator indices. |
+| `markers LMDI=HSD+priority`, `RMDI=diamond`, `AMPCD=diamond`, `HUD=dot` | Names observed in exported indications. DCS may omit shapes, cursor lines or entire indications. A missing marker is inconclusive. Use the actual diamond or dot to judge priority. |
+| `animation` | Optional sampled PB13, stick and throttle animations. Short taps can be missed and some models do not animate these arguments. |
 
-## Remove or recover
+The observer polls left indications at 2 Hz when idle and checks the four displays at 5 Hz while HSD is detected. It records changes and a 15-second heartbeat without recording display contents. No sampled value drives the page or sends commands.
 
-Close DCS and run **uninstall-mfd.bat**. The backup lives in `.growler-mfd-test-backup` inside the Player Module. Removal verifies the saved originals and installed files, restores the shared loader first, restores five CJS files and removes the added device. If a DCS repair already removed the hook, removal preserves the repaired loader. If verification fails, keep the backup and the removal log for inspection. Confirm stock controls after restarting.
+## Rollback
+
+Close DCS and run **uninstall-mfd.bat**. The backup lives in `.growler-mfd-test-backup` inside the Player Module. Removal verifies the saved originals and installed files, restores the shared loader first, restores CJS and removes the added device. If a DCS repair removed the hook, removal preserves the repaired loader. Keep the backup and removal log if verification fails. Confirm normal controls on restart.
 
 ## Checkout and explicit paths
 
@@ -87,9 +71,3 @@ $client = (Read-Host 'DCS client installation folder').Trim('"')
 ```
 
 The supported Player Module folder is marked 2.4.6.260726.RC1 and declares 2.4.5.260726. The installer checks the original files, command definitions, clickable definitions and both input registration locations. A mismatch stops installation.
-
-## Test evidence
-
-Revision 4 replaced command IDs in the default profiles too early. Revision 5 uses the PoBIT approach of routing **after** DCS resolves the pilot's bindings. It changes temporary registration rows only for a marked EA-18G profile. The original control IDs, modifiers and axis filters remain available to the profile system. The other aircraft layers pass through. The test includes no PoBIT binaries or third-party loader files.
-
-With the six supplied client profiles the offline replay reproduced the revision 5 counts, then revision 6 accepted simulated events for the four candidate inputs. SCS Left focused the grid, TDC depress selected 05 and horizontal slew moved the box to 06. The same sequence worked via the CJS keyboard defaults. Delivery from a physical HOTAS and native forwarding still need a live DCS check.

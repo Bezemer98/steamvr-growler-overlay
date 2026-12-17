@@ -1,40 +1,25 @@
--- Loaded at the end of the CJS TAC subset. Keep all existing layers intact.
-local function trace(message)
-    if type(log) == "table" and type(log.write) == "function" and
-       pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
-    if type(print) == "function" then pcall(print, "GrowlerMFD " .. message) end
-end
-trace("page.load TAC display=" .. (tostring(MDG_init_specifics):match("[^/\\]+$") or "unknown"))
+-- Appended inside the pinned TAC and SA subsets. Leave native PBs intact.
 if type(MDG_init_specifics) ~= "string" or not MDG_init_specifics:match("MDI_left_specifics%.lua$") then return end
-
-local root = "GRW_LEFT_ROOT"
-addPlaceholderParam(root, {0,0}, nil, {{"parameter_in_range",0,0.5,1.5}}, {"GRW_L_TEST_ENABLED"})
-local function gate(name, parent, parameter, value)
-    addPlaceholderParam(name, {0,0}, parent,
-        {{"parameter_in_range",0,value-0.5,value+0.5}}, {parameter})
+local function enabled(name, parent)
+    addPlaceholderParam(name, {0,0}, parent, {{"parameter_in_range",0,0.5,1.5}}, {"GRW_L_TEST_ENABLED"})
     return name
 end
-local function label(name, value, x, y, parent)
-    addStrokeText(name, value, STROKE_FNT_DFLT_150, "CenterCenter", {x,y}, parent)
-end
-local entry = gate("GRW_ENTRY",root,"GRW_L_TEST_PAGE",0)
-addStrokeText("GRW_LEFT_TAC", "HSD", STROKE_FNT_DFLT_120, "LeftCenter", {-485,-194}, entry)
+if growlerSurface == "TAC" then
+    local saButton = PB_positions[13]
+    addStrokeText("GRW_LEFT_TAC", "HSD", STROKE_FNT_DFLT_120, "CenterCenter", {saButton[1]-85,saButton[2]},
+        enabled("GRW_TAC_ROOT"), {{"MPD_MENU_FormatLabelShow", MDG_DISPL_FMT_LEV1.SA}})
+elseif growlerSurface == "SA" then
+    local root = enabled("GRW_HSD_ROOT")
+    addStrokeText("GRW_HSD_READY", "HSD", STROKE_FNT_DFLT_120, "CenterCenter", {-445,455}, root)
+    addPlaceholder("GRW_HSD_SOI", {0,0}, root, {{"TDC_assignedDisplay"}})
+    addStrokeBox("GRW_HSD_BOX", 90, 38, "CenterCenter", {-434,455}, "GRW_HSD_SOI")
+    addStrokeText("GRW_HSD_PRIORITY", "+", STROKE_FNT_DFLT_100, "CenterCenter", {-405,455}, "GRW_HSD_SOI")
 
-local plot = gate("GRW_LEFT_PLOT",root,"GRW_L_TEST_PAGE",1)
-label("GRW_HSD_READY","HSD   /   HOTAS TEST",0,435,plot)
-label("GRW_RETURN","TAC",-428,-194,plot)
-label("GRW_FOCUS_ON","HSD CURSOR ON",0,350,gate("GRW_ON",plot,"GRW_HSD_FOCUS",1))
-label("GRW_FOCUS_OFF","PRESS SCS LEFT",0,350,gate("GRW_OFF",plot,"GRW_HSD_FOCUS",0))
-for i=1,9 do
-    local x, y = ((i-1)%3-1)*265, 225-math.floor((i-1)/3)*210
-    local id = "GRW_CELL_" .. i
-    label(id,"0"..i,x,y,plot)
-    addStrokeBox(id.."_BOX",150,140,"CenterCenter",{x,y},
-        gate(id.."_CURSOR","GRW_ON","GRW_HSD_CURSOR",i))
-    addStrokeCircle(id.."_RING",51,{x,y},gate(id.."_PICK",plot,"GRW_HSD_PICK",i))
+    -- Inherit the SA cursor's position AND visibility, including STEP.
+    local cursor = enabled("GRW_HSD_CURSOR", TDC_Root)
+    addStrokeLine("GRW_HSD_TICK_L", 15, {-31,0}, 90, cursor, {{"MPD_SA_SetYellowColor"}})
+    addStrokeLine("GRW_HSD_TICK_R", 15, {31,0}, -90, cursor, {{"MPD_SA_SetYellowColor"}})
 end
-label("GRW_HINT","BOX CURSOR    RING SELECT",0,-310,gate("GRW_LOCKED",plot,"GRW_HSD_BEZEL",1))
-label("GRW_WARN","BEZEL MAY STILL BE ACTIVE",0,-310,gate("GRW_UNLOCKED",plot,"GRW_HSD_BEZEL",0))
-addStrokeTextParam("GRW_TIME", nil, STROKE_FNT_DFLT_120, "CenterCenter", {0,-367}, plot,
-    {{"text_using_parameter",0,0}}, {"GRW_L_TEST_SECONDS"}, {"TEST   %03.0f S"})
-trace("page.ready left TAC elements registered revision=6")
+if type(log) == "table" and type(log.write) == "function" then
+    pcall(log.write, "GrowlerMFD", log.INFO, "page.load revision=8 left=" .. growlerSurface)
+end
