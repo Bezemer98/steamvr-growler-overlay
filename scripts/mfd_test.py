@@ -12,6 +12,8 @@ DEVICES = SCRIPTS + "devices.lua"
 INIT = SCRIPTS + "device_init.lua"
 MENU = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Menu_TAC.lua"
 SA = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/SA/SA.lua"
+CHECK = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Checklists.lua"
+CHECK_HASH = "fb948097fc32c2a73ee7d1e0ea029caddec38e703f20cc78e0e819fe326bde29"
 SA_HASH = "af15d3d4eb581040cbacce018137eab2d805825bcfc0c0f2b081963624aba3f9"
 DEVICE = SCRIPTS + "GrowlerMfdTest.lua"
 # Allow safe removal of the pre-diagnostics probe after updating this checkout.
@@ -37,6 +39,11 @@ REVISION_5 = {
     MENU: "2533054bd42c4a32d3cff76697cf60692c458fcb425d511cc5c67eb0ea3037df",
     DEVICE: "18467e0d524f96a2e62d45229c81d865ad716c3f07507449aa4991049654650f",
 }
+REVISION_8 = {
+    MENU: "f855504204a140a0297adc4de09ddc2974317ebb4aa36467b1bfb6ef92758ba1",
+    SA: "ec3c43c2a1d7a511a6abd3461bc42c7e17afba00abb905ff2741fbe7b1814f27",
+    DEVICE: "3ee789de80ca814285fb2ce1bba630a39a7996fbec4f1a3fe5950bec6fb26d13",
+}
 REVISION_6 = {
     MENU: "78ebb7c88e5fcee744c7d18326461d804460a39ce457fa564352e85dd71598a3",
     DEVICE: "02307e9d6cc69b831c46a5e1453a0b40b51c5031bed19900ad96bd86c935031c",
@@ -58,23 +65,20 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=8):
+def patched(original, *, revision=9):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
-    if revision == 8:
-        # Keep the native SA subset, including its cursor and PB controllers.
-        page = (SOURCE / "page.lua").read_bytes()
-        for path, surface in ((MENU, b"TAC"), (SA, b"SA")):
-            out[path] += b'\ndo\nlocal growlerSurface="' + surface + b'"\n' + page + b"\nend\n"
+    if revision == 9:
+        out[CHECK] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
         if path.startswith("Input/"):
             head, marker, tail = original[path].rpartition(b"return res")
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
-            if revision == 8:
+            if revision in (8, 9):
                 # Mark existing commands only. Do not change their DCS hashes or bindings.
                 tag = b"""
 for _, c in ipairs(res.keyCommands or {}) do
@@ -174,9 +178,12 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     root = root.resolve(strict=True)
     backup = root / ".growler-mfd-test-backup"
     restoring = mode == "remove"
-    # Older revisions never touched SA. Do not overwrite it on their removal.
+    # Only open and restore the page files owned by the installed version.
     hashes = HASHES.copy()
-    if not backup.is_dir() or (backup / (SA.replace("/", "_") + ".bak")).is_file():
+    if not backup.is_dir() or (backup / (CHECK.replace("/", "_") + ".bak")).is_file():
+        del hashes[MENU]
+        hashes[CHECK] = CHECK_HASH
+    elif (backup / (SA.replace("/", "_") + ".bak")).is_file():
         hashes[SA] = SA_HASH
     files = {name: root / name for name in (*hashes, DEVICE)}
     for path in [*files.values(), backup]:
@@ -199,19 +206,21 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     legacy = None
     if installed:
         current = {name: path.read_bytes() for name, path in files.items()}
-        for number, version in enumerate(revisions, 1):
-            if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
-                legacy = number
-                break
-        if (SA in original) != (legacy is None):
-            raise ValueError("Unexpected or missing SA backup. Preserve the installation.")
-    changes = patched(original, revision=legacy or 8)
+        if CHECK not in original:
+            candidates = [(8, REVISION_8)] if SA in original else enumerate(revisions, 1)
+            for number, version in candidates:
+                if all(hashlib.sha256(current[n]).hexdigest() == h for n, h in version.items()):
+                    legacy = number
+                    break
+            if not legacy:
+                raise ValueError("Unknown previous installation or missing checklist backup. Preserve the backup.")
+    changes = patched(original, revision=legacy or 9)
     record = backup / "dcs-loader.json"
     if legacy:
         if not restoring:
             raise ValueError(f"Revision {legacy} detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
         # Pinned hashes above cover the legacy menu, device and r4 input profiles.
-        for name in revisions[legacy - 1]:
+        for name in version:
             changes[name] = current[name]
         report(f"Removing verified revision {legacy}.")
     if legacy and legacy < 5:
@@ -241,7 +250,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             current[LOADER] = loader.read_bytes()
         prior = current[LOADER] if legacy in (5, 6) and b"growlerResolvedInput" in current[LOADER] else None
         updated = patch_loader(data, old_loader=prior, legacy=legacy)
-        report(f"resolved input hook r{legacy or 8} sha256={hashlib.sha256(updated).hexdigest()}")
+        report(f"resolved input hook r{min(legacy or 8, 8)} sha256={hashlib.sha256(updated).hexdigest()}")
         files[LOADER] = loader
         original[LOADER], changes[LOADER] = data, updated
         if installed:

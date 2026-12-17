@@ -543,111 +543,79 @@ def render_pod_card_views(fixture, status, output):
 
 
 def render_mfd_probe(output):
-    """Render the actual layer over a simplified SA reference in display units."""
+    """Render the CHKLST additions against a simplified checklist excerpt."""
     from lupa.lua51 import LuaRuntime
     from PySide6.QtGui import QPen
 
-    for filename in ('segoeui.ttf', 'consola.ttf'):
-        fontfile = Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts'/filename
-        if fontfile.exists():
-            QFontDatabase.addApplicationFont(str(fontfile))
+    fontfile = Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts/consola.ttf'
+    if fontfile.exists():
+        QFontDatabase.addApplicationFont(str(fontfile))
     lua = LuaRuntime()
     lua.execute("""
         MDG_init_specifics='MDI_left_specifics.lua'
-        STROKE_FNT_DFLT_100=20
         STROKE_FNT_DFLT_120=24
-        MDG_DISPL_FMT_LEV1={SA=1}
-        PB_positions={[13]={500,-27}}
-        TDC_Root='cursor'
-        function addPlaceholderParam(n,p,parent,c,h)
-            shown[n]=not parent or shown[parent]
-        end
+        function addPlaceholderParam(n) shown[n]=true end
         function addPlaceholder(n,p,parent,c)
-            shown[n]=shown[parent] and priority and c[1][1]=='TDC_assignedDisplay'
+            local on={TDC_assignedDisplay=priority, MPD_SA_TDCPosition=position}
+            shown[n]=shown[parent] and on[c[1][1]]
         end
-        function addStrokeText(n,value,size,a,p,parent)
-            if shown[parent] then textAt(value,p[1],p[2],size) end
+        function addStrokeText(n,v,s,a,p,parent)
+            if shown[parent] then textAt(v,p[1],p[2],s) end
         end
         function addStrokeBox(n,w,h,a,p,parent)
-            if shown[parent] then boxAt(p[1],p[2],w,h) end
+            if shown[parent] then boxAt(p[1],p[2],w,h,n=='GRW_CHECK_DIAMOND') end
+            return {}
         end
-        function addStrokeLine(n,len,p,rot,parent)
-            if shown[parent] then tickAt(p[1],p[2],-math.sin(math.rad(rot))*len) end
+        function addStrokeLine(n,l,p,r,parent)
+            if shown[parent] then lineAt(p[1],p[2],l) end
         end
     """)
     page = (Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text()
-    image = QImage(1552, 570, QImage.Format_RGB32)
+    image = QImage(1560, 484, QImage.Format_RGB32)
     image.fill(QColor('#111c25'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
 
-    def label(value, x, y, size, color, centered=False):
-        font = QFont('Consolas' if centered else 'Segoe UI')
+    def label(value, x, y, size, color):
+        font = QFont('Consolas')
         font.setPixelSize(round(size))
         painter.setFont(font)
         painter.setPen(QColor(color))
-        if centered:
-            x -= painter.fontMetrics().horizontalAdvance(value)/2
-            y += (painter.fontMetrics().ascent()-painter.fontMetrics().descent())/2
-        painter.drawText(QPointF(x,y), value)
+        painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
-    def line(x1, y1, x2, y2, color):
-        painter.setPen(QPen(QColor(color), 1.7))
-        painter.drawLine(point(x1,y1), point(x2,y2))
+    green = '#95ffb9'
+    label('EA-18G   /   LEFT SUPT > CHKLST   /   REV 09',780,34,25,'#eef6fa')
+    for i, title in enumerate(['No priority', 'Priority only', 'Priority and cursor']):
+        cx = 268+512*i
+        label(title,cx,83,21,'#cff3e1')
+        painter.fillRect(cx-250,112,500,304,QColor('#030b08'))
 
-    def box(x, y, w, h):
-        painter.setPen(QPen(QColor(green), 1.5))
-        painter.drawRect(round(cx+(x-w/2)*scale),round(cy-(y+h/2)*scale),round(w*scale),round(h*scale))
+        def text_at(value,u,v,size):
+            label(value,cx+u*.48,360-v*.48,size*.64,green)
 
-    green, stock, yellow = '#95ffb9', '#b6d6c6', '#fff196'
-    label('EA-18G    /    HSD   +   SA', 28, 42, 26, '#eef6fa')
-    label('REV 08      /      LEFT DDI      /      GENERATED DETAIL VIEWS', 1038, 41, 16, '#91b2c3')
-    titles = ['01    Open SA on TAC', '02    Left DDI has priority', '03    Priority moves away']
-    notes = ['PB13 opens the native SA format.', 'The box and plus follow the diamond.', 'The label stays. The cursor marks clear.']
-    for i, title in enumerate(titles):
-        x = 28+i*506
-        label(title, x, 96, 21, '#cff3e1')
-        label(notes[i], x, 496, 17, '#d7e5ed')
-        painter.save()
-        painter.setClipRect(x,116,484,346)
-        painter.fillRect(x,116,484,346,QColor('#030b08'))
-        scale = 1.45 if i==0 else .47
-        cx, cy = (x+484-512*scale, 256) if i==0 else (x+242, 116+512*scale)
+        def box(u,v,w,h,diamond):
+            painter.save()
+            painter.translate(cx+u*.48,360-v*.48)
+            painter.rotate(45 if diamond else 0)
+            painter.setPen(QPen(QColor(green),1.5))
+            painter.drawRect(round(-w*.24),round(-h*.24),round(w*.48),round(h*.48))
+            painter.restore()
 
-        def point(u,v):
-            return QPointF(cx+u*scale,cy-v*scale)
+        def line(u,v,length):
+            painter.setPen(QPen(QColor(green),1.8))
+            painter.drawLine(QPointF(cx+u*.48,360-v*.48),QPointF(cx+u*.48,360-(v+length)*.48))
 
-        def text_at(value,u,v,size,color=green):
-            pos = point(u,v)
-            label(value,pos.x(),pos.y(),size*1.35*scale,color,True)
-
-        if i==0:
-            text_at('S',490,-12,24,stock)
-            text_at('A',490,-42,24,stock)
-        else:
-            for word,u in [('MAP',-336),('DCLTR',-167),('40',2),('DCNTR',340)]:
-                text_at(word,u,485,24,stock)
-            painter.setPen(QColor('#446455'))
-            painter.drawEllipse(point(0,0),400*scale,400*scale)
-            for word,u,v in [('N',0,359),('W',-360,0),('E',360,0)]:
-                text_at(word,u,v,24,stock)
-            for a,b,c,d in [(-24,0,24,0),(0,14,0,-18),(-10,-13,10,-13)]:
-                line(a,b,c,d,stock)
-            if i==1:
-                for a,b in [(0,13),(13,0),(0,-13),(-13,0)]:
-                    line(448+a,455+b,448+b,455-a,stock)
-                for u in (-31,31):
-                    line(130+u,139,130+u,191,yellow)
+        for col,words in [(-98,['LAND','WHEELS','FLAPS','HOOK','ANTI SKID','HARNESS','DISPENSER']),
+                          (90,['T.O.','CONTROLS','WINGS','TRIM','FLAPS','HOOK','HARNESS'])]:
+            for j,word in enumerate(words):
+                label(word,cx+col,164+j*22,18,'#b6d6c6')
         g = lua.globals()
-        g.textAt, g.boxAt = text_at, box
-        g.tickAt = lambda u,v,w: line(130+u,165+v,130+u+w,165+v,yellow)
-        g.priority = i==1
-        g.shown = lua.table(cursor=i==1)
-        g.growlerSurface = 'TAC' if i==0 else 'SA'
+        g.textAt, g.boxAt, g.lineAt = text_at, box, line
+        g.priority, g.position = i>0, i==2
+        g.shown = lua.table()
         lua.execute(page)
-        painter.restore()
-    label('Green shows the HSD layer. The yellow SA cursor has two short HSD ticks. Native symbols and scale are illustrative.',
-          28,545,16,'#9bbed0')
+    label('Generated preview   /   Simulated controller states and simplified checklist   /   Cursor travel pending DCS test',
+          780,450,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
 
@@ -705,7 +673,7 @@ def main():
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
     track_views.add_argument('--hsd-demo',action='store_true',help='Render offline HSD example pages')
-    track_views.add_argument('--mfd-test',action='store_true',help='Render left TAC and SA priority markers')
+    track_views.add_argument('--mfd-test',action='store_true',help='Render checklist priority test')
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')

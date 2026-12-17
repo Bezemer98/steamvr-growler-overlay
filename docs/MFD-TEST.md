@@ -1,50 +1,32 @@
-# EA-18G HSD · native HOTAS test · revision 8
+# EA-18G HSD · checklist HOTAS test · revision 9
 
-Open **left TAC → SA (PB13)**. The HSD test runs on the CJS SA format. The upper-left HSD box and plus use the same display priority controller as the native diamond. Two short outward ticks inherit the position and visibility of the SA cursor. The other displays keep their usual formats. The old PB2 grid, local focus, selection rings and bezel interception are gone.
+Open **left SUPT → CHKLST (PB11)**. Revision 9 appends test indicators to the normal checklist on the EA-18G left display. The original TAC menu and SA page stay untouched. The stock checklist has no cursor. This test checks whether CJS allows native priority and exposes SA cursor coordinates on that format. It never simulates focus or slew.
 
-The test covers native SCS, TDC, priority transfers and SA pushbuttons. A separate selectable HSD format and the JAM page are outside this build. The native EW panel and mission scripts are unchanged.
+![Simulated checklist states](../screenshots/mfd/mfd-test.png)
 
-![Generated preview of TAC and the left SA display before and after transfer](../screenshots/mfd/mfd-test.png)
+## Install on the client
 
-The preview uses the new Lua elements with simulated priority and simplified background symbols. Check actual spacing, colors and motion in DCS.
+1. Close DCS. Extract the full ZIP or update the MFD-test checkout below. Use Python 3.10+ and run both launchers as administrator if DCS is protected.
+2. With revision 8 installed, run **uninstall-mfd.bat** from this package first. Wait for `MFD test remove OK`. This restores the original SA and TAC files. For JAM revision 7 use its own uninstaller. Revisions 1–6 are also recognized.
+3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Wait for `MFD test install OK`. Keep the backup inside the Player Module.
 
-## Install on the pilot PC
-
-1. Close DCS. Extract the complete ZIP to a writable folder or update the MFD-test checkout below. Use Python 3.10+ from the native panel or your system.
-2. Remove an existing test first. For revisions 1–6 run **uninstall-mfd.bat** from this package. If JAM revision 7 is installed, use its own uninstaller so it can also undo the panel link. Wait for `MFD test remove OK`.
-3. Run **autoinstall-mfd.bat**. Use **Run as administrator** for both launchers if the DCS folder is protected. Select the active CJS **Player Module** and DCS **client** if prompted. Wait for `MFD test install OK`. Running it again verifies the installed files.
-4. Start with a local desktop mission in the EA-18G. Keep your normal HOTAS bindings. No new Growler actions need to be assigned.
-
-This opt-in test changes six CJS files, adds a passive Lua device and patches the shared client `Scripts\Input\Loader.lua`. Keep the backup. Remove the test before DCS or CJS updates and before joining servers that require clean files. Multiplayer integrity checks and headset behavior are unverified.
+This opt-in build keeps revision 8 input handling, including the shared client loader patch. It changes five CJS files and adds a passive Lua device. Use a local desktop mission first. Multiplayer integrity checks and headset behavior are unverified.
 
 ## Flight test
 
-Use the supplied *DCS F/A-18C Hornet Guide*, page 180 for SCS by master mode, page 629 for SA and page 632 for STEP. The simulator determines which formats can accept TDC priority. Start in **A/G** with a TDC-capable format on the right DDI and the AMPCD. Observe the actual native symbols at every step. Pause briefly between changes for logging.
+1. In an EA-18G in A/G, check normal left TAC and SA. The extra HSD labels, box and cursor ticks should be gone. Confirm SCS and TDC behavior on SA as a baseline.
+2. Give the right DDI priority. Open left **SUPT → CHKLST**. Look for HSD TEST above the checklist.
+3. Press SCS Left and pause. If CJS grants priority, expect a box around HSD TEST, TDC text and a diamond. If nothing changes or the format changes, record that result.
+4. Slew both axes. Note whether two cursor bars appear and whether they move and stop correctly. A stationary cursor or priority without a cursor is a useful result. TDC depress remains native and has no custom checklist action.
+5. Transfer right, aft and forward, returning left between tests. The box, TDC label, diamond and cursor should disappear on loss of priority. Recheck SA and the right checklist.
 
-| Action in DCS | What to check |
-| --- | --- |
-| 1. Check stock SCS and TDC behavior before opening SA. Set priority away from the left DDI. Open left TAC and press SA at PB13. | The regular SA page loads with HSD in the upper left. Plain HSD means no left priority. If CJS assigns the page on entry, the box must already agree with the diamond. |
-| 2. Press SCS Left. Slew in both axes, diagonally and at different speeds, then center the control. | The upper-right diamond and boxed **HSD +** appear together. The native cursor and two small ticks move continuously and stop together. Check orientation and drift. |
-| 3. Press and release TDC depress on a valid SA interaction. Repeat with the keyboard command if needed. | Compare with normal SA behavior in the same context. Empty space may have no effect. No local selection ring or second action should appear. |
-| 4. With a track available, press STEP (PB19), then slew again. | The native STEP rectangle replaces the cursor and ticks. Slewing restores the cursor at the stepped location. |
-| 5. Try SCS Right, Left, Aft, Left, Forward, Left. Slew after each change. | Look for priority on the right DDI, left DDI, AMPCD, left DDI, HUD, then left DDI. Watch for a diamond on a display or the HUD dot. The HSD box and plus must clear whenever the left diamond clears. Only the assigned display should respond. |
-| 6. Transfer while slewing, center the TDC, then return left. Try a repeat Left and SCS depress. | No stuck slew, duplicate action or local toggle. Repeat and depress retain CJS behavior. |
-| 7. Check A/A and NAV, change pages, return to SA and re-enter the aircraft. | CJS retains mode-specific switch behavior. A/A can select acquisition modes. The HSD cue must always agree with actual priority. Stock PBs remain available. No HSD on right SA or AMPCD. |
+Save `build/mfd-install.log`, the flight's `Logs/dcs.log` and ideally a short recording. Search for `GrowlerMFD`, `revision=9`, `LMDI=HSD`, `+priority`, `+diamond` and `+cursor`. The latter two identify test shapes. Only a visual check confirms movement. Missing exports are inconclusive. The log also samples PB11 and the other displays during the test.
 
-## Input and logging
+## Inputs and removal
 
 All existing rows, modifiers and filters pass through intact. The registration hook checks the marked EA-18G layer after DCS resolves the profile. It can supply missing controls for **one** LEFT VPC Throttle MT-50CM3 with Forward 20, Aft 18, Right 17 and SCS depress 16. The candidates are Left 19, TDC depress 13 and X/Y slew with Y inverted and a 3% dead zone. These are native controls **across the entire EA-18G** while this test is installed. Existing controller assignments, reserved inputs, ambiguous layouts and unsupported checks block the corresponding additions. Saved Games input profiles stay untouched.
 
-Keep `build/mfd-install.log`, the same flight's `Logs/dcs.log` and ideally a short recording showing all displays. Search for `GrowlerMFD` and note the master mode, page and time for each failed transfer.
-
-| Log entry | Meaning |
-| --- | --- |
-| `loader r8`, `match=`, `binding added`, `binding skipped`, `bypass` | Native assignment counts and decisions. For the six supplied profiles the offline replay produced `keys passthrough=10 added=2` and `axes passthrough=2 added=2`. |
-| `device.load revision=8`, `post_initialize`, `indices` | Check EA-18G enablement and the four indicator indices. |
-| `markers LMDI=HSD+priority`, `RMDI=diamond`, `AMPCD=diamond`, `HUD=dot` | Names observed in exported indications. DCS may omit shapes, cursor lines or entire indications. A missing marker is inconclusive. Use the actual diamond or dot to judge priority. |
-| `animation` | Optional sampled PB13, stick and throttle animations. Short taps can be missed and some models do not animate these arguments. |
-
-The observer polls left indications at 2 Hz when idle and checks the four displays at 5 Hz while HSD is detected. It records changes and a 15-second heartbeat without recording display contents. No sampled value drives the page or sends commands.
+The unchanged input hook still reports `loader r8` when its logs are available. No rebinding is required.
 
 ## Rollback
 

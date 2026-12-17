@@ -50,10 +50,10 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             post_initialize()
             assert(SetCommand==nil and params.GRW_L_TEST_ENABLED==1)
-            indications[1]="GRW_LEFT_TAC private"
+            indications[1]="TDC_Line_Right private"
             advance(10)
             assert(calls==3)
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY TDC_diamond_box GRW_HSD_TICK_L private"
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY GRW_CHECK_DIAMOND GRW_HSD_TICK_L private"
             advance(10)
             indications[1]="GRW_HSD_READY"
             indications[2]="TDC_diamond_box"
@@ -65,7 +65,7 @@ class NativeDisplayTests(unittest.TestCase):
             indications[0]="TDC_priority_symbol"
             advance(10)
             indications[0]=nil
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY SC Box"
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY"
             advance(310)
             assert(#events < 15 and calls < 750)
             release()
@@ -74,8 +74,8 @@ class NativeDisplayTests(unittest.TestCase):
             assert(calls==prior and params.GRW_L_TEST_ENABLED==0 and params.GRW_HSD_FOCUS==nil)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
-        for expected in ("LMDI=TAC", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
-                         "AMPCD=diamond", "HUD=dot", "LMDI=HSD+priority+step"):
+        for expected in ("LMDI=stock_cursor", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
+                         "AMPCD=diamond", "HUD=dot", "LMDI=HSD+priority"):
             self.assertIn(expected, trace)
         self.assertNotIn("private", trace)
 
@@ -105,46 +105,39 @@ class NativeDisplayTests(unittest.TestCase):
 
     def test_layer_uses_native_priority_and_cursor_transform(self):
         self.lua.execute("""
-            MDG_DISPL_FMT_LEV1={SA=123}; PB_positions={[13]={500,-27}}
-            TDC_Root="nativeRoot"
             function addPlaceholderParam(n,p,parent,c,h)
-                assert(h[1]=="GRW_L_TEST_ENABLED" and c[1][1]=="parameter_in_range")
-                parents[n]=parent
-                visible[n]=enabled and (not parent or visible[parent])
+                assert(h[1]=="GRW_L_TEST_ENABLED")
+                visible[n]=enabled
             end
             function addPlaceholder(n,p,parent,c)
-                assert(c[1][1]=="TDC_assignedDisplay")
-                visible[n]=visible[parent] and priority
+                if n=="GRW_HSD_SOI" then
+                    assert(c[1][1]=="TDC_assignedDisplay")
+                    visible[n]=visible[parent] and priority
+                else
+                    assert(parent=="GRW_HSD_SOI" and c[1][1]=="MPD_SA_TDCPosition")
+                    visible[n]=visible[parent] and position
+                end
             end
-            function addStrokeText(n,v,s,a,p,parent,c)
-                if c then assert(c[1][1]=="MPD_MENU_FormatLabelShow" and c[1][2]==123) end
-                visible[n]=visible[parent]
-            end
-            function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent] end
-            function addStrokeLine(n,l,p,r,parent,c)
-                assert(parents[parent]==TDC_Root)
-                visible[n]=visible[parent]
-            end
+            function addStrokeText(n,v,s,a,p,parent) visible[n]=visible[parent] end
+            function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent]; return {} end
+            function addStrokeLine(n,l,p,r,parent) visible[n]=visible[parent] end
         """)
-        self.g.draw = self.lua.execute("return function(growlerSurface) " +
-                                       (patch.SOURCE / "page.lua").read_text() + "\nend")
+        self.g.draw = self.lua.compile((patch.SOURCE / "page.lua").read_bytes())
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,15 do
+                for i=0,7 do
                     enabled=i%2==1
                     priority=i%4>=2
-                    local step=i%8>=4
-                    local sa=i>=8
-                    visible={nativeRoot=priority and not step}
-                    parents={}
-                    draw(sa and 'SA' or 'TAC')
+                    position=i>=4
+                    visible={}
+                    draw()
                     local left=display=='MDI_left' and enabled
-                    assert((not not visible.GRW_LEFT_TAC)==(left and not sa))
-                    assert((not not visible.GRW_HSD_READY)==(left and sa))
-                    assert((not not visible.GRW_HSD_PRIORITY)==(left and sa and priority))
+                    assert((not not visible.GRW_HSD_READY)==left)
+                    assert((not not visible.GRW_HSD_PRIORITY)==(left and priority))
                     assert(visible.GRW_HSD_PRIORITY==visible.GRW_HSD_BOX)
-                    assert((not not visible.GRW_HSD_TICK_L)==(left and sa and visible.nativeRoot))
+                    assert(visible.GRW_HSD_PRIORITY==visible.GRW_CHECK_DIAMOND)
+                    assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position))
                     assert(visible.GRW_HSD_TICK_R==visible.GRW_HSD_TICK_L)
                 end
             end
@@ -413,6 +406,7 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             (client / "bin/DCS.exe").touch()
             data = {n: b'-- fixture\nreturn res\n' if n.startswith('Input/') else b'-- fixture\n'
                     for n in patch.HASHES}
+            data[patch.CHECK] = b"-- original checklist\n"
             data[patch.SA] = b'local TDC_Root = "TDC_Root"\n'
             data[patch.MENU] = b'add_PB_label(1, {"A", nil})\naddMenuLabel("TAC", rootName, nil, true)\n'
             for name, raw in data.items():
@@ -427,7 +421,8 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             defs.start()
             self.addCleanup(defs.stop)
             digests = {k: hashlib.sha256(v).hexdigest() for k,v in data.items()}
-            with override.object(patch, 'SA_HASH', digests.pop(patch.SA)), override.dict(patch.HASHES, digests):
+            del digests[patch.SA]
+            with override.object(patch, 'CHECK_HASH', digests.pop(patch.CHECK)), override.dict(patch.HASHES, digests):
                 replace = patch.replace
                 events = []
 
@@ -483,17 +478,17 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                     self.assertIsNone(profile.keyCommands[2].growler_hsd_rev)
                     self.assertEqual(profile.axisCommands[1].growler_hsd_rev, 8)
                     self.assertEqual(profile.axisCommands[1].action, 3044)
-                for name, surface in ((patch.MENU, "TAC"), (patch.SA, "SA")):
-                    page = (root / name).read_bytes()
-                    self.assertTrue(page.startswith(data[name]))
-                    self.assertIn(f'local growlerSurface="{surface}"'.encode(), page)
-                    LuaRuntime().compile(page)
-                sa = root / patch.SA
-                content = sa.read_bytes()
-                sa.write_bytes(content + b"-- local edit")
+                for name in (patch.MENU, patch.SA):
+                    self.assertEqual((root / name).read_bytes(), data[name])
+                checklist = root / patch.CHECK
+                content = checklist.read_bytes()
+                self.assertTrue(content.startswith(data[patch.CHECK]))
+                self.assertIn(b"GRW_CHECK_ROOT", content)
+                LuaRuntime().compile(content)
+                checklist.write_bytes(content + b"-- local edit")
                 with self.assertRaisesRegex(ValueError, "Changed since install"):
                     patch.apply(root, 'remove')
-                sa.write_bytes(content)
+                checklist.write_bytes(content)
                 patch.apply(root, 'install')
                 patch.apply(root, 'check')
                 self.assertEqual(device.read_bytes(), installed)
