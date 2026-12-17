@@ -1,4 +1,4 @@
--- Passive EA-18G observer. CJS owns every input, priority change and cursor.
+-- EA-18G SA host. Native CJS priority controls temporary ESM input ownership.
 local function trace(message)
     if type(log) == "table" and type(log.write) == "function" and
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=11 host=SA input=native period=0.1")
+trace("device.load revision=12 host=SA input=ESM period=0.1")
 
 -- Read-only poll of the local panel. No cockpit action is sent to the relay.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -27,7 +27,7 @@ local function display(code)
 end
 local function close()
     if udp then pcall(udp.close,udp) end
-    udp, last, key, value = nil, nil, nil, nil
+    udp, last, key = nil, nil, nil
     display(0)
 end
 local function connect()
@@ -71,6 +71,23 @@ local function poll()
     end
 end
 
+local page=get_param_handle("GRW_ESM_OPEN")
+local priority=get_param_handle("GRW_ESM_PRIORITY")
+local cursor=get_param_handle("GRW_ESM_CURSOR")
+local mode=get_param_handle("GRW_ESM_MODE")
+local goal=get_param_handle("GRW_ESM_GOAL")
+local open, assigned, field, misses
+local owners, axes, warnings = {}, {}, {}
+local function liveMode()
+    return value and value>=2 and math.floor(value/2) or 0
+end
+local function sync()
+    mode:set(liveMode())
+    goal:set(0)
+    field=liveMode()>0 and liveMode() or 2
+    cursor:set(field)
+end
+
 function post_initialize()
     local ok, model = pcall(get_aircraft_type)
     active = ok and model == "EA-18G"
@@ -80,14 +97,21 @@ function post_initialize()
         close()
         trace("EW unavailable stage="..stage)
     end
+    open,assigned,misses=false,false,0
+    owners,axes,warnings={},{},{}
+    page:set(0)
+    priority:set(0)
+    sync()
     enabled:set(active and 1 or 0)
+    trace("routes dispatch="..type(dispatch_action).." GetDevice="..type(GetDevice)..
+          " entry=PB4 exit=PB18 SCS=native local_only=true")
     trace("post_initialize aircraft=" .. (ok and tostring(model) or "unknown") ..
           " enabled=" .. tostring(active) .. " indication_api=" .. type(list_indication) ..
           " argument_api=" .. type(get_cockpit_draw_argument_value))
 end
 
 -- Some versions export only text. Missing symbols are inconclusive. Never
--- derive display priority from this diagnostic stream or log display data.
+-- infer priority from a switch. Require the native assigned-display child.
 local function inspect(name)
     local id = indices[name]:get()
     if type(id) ~= "number" or id < 0 or id > 255 or id % 1 ~= 0 then return "bad_index" end
@@ -102,7 +126,15 @@ local function inspect(name)
             if has("TDC_diamond_box") then state = state .. "+diamond" end
             if has("GRW_HSD_TICK") then state = state .. "+cursor" end
             if has("SC Box") then state = state .. "+step" end
-            return state, true
+            local selected=has("GRW_HSD_PRIORITY")
+            local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
+            if has("GRW_ESM_TITLE") then
+                state=state.."+fullscreen"
+                if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
+                    state=state.."+stock_visible"
+                end
+            end
+            return state, true, selected, entry
         end
     end
     if name == "HUD" then
@@ -120,6 +152,161 @@ local function sample(id)
     return string.format("%.1f", v)
 end
 
+-- IDs pinned by the installer. Preserve input values, including axis tuning.
+local originals={[3102]=3021,[3103]=3022,[3104]=3019,[3105]=3020,
+                 [3106]=3023,[3107]=3044,[3108]=3043,[3109]=3013}
+local function native(code,v)
+    local pb=code>=3201 and code<=3220
+    local id,cmd=pb and 35 or 13,pb and (3010+code-3200) or originals[code]
+    if not cmd then return end
+    local ok,result=false,nil
+    if type(dispatch_action)=="function" then
+        ok,result=pcall(dispatch_action,id,cmd,v)
+    elseif type(GetDevice)=="function" then
+        ok,result=pcall(function() return GetDevice(id):performClickableAction(cmd,v) end)
+    end
+    local sent=ok and result~=false
+    if warnings[code]~=sent then
+        trace("forward code="..code.." native="..id.."/"..cmd.." requested="..tostring(sent))
+        warnings[code]=sent
+    end
+end
+
+local function transfer(on)
+    if assigned==on then return end
+    assigned=on
+    priority:set(on and 1 or 0)
+    trace("ESM priority="..tostring(on).." source=TDC_assignedDisplay")
+    for code,a in pairs(axes) do
+        if a.localInput~=on then
+            if on then
+                if a.v~=0 then native(code,0) end
+                a.armed=math.abs(a.v)<0.18
+            elseif a.v~=0 then
+                native(code,a.v)
+            end
+            a.localInput=on
+        end
+    end
+end
+
+local function leave(reason)
+    page:set(0)
+    open=false
+    transfer(false)
+    trace("ESM exit reason="..reason.." restore=SA")
+end
+
+local function observe(onSA,selected)
+    if not open then return end
+    transfer(onSA==true and selected==true)
+    misses=onSA and 0 or misses+1
+    if misses>=2 then leave("host_lost") end
+end
+
+local function move(dx,dy,source)
+    local col=(field-1)%3
+    local row=math.floor((field-1)/3)
+    field=1+math.max(0,math.min(2,col+dx))+3*math.max(0,math.min(1,row+dy))
+    cursor:set(field)
+    trace("ESM slew source="..source.." field="..field)
+end
+local function choose(index,source)
+    field=index
+    cursor:set(index)
+    if index<=3 then mode:set(index)
+    elseif index<=5 then goal:set(index)
+    else sync() end
+    trace("ESM select source="..source.." field="..index.." mode="..mode:get()..
+          " goal="..goal:get().." live="..tostring(value).." local_only=true")
+end
+
+local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
+local function press(code)
+    local pb=code>=3201 and code<=3220 and code-3200
+    if not active or (not open and pb~=4) then return false end
+    local state,onSA,selected,entry=inspect("LMDI")
+    if not open then
+        trace("ESM PB4 host="..state.." entry="..tostring(entry))
+        if not entry then return false end
+        open,misses=true,0
+        sync()
+        page:set(1)
+        transfer(selected==true)
+        trace("ESM enter PB4 live="..tostring(value).." field="..field)
+        return true
+    end
+    if pb==18 then leave("PB18"); return true end
+    observe(onSA,selected)
+    if pb then
+        if open and onSA and fields[pb] then choose(fields[pb],"PB"..pb)
+        else trace("ESM blocked PB"..pb.." host="..state) end
+        return true
+    end
+    if not onSA and open and code~=3109 then
+        trace("ESM blocked HOTAS missing host="..state)
+        return true
+    end
+    if not assigned then return false end
+    if code==3102 then move(-1,0,"left")
+    elseif code==3103 then move(1,0,"right")
+    elseif code==3104 then move(0,-1,"up")
+    elseif code==3105 then move(0,1,"down")
+    elseif code==3106 then choose(field,"TDC")
+    elseif code==3109 then
+        -- Preserve the shared nose-wheel steering button on the ground.
+        local ok,wow=pcall(function() return get_base_data():getWOW_LeftMainLandingGear() end)
+        if not ok or wow~=0 then return false end
+        leave("undesignate")
+    else return false end
+    return true
+end
+
+local function axis(code,v)
+    local a=axes[code]
+    if not a then
+        a={armed=true,localInput=assigned,v=0}
+        axes[code]=a
+        trace("axis first code="..code.." ESM="..tostring(assigned))
+    end
+    local edge=math.abs(v)>=0.35 and math.abs(a.v)<0.35
+    if edge and open then
+        local _,onSA,selected=inspect("LMDI")
+        observe(onSA,selected)
+    end
+    if edge or (math.abs(v)<0.18 and math.abs(a.v)>=0.18) then
+        trace("axis code="..code.." value="..string.format("%.2f",v).." ESM="..tostring(assigned))
+    end
+    a.v=v
+    if not assigned then native(code,v); return end
+    if math.abs(v)<0.18 then
+        a.armed=true
+    elseif a.armed and math.abs(v)>=0.35 then
+        a.armed=false
+        local sign=v>0 and 1 or -1
+        if code==3107 then move(sign,0,"X") else move(0,-sign,"Y") end
+    end
+end
+
+-- Keep each press paired with its release across display and priority changes.
+function SetCommand(code,v)
+    if code==3107 or code==3108 then axis(code,v); return end
+    local mouse=code>=3301 and code<=3320
+    if mouse then code=code-100 end
+    if not originals[code] and (code<3201 or code>3220) then return end
+    if v>0 then
+        if owners[code] then return end
+        owners[code]=press(code) and "ESM" or "native"
+        local source=mouse and "mouse" or (code>=3201 and "binding" or "HOTAS")
+        trace("down code="..code.." owner="..owners[code].." source="..source)
+        if owners[code]=="native" then native(code,v) end
+    elseif owners[code] then
+        trace("up code="..code.." owner="..owners[code])
+        if owners[code]=="native" then native(code,0) end
+        owners[code]=nil
+    end
+end
+
 function update()
     if not active then return end
     ticks = ticks + 1
@@ -129,24 +316,31 @@ function update()
               " AMPCD=" .. tostring(indices.AMPCD:get()) .. " HUD=" .. tostring(indices.HUD:get()))
     end
     if type(get_cockpit_draw_argument_value) == "function" then
-        local args = "PB13=" .. sample(66) .. " stick476=" .. sample(476) .. " throttle490=" .. sample(490)
+        local args = "PB4="..sample(57).." PB18="..sample(72).." PB13=" .. sample(66) .. " stick476=" .. sample(476) .. " throttle490=" .. sample(490)
         if args ~= lastArgs then trace("animation " .. args) end
         lastArgs = args
     end
-    if ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
-    local left, onSA = inspect("LMDI")
+    if not open and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
+    local left, onSA, selected = inspect("LMDI")
+    observe(onSA,selected)
+    if open and ticks%2~=0 then return end
     local markers = "LMDI=" .. left
     if onSA or watching then
         markers = markers .. " RMDI=" .. inspect("RMDI") .. " AMPCD=" .. inspect("AMPCD") ..
                   " HUD=" .. inspect("HUD")
     end
+    if open and ticks%100==0 then trace("ESM heartbeat field="..field.." priority="..tostring(assigned).." live="..value) end
     if previous ~= markers or ticks % 150 == 0 then trace("markers " .. markers) end
     previous, watching = markers, onSA
 end
 
 function release()
+    for code,owner in pairs(owners) do if owner=="native" then native(code,0) end end
+    for code,a in pairs(axes) do if not a.localInput and a.v~=0 then native(code,0) end end
+    owners,axes={},{}
+    if open then leave("release") end
     close()
     active = false
     enabled:set(0)
-    trace("release revision=11")
+    trace("release revision=12")
 end

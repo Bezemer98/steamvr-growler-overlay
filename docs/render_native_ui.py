@@ -543,7 +543,7 @@ def render_pod_card_views(fixture, status, output):
 
 
 def render_mfd_probe(output):
-    """Render the SA status layer with simulated EW and priority inputs."""
+    """Render the installed ESM page Lua with simulated panel and priority states."""
     from lupa.lua51 import LuaRuntime
     from PySide6.QtGui import QPen
 
@@ -553,9 +553,14 @@ def render_mfd_probe(output):
     lua = LuaRuntime()
     lua.execute("""
         MDG_init_specifics='MDI_left_specifics.lua'
-        STROKE_FNT_DFLT_120=24; STROKE_FNT_DFLT_100=20; TDC_Root='cursor'
+        STROKE_FNT_DFLT_120=24; STROKE_FNT_DFLT_100=20; STROKE_FNT_DFLT_150=30
+        PB_positions={}
+        for i=0,4 do
+            PB_positions[6+i]={-336+169*i,500}
+            PB_positions[20-i]={-336+169*i,-500}
+        end
         function addPlaceholderParam(n,p,parent,c,h)
-            local v=h[1]=='GRW_L_TEST_ENABLED' and 1 or status
+            local v=params[h[1]]
             shown[n]=(not parent or shown[parent]) and v>c[1][3] and v<c[1][4]
         end
         function addPlaceholder(n,p,parent,c)
@@ -566,7 +571,7 @@ def render_mfd_probe(output):
             if shown[parent] then textAt(v,p[1],p[2],s) end
         end
         function addStrokeBox(n,w,h,a,p,parent)
-            if shown[parent] then boxAt(p[1],p[2],w,h,n=='GRW_CHECK_DIAMOND') end
+            if shown[parent] then boxAt(p[1],p[2],w,h,false) end
             return {}
         end
         function addStrokeLine(n,l,p,r,parent)
@@ -587,8 +592,8 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT TAC > SA   /   REV 10',780,34,25,'#eef6fa')
-    for i, title in enumerate(['Panel unavailable', 'Panel connected', 'Left TDC priority']):
+    label('EA-18G   /   LEFT SA > ESM   /   REV 12',780,34,25,'#eef6fa')
+    for i, title in enumerate(['01   SA  /  PB4 ESM', '02   ESM  /  SCS LEFT', '03   ESM  /  TDC SELECT']):
         cx = 268+512*i
         label(title,cx,83,21,'#cff3e1')
         painter.fillRect(cx-250,112,500,500,QColor('#030b08'))
@@ -606,28 +611,30 @@ def render_mfd_probe(output):
 
         def line(u,v,length,rotation):
             painter.setPen(QPen(QColor('#fff196'),1.8))
-            x = cx+60+u*.48
-            painter.drawLine(QPointF(x,310),QPointF(x+(-1 if rotation>0 else 1)*length*.48,310))
+            x,y = cx+u*.48,360-v*.48
+            painter.drawLine(QPointF(x,y),QPointF(x,y-length*.48))
 
-        painter.setPen(QColor('#446455'))
-        painter.drawEllipse(QPointF(cx,360),192,192)
-        for word,u,v in [('N',0,355),('W',-360,0),('E',360,0),('MAP',-336,480),
-                         ('DCLTR',-167,480),('40',2,480),('DCNTR',340,480)]:
-            text_at(word,u,v,24)
-        painter.setPen(QColor('#b6d6c6'))
-        painter.drawLine(cx-12,360,cx+12,360)
-        painter.drawLine(cx,353,cx,369)
+        if i==0:
+            painter.setPen(QColor('#446455'))
+            painter.drawEllipse(QPointF(cx,360),192,192)
+            for word,u,v in [('N',0,355),('W',-360,0),('E',360,0),('MAP',-336,480),
+                             ('DCLTR',-167,480),('40',2,480),('DCNTR',340,480)]:
+                text_at(word,u,v,24)
+            painter.setPen(QColor('#b6d6c6'))
+            painter.drawLine(cx-12,360,cx+12,360)
+            painter.drawLine(cx,353,cx,369)
         if i==2:
             box(448,455,18,18,True)
-            painter.setPen(QColor('#fff196'))
-            for x in (cx+45,cx+75):
-                painter.drawLine(x,297,x,323)
+        text_at('1248',2,-481,24)
         g = lua.globals()
         g.textAt, g.boxAt, g.lineAt = text_at, box, line
-        g.priority, g.status = i==2, [0,4,7][i]
-        g.shown = lua.table(cursor=i==2)
+        g.priority = i==2
+        g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=i==0)
+        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=int(i>0),
+                             GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=2 if i==2 else 3,
+                             GRW_ESM_GOAL=5 if i==2 else 0, GRW_ESM_CURSOR=5)
         lua.execute(page)
-    label('Generated preview   /   Simulated panel values and simplified SA background   /   Live DCS test pending',
+    label('Generated preview   /   Simplified SA   /   Yellow bars show cursor focus. Boxes show local selections.',
           780,650,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))

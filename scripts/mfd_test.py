@@ -13,6 +13,13 @@ DEVICES = SCRIPTS + "devices.lua"
 INIT = SCRIPTS + "device_init.lua"
 MENU = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Menu_TAC.lua"
 SA = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/SA/SA.lua"
+DYNAMIC = SA.replace("/SA.lua", "/SA_Dynamic_Symbols.lua")
+DYNAMIC_HASH = "1aed81d3671b2cdbd7f134009beb84512eeb22b95c1e541d6d9efa8746a2d57c"
+CLICK = SCRIPTS + "clickabledata.lua"
+R11_DEVICE = "c306d6a3d89218058a623ad19c4fbb0327e4bf6e235d8d1a80ce06f4d22b2831"
+R11_SA = "c636b0683d52af675a9c8f7e4916b6603650be92d8c8dd6a6fbaf863e9b73c9b"
+R10_SA = "5ff7754648b1ba5d19dd36094912e79094cdde8b86491477ed4d4f0469bf949f"
+R8_HELPER = "0f888b5ce96cd38b54784c6fb8d1685b1b5baea30e56896ffa0884bd76be01cf"
 CHECK = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Checklists.lua"
 CHECK_HASH = "fb948097fc32c2a73ee7d1e0ea029caddec38e703f20cc78e0e819fe326bde29"
 SA_HASH = "af15d3d4eb581040cbacce018137eab2d805825bcfc0c0f2b081963624aba3f9"
@@ -76,12 +83,25 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=11):
+def stock_subset(data, name):
+    """Keep the original definitions outside the temporary element parent."""
+    header = re.match(rb"(?:dofile\([^\r\n]+\)\r?\n)+", data)
+    if not header:
+        raise ValueError(f"Missing SA definitions in {name}")
+    return (header[0] + (SOURCE / "stock.lua").read_bytes() +
+            b"\ngrowlerStock(function()\n" + data[header.end():] +
+            b'\nend, "GRW_STOCK_' + name.encode() + b'")\n')
+
+
+def patched(original, *, revision=12):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
-    if revision in (10, 11):
+    if revision == 12:
+        out[CLICK] += b"\ndo\n" + (SOURCE / "clickable.lua").read_bytes() + b"\nend\n"
+        out[DYNAMIC] = stock_subset(original[DYNAMIC], "DYNAMIC")
+        out[SA] = stock_subset(original[SA], "SA")
         out[SA] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
@@ -89,7 +109,7 @@ def patched(original, *, revision=11):
             head, marker, tail = original[path].rpartition(b"return res")
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
-            if revision in (8, 9, 10, 11):
+            if revision >= 8:
                 # Mark existing commands only. Do not change their DCS hashes or bindings.
                 tag = b"""
 for _, c in ipairs(res.keyCommands or {}) do
@@ -103,6 +123,8 @@ for _, c in ipairs(res.axisCommands or {}) do
     end
 end
 """
+                if revision == 12:
+                    tag = tag.replace(b"growler_hsd_rev = 8", b"growler_hsd_rev = 12")
                 out[path] = head + tag + marker + tail
                 continue
             # Reconstruct legacy profiles for byte-for-byte uninstall checks.
@@ -158,7 +180,7 @@ def patch_loader(data, *, old_loader=None, legacy=None):
     else:
         # Check the embedded helper and reconstruct the entire patch against
         # the saved loader so edits outside our hook are also detected.
-        digest = {5: R5_HELPER, 6: R6_HELPER}[legacy]
+        digest = {5: R5_HELPER, 6: R6_HELPER, 8: R8_HELPER}[legacy]
         start = old_loader.find(f"-- GrowlerMFD resolved input r{legacy}.".encode())
         end = old_loader.find(b"local function addKeyCommands(", start)
         helper = old_loader[start:end].replace(b"\r\n", b"\n").strip()
@@ -220,6 +242,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         hashes[SA] = SA_HASH
         if not (backup / (MENU.replace("/", "_") + ".bak")).is_file():
             del hashes[MENU]
+            if not backup.is_dir() or (backup / (DYNAMIC.replace("/", "_") + ".bak")).is_file():
+                hashes[DYNAMIC] = DYNAMIC_HASH
+                hashes[CLICK] = ROUTE_DEFS[CLICK]
     elif (backup / (CHECK.replace("/", "_") + ".bak")).is_file():
         del hashes[MENU]
         hashes[CHECK] = CHECK_HASH
@@ -254,7 +279,10 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     break
             if not legacy:
                 raise ValueError("Unknown previous installation or missing checklist backup. Preserve the backup.")
-    changes = patched(original, revision=legacy or 11)
+    # r10/r11 patched only static SA. Verify pinned script bytes, including
+    # r11's per-install configuration, before allowing a legacy removal.
+    prior_sa = installed and not legacy and DYNAMIC not in original
+    changes = patched(original, revision=legacy or (11 if prior_sa else 12))
     record = backup / "dcs-loader.json"
     if legacy:
         if not restoring:
@@ -269,7 +297,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     else:
         if not restoring:
             for name, expected in ROUTE_DEFS.items():
-                if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
+                if name not in original and hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
                     raise ValueError(f"Unsupported CJS input definitions: {name}")
         saved[LOADER] = backup / "Loader.lua.bak"
         if installed:
@@ -288,19 +316,26 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             raise ValueError("DCS loader backup hash mismatch")
         if installed:
             current[LOADER] = loader.read_bytes()
-        prior = current[LOADER] if legacy in (5, 6) and b"growlerResolvedInput" in current[LOADER] else None
-        updated = patch_loader(data, old_loader=prior, legacy=legacy)
-        report(f"resolved input hook r{min(legacy or 8, 8)} sha256={hashlib.sha256(updated).hexdigest()}")
+        hook_rev = legacy if legacy in (5, 6) else (8 if legacy or prior_sa else 12)
+        prior = current[LOADER] if hook_rev != 12 and b"growlerResolvedInput" in current[LOADER] else None
+        updated = patch_loader(data, old_loader=prior, legacy=hook_rev)
+        report(f"resolved input hook r{hook_rev} sha256={hashlib.sha256(updated).hexdigest()}")
         if not installed:
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
-        r10 = installed and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
-        if r10:
+        r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
+        if prior_sa:
+            old_device = current[DEVICE]
+            if not r10 and "panel_sha256" in info:
+                literal = configured(CONFIG, info.get("ew_config"))
+                old_device = old_device.replace(literal, CONFIG, 1)
+            if (hashlib.sha256(old_device).hexdigest() != (R10_DEVICE if r10 else R11_DEVICE)
+                    or hashlib.sha256(current[SA]).hexdigest() != (R10_SA if r10 else R11_SA)):
+                raise ValueError("Unrecognized SA installation. Preserve the backup.")
             if not restoring:
-                raise ValueError("Revision 10 detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
-            changes[DEVICE] = current[DEVICE]
-            changes[SA] = changes[SA].replace(b"page.load revision=11", b"page.load revision=10")
-            report("Removing verified revision 10.")
+                raise ValueError("Older SA test detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
+            changes[DEVICE], changes[SA] = current[DEVICE], current[SA]
+            report(f"Removing verified revision {10 if r10 else 11}.")
         # Only attach to a panel in the Player Module's own Saved Games profile.
         profile = root.parent.parent.parent
         panel, link = profile / PANEL, profile / LINK
@@ -325,7 +360,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 if hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256"):
                     raise ValueError("Revision 10 link changed. Preserve the backup.")
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
-            if not r10:
+            if not prior_sa:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
             marker = b"mfd10.link" if r10 else b"EW panel r11"
             if installed and restoring and marker not in current[PANEL]:

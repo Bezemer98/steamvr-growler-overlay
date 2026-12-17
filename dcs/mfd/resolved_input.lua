@@ -1,4 +1,4 @@
--- GrowlerMFD resolved input r8. Inserted locally before DCS registers combos.
+-- GrowlerMFD resolved input r12. Inserted locally before DCS registers combos.
 -- Keep the profile database and combo/filter tables intact.
 local function growlerResolvedInput(layer, kind, commands, profileName, modifiers)
     if layer ~= "Unit EA-18G" and layer ~= "EA-18G" then return commands end
@@ -8,7 +8,7 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
         if ok then logger = module end
     end
     local function trace(message)
-        local line = "loader r8 layer=" .. layer .. " " .. kind .. " " .. message
+        local line = "loader r12 layer=" .. layer .. " " .. kind .. " " .. message
         if type(logger) == "table" and type(logger.write) == "function" and
            pcall(logger.write, "GrowlerMFD", logger.INFO, line) then return end
         if type(print) == "function" then pcall(print, "GrowlerMFD " .. line) end
@@ -100,7 +100,7 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
         -- Require the matching EA-18G test profile, even on another Saved Games instance.
         local marked
         for _, c in ipairs(commands) do
-            if c.growler_hsd_rev == 8 and c.cockpit_device_id == 13 and
+            if c.growler_hsd_rev == 12 and c.cockpit_device_id == 13 and
                ((axis and c.action == 3044) or (not axis and c.down == 3007)) then
                 marked = true
                 break
@@ -163,7 +163,32 @@ local function growlerResolvedInput(layer, kind, commands, profileName, modifier
         else
             trace("binding skipped reason=compatibility_check_failed stage="..checkStage)
         end
-        trace("passthrough=" .. count .. " added=" .. (#out-#commands))
+        -- SCS stays entirely native. Only the marked EA-18G layer gets
+        -- temporary copies, after DCS has resolved all saved command hashes.
+        local hotas = axis and {[3044]=3107,[3043]=3108} or {
+            [3021]=3102,[3022]=3103,[3019]=3104,[3020]=3105,[3023]=3106,[3013]=3109
+        }
+        local routed, bezel = 0, 0
+        for i,row in ipairs(out) do
+            local native = axis and row.action or row.down
+            local pb = not axis and row.cockpit_device_id==35 and type(native)=="number"
+                and native>=3011 and native<=3030
+            local code = pb and (3200+native-3010) or (row.cockpit_device_id==13 and hotas[native])
+            if code then
+                if not axis and (row.up~=native or row.pressed~=nil or row.value_down~=1 or row.value_up~=0) then
+                    trace("bypass reason=unsupported_button native="..native)
+                    return commands
+                end
+                local copy = {}
+                for k,v in pairs(row) do copy[k]=v end
+                copy.cockpit_device_id=83
+                if axis then copy.action=code else copy.down,copy.up=code,code end
+                out[i]=copy
+                if pb then bezel=bezel+1 else routed=routed+1 end
+            end
+        end
+        trace("native_SCS=true checked="..count.." added="..(#out-#commands)..
+              " routed_hotas="..routed.." left_PBs="..bezel.." device=83")
         return out
     end
     local ok, result = pcall(resolve)
