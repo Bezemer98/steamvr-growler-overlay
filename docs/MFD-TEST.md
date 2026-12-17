@@ -1,4 +1,4 @@
-# EA-18G · SA with native EW status · revision 10
+# EA-18G · SA with native EW status · revision 11
 
 Open **left TAC → SA (PB13)**. The original CHKLST and TAC pages are untouched. Native SA still owns the cursor, priority and pushbuttons. The new read-only Lua link mirrors the existing panel's collection mode and transmit status, including while the panel is hidden. No command, target or aircraft identifier crosses this link.
 
@@ -7,14 +7,14 @@ Open **left TAC → SA (PB13)**. The original CHKLST and TAC pages are untouched
 ## Client test
 
 1. Close DCS and extract the whole ZIP. Use Python 3.10+ and run the launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first for revision 9 or 8. Wait for removal to complete. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first for revision 10, 9 or 8. Wait for removal to complete. For JAM revision 7 use its own uninstaller.
 3. Ensure the normal native panel and relay are installed in the active client profile. Run **autoinstall-mfd.bat** and check for `Read-only EW display using existing client hook` and `MFD test install OK`. With no compatible installed panel the link cannot work.
 4. Start your usual Growler mission and relay. In the EA-18G check stock CHKLST, then open left SA. Compare the lower status line with the native panel (Ctrl+Shift+J). Change collection mode in the panel, hide it, and confirm the new mode remains on SA. Check TX against the panel. SA cannot change these settings in this test.
 5. In A/G try SCS Left, Right, Aft, Forward and Left. The EW box and plus should follow the left priority diamond. Check slew, TDC depress and STEP where available. Cursor ticks should follow the stock cursor. Check for overlap with map symbols. Right SA should remain unchanged.
 
-**EW NO LINK** means no recent local answer. **EW WAIT** means the panel answered without current usable data. Keep `build/mfd-install.log` and the same session's `Logs/dcs.log`. Search for `GrowlerMFD`, `revision=10`, `EW panel r10`, `EW unavailable stage=`, `EW status=` and `markers`. Code 0 means no link, 1 means waiting, 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS. Even mode codes mean TX off.
+**EW NO LINK** means no recent local answer. **EW WAIT** means the panel answered without current usable data. Keep `build/mfd-install.log` and the same session's `Logs/dcs.log`. Search for `GrowlerMFD`, `revision=11`, `EW panel r11`, `EW unavailable stage=`, `EW status=` and `markers`. Code 0 means no link, 1 means waiting, 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS. Even mode codes mean TX off.
 
-This opt-in test patches the client input loader, five CJS files and the existing profile's panel hook, adding a cockpit device and a private local link file. Remove before updating DCS, CJS or the native panel. Multiplayer integrity checks, cockpit LuaSocket access and VR behavior need live verification.
+This opt-in test patches the client input loader, five CJS files and the existing profile's panel hook, adding a cockpit device. Both installed Lua scripts receive matching local link settings at install time. Keep the installed Lua files and backup private. No runtime link file is needed. Remove before updating DCS, CJS or the native panel. Multiplayer integrity checks, cockpit LuaSocket access and VR behavior need live verification.
 
 ## Inputs and removal
 

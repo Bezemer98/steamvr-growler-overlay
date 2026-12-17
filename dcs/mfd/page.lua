@@ -21,4 +21,4 @@ for i, text in ipairs(labels) do
     addPlaceholderParam(gate, {0,0}, root, {{"parameter_in_range",0,i-1.5,i-0.5}}, {"GRW_EW_STATUS"})
     addStrokeText("GRW_EW_LABEL_"..i, text, STROKE_FNT_DFLT_120, "CenterCenter", {0,-300}, gate)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=10 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=11 left=SA") end

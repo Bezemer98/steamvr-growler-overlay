@@ -41,7 +41,11 @@ REVISION_5 = {
     DEVICE: "18467e0d524f96a2e62d45229c81d865ad716c3f07507449aa4991049654650f",
 }
 PANEL = "Scripts/Hooks/Growler_NativePanel.lua"
-LINK = "Scripts/GrowlerNativePanel/mfd10.link"
+LINK = "Scripts/GrowlerNativePanel/mfd10.link"  # r10 removal only
+R10_DEVICE = "cc19e5d10639a3613e2c7e43d028acbf77fc6f3c4d0dbd7372d9f28cb31a9f53"
+R10_ADAPTER = "a8286a1701b6658881c523046a5001042b862d939f75e676480b92d0606b10b6"
+CONFIG = b'0, "GRW_EW_CONFIG"'
+
 REVISION_9 = {
     CHECK: "88d1c84ad65c35835d8ef864cd959fd2e947276d80e0fbb336368139d3f7ac9a",
     DEVICE: "82f38904752afa1b638188218dc53463d5cbbb0d6a91752e5d9b27c3bf3d45a9",
@@ -72,12 +76,12 @@ HASHES = {
 }
 
 
-def patched(original, *, revision=10):
+def patched(original, *, revision=11):
     out = original.copy()
     out[DEVICES] += b'\ndevices.GROWLER_MFD_TEST = counter()\n'
     out[INIT] += (b'\ncreators[devices.GROWLER_MFD_TEST] = {"avLuaDevice", '
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
-    if revision == 10:
+    if revision in (10, 11):
         out[SA] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
@@ -85,7 +89,7 @@ def patched(original, *, revision=10):
             head, marker, tail = original[path].rpartition(b"return res")
             if not marker or tail.strip():
                 raise ValueError(f"Unexpected input profile {path}")
-            if revision in (8, 9, 10):
+            if revision in (8, 9, 10, 11):
                 # Mark existing commands only. Do not change their DCS hashes or bindings.
                 tag = b"""
 for _, c in ipairs(res.keyCommands or {}) do
@@ -119,14 +123,28 @@ end
     return out
 
 
-def patch_panel(data):
+def configured(data, config):
+    # Only substitute the fixed template, never evaluate backup text as Lua.
+    if (not isinstance(config, str) or not re.fullmatch(r"[0-9]{5} [a-f0-9]{64}", config)
+            or not 49152 <= int(config[:5]) <= 65535 or data.count(CONFIG) != 1):
+        raise ValueError("Invalid EW configuration or template. Preserve the backup.")
+    return data.replace(CONFIG, f'{config[:5]}, "{config[6:]}"'.encode())
+
+
+def patch_panel(data, previous=None):
     anchor = b"  DCS.setUserCallbacks(hook)"
     required = (b"function hook.onSimulationFrame()", b"function hook.onSimulationStop()",
                 b"local state", b"lastReply", b"state.esm", b"state.xmit", b"GrowlerNativePanel")
-    if b"mfd10.link" in data or data.count(anchor) != 1 or not all(item in data for item in required):
+    if b"mfd10.link" in data or b"EW panel r11" in data or data.count(anchor) != 1 or not all(item in data for item in required):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
+    if previous is not None:
+        before, after = data.split(anchor)
+        end = len(previous) - len(anchor + after + nl)
+        adapter = previous[len(before):end].replace(b"\r\n", b"\n")
+        if hashlib.sha256(adapter).hexdigest() != R10_ADAPTER:
+            raise ValueError("Modified revision 10 panel. Preserve the backup.")
     return data.replace(anchor, adapter.replace(b"\n", nl) + nl + anchor)
 
 
@@ -236,7 +254,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     break
             if not legacy:
                 raise ValueError("Unknown previous installation or missing checklist backup. Preserve the backup.")
-    changes = patched(original, revision=legacy or 10)
+    changes = patched(original, revision=legacy or 11)
     record = backup / "dcs-loader.json"
     if legacy:
         if not restoring:
@@ -276,6 +294,13 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         if not installed:
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
+        r10 = installed and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
+        if r10:
+            if not restoring:
+                raise ValueError("Revision 10 detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
+            changes[DEVICE] = current[DEVICE]
+            changes[SA] = changes[SA].replace(b"page.load revision=11", b"page.load revision=10")
+            report("Removing verified revision 10.")
         # Only attach to a panel in the Player Module's own Saved Games profile.
         profile = root.parent.parent.parent
         panel, link = profile / PANEL, profile / LINK
@@ -287,25 +312,29 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 raise ValueError("Unexpected panel path")
             saved[PANEL] = backup / "NativePanel.lua.bak"
             original[PANEL] = (saved[PANEL] if installed else panel).read_bytes()
-            original[LINK] = None
             panel_digest = hashlib.sha256(original[PANEL]).hexdigest()
             if installed:
                 current[PANEL] = panel.read_bytes()
-                current[LINK] = link.read_bytes()
-                if (panel_digest != info["panel_sha256"] or
-                        hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256")):
-                    raise ValueError("Panel backup or MFD link changed. Preserve the backup.")
-                changes[LINK] = current[LINK]
+                if panel_digest != info["panel_sha256"]:
+                    raise ValueError("Panel backup changed. Preserve the backup.")
             else:
-                if link.exists():
-                    raise ValueError("MFD link already exists. Preserve the existing installation.")
-                changes[LINK] = f"{49152 + secrets.randbelow(16384)} {secrets.token_hex(32)}\n".encode()
-                info.update(panel_sha256=panel_digest, link_sha256=hashlib.sha256(changes[LINK]).hexdigest())
-            files[LINK] = link
-            if installed and restoring and b"mfd10.link" not in current[PANEL]:
+                config = f"{49152 + secrets.randbelow(16384)} {secrets.token_hex(32)}"
+                info.update(panel_sha256=panel_digest, ew_config=config)
+            if r10 and link.exists():
+                current[LINK] = link.read_bytes()
+                if hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256"):
+                    raise ValueError("Revision 10 link changed. Preserve the backup.")
+                files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
+            if not r10:
+                changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
+            marker = b"mfd10.link" if r10 else b"EW panel r11"
+            if installed and restoring and marker not in current[PANEL]:
                 report("Panel already replaced. Preserving the current native panel.")
             else:
-                changes[PANEL] = patch_panel(original[PANEL])
+                if r10:
+                    changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
+                else:
+                    changes[PANEL] = configured(patch_panel(original[PANEL]), info["ew_config"])
                 files[PANEL] = panel
                 report(f"Read-only EW display using existing client hook: {panel}")
         elif not legacy:

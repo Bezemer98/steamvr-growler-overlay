@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=10 host=SA input=native period=0.1")
+trace("device.load revision=11 host=SA input=native period=0.1")
 
 -- Read-only poll of the local panel. No cockpit action is sent to the relay.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -32,18 +32,19 @@ local function close()
 end
 local function connect()
     stage="config"
-    local file=assert(io.open(LockOn_Options.script_path.."../../../../../Scripts/GrowlerNativePanel/mfd10.link","r"))
-    local port, line=file:read("*n","*l")
-    file:close()
-    key=assert(line:match("^ ([a-f0-9]+)$"))
+    local port, token = 0, "GRW_EW_CONFIG"
+    key = token
     assert(#key==64 and port>=49152 and port<=65535)
-    stage="socket"
+    stage="require"
     local ok, socket=pcall(require,"socket")
     if not ok then socket=require("socket.core") end
+    stage="clock"
     clock=assert(socket.gettime)
     seq=math.floor(clock()*1000)
+    stage="udp"
     udp=assert(socket.udp())
     assert(udp:settimeout(0))
+    stage="peer"
     assert(udp:setpeername("127.0.0.1",port))
     trace("EW read-only poll ready")
 end
@@ -63,7 +64,10 @@ local function poll()
     if last and (now-last>1.5 or now<last) then display(0) end
     if ticks%4==1 then
         seq=math.max(seq+1,math.floor(now*1000))
-        udp:send(key.." "..string.format("%.0f",seq))
+        local sent=udp:send(key.." "..string.format("%.0f",seq))
+        if not last and (ticks==1 or ticks%300==1) then
+            trace("EW poll sent="..tostring(sent~=nil).." awaiting valid reply")
+        end
     end
 end
 
@@ -144,5 +148,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=10")
+    trace("release revision=11")
 end

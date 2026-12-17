@@ -1,6 +1,7 @@
 -- Scoped inside the existing native hook. Read only the accepted panel state.
 do
     local server, secret, nextPoll, attempted = nil, nil, 0, false
+    local stage, replied = "init", false
     local modes = {WIDE=2, BALANCED=4, FOCUS=6}
     local function shutdown()
         if server then pcall(server.close,server) end
@@ -8,15 +9,17 @@ do
     end
     local function start()
         attempted=true
-        local file=assert(io.open(base.."mfd10.link","r"))
-        local port,line=file:read("*n","*l")
-        file:close()
-        secret=assert(line:match("^ ([a-f0-9]+)$"))
+        stage="config"
+        local port, token = 0, "GRW_EW_CONFIG"
+        secret=token
         assert(#secret==64 and port>=49152 and port<=65535)
+        stage="udp"
         server=assert(socket.udp())
         assert(server:settimeout(0))
+        stage="bind"
         assert(server:setsockname("127.0.0.1",port))
-        log.write("GrowlerMFD",log.INFO,"EW panel r10 read-only ready")
+        stage="receive"
+        log.write("GrowlerMFD",log.INFO,"EW panel r11 read-only ready")
     end
     local function respond()
         if not running then return end
@@ -36,7 +39,13 @@ do
                    and mode and type(state.xmit)=="boolean" then
                     code=mode+(state.xmit and 1 or 0)
                 end
-                server:sendto(raw.." "..code,ip,port)
+                stage="reply"
+                local sent=server:sendto(raw.." "..code,ip,port)
+                if not replied then
+                    log.write("GrowlerMFD",log.INFO,"EW panel first valid poll reply="..tostring(sent~=nil))
+                    replied=true
+                end
+                stage="receive"
             end
         end
     end
@@ -45,12 +54,12 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r10 link unavailable")
+            log.write("GrowlerMFD",log.INFO,"EW panel r11 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)
         shutdown()
-        attempted=false
+        attempted, replied=false, false
         return stop(...)
     end
 end

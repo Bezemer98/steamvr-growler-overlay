@@ -144,22 +144,26 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             now=1800000000; base=""; ready=true; running=true; lastReply=now
             state={esm={task="FOCUS"},xmit=true}
-            LockOn_Options={script_path=""}
-            local secret=string.rep("a",64)
-            io.open=function()return {read=function()return 55555," "..secret end,close=function()end} end
+            io=nil; LockOn_Options=nil
             hook={onSimulationFrame=function()frames=(frames or 0)+1 end,onSimulationStop=function()stopped=true end}
             socket={gettime=function()return now end,udp=function()
                 return {settimeout=function()return true end,close=function()end,
                     setpeername=function(_,ip) return ip=="127.0.0.1" end,
                     setsockname=function(_,ip) return ip=="127.0.0.1" end,
-                    send=function(_,v) request=v end,
+                    send=function(_,v) request=v; return #v end,
                     receivefrom=function()local v=request; request=nil; return v,"127.0.0.1",32123 end,
-                    sendto=function(_,v) reply=v end,
+                    sendto=function(_,v) reply=v; return #v end,
                     receive=function()local v=reply; reply=nil; return v end}
             end}
             package.loaded.socket=socket
         """)
-        self.lua.execute((patch.SOURCE / "ew_panel.lua").read_bytes())
+        config = "55555 " + "a"*64
+        for name in ("device.lua", "ew_panel.lua"):
+            template = (patch.SOURCE / name).read_bytes()
+            self.lua.execute(patch.configured(template, config))
+            for bad in (None, "55555 1", "11111 " + "a"*64, config + '"'):
+                with self.assertRaises(ValueError):
+                    patch.configured(template, bad)
         self.lua.execute("""
             post_initialize()
             update(); hook.onSimulationFrame(); update()
