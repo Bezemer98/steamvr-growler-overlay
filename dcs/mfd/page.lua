@@ -166,9 +166,12 @@ for offset=0,1 do
         end
     end
 end
+-- Static init_pos is in DDI units. Parameter controllers translate in
+-- indicator space, so convert each displacement exactly once, like CJS FLIR.
+local motionScale=GetScale()
 local function moving(name,parent,x,y,count,i,angle)
     local params={"GRW_MAP_"..x,"GRW_MAP_"..y}
-    local c={{"move_left_right_using_parameter",0,1},{"move_up_down_using_parameter",1,1}}
+    local c={{"move_left_right_using_parameter",0,motionScale},{"move_up_down_using_parameter",1,motionScale}}
     if count then
         params[3]="GRW_MAP_"..count
         c[3]={"parameter_in_range",2,i-.5,221}
@@ -182,6 +185,9 @@ for i=1,220 do
     addStrokeLine("GRW_MAP_LINE"..i,12,{0,-6},0,ph)
 end
 for i=1,12 do
+    local point=moving("GRW_MAP_POINT"..i,live,"PX"..i,"PY"..i,"COUNT",i)
+    addStrokeLine("GRW_MAP_CROSS_V"..i,14,{0,-7},0,point)
+    addStrokeLine("GRW_MAP_CROSS_H"..i,14,{-7,0},-90,point)
     local ph=moving("GRW_MAP_CONTACT"..i,live,"X"..i,"Y"..i,"COUNT",i)
     caption("ID"..i,0,0,ph,STROKE_FNT_DFLT_100)
     box("MAP_PICK"..i,64,32,0,0,gate("GRW_MAP_INSPECT"..i,ph,"GRW_MAP_FLAG"..i,2))
@@ -209,4 +215,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=16 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=17 left=SA motion_scale="..tostring(motionScale)) end

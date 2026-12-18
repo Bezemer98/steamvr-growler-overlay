@@ -584,7 +584,15 @@ def mfd_hsd_frames():
     for name in ('device.lua','ew_panel.lua'):
         lua.execute((source/'mfd'/name).read_text().replace('0, "GRW_EW_CONFIG"', '55555, "'+'a'*64+'"'))
     lua.execute('post_initialize(); tap(3204); tap(3206); hsd.focus="b"; hsd.emitter="b"')
-    for change in ('hsd.decentered=false', 'hsd.decentered=true', 'hsd.expandName="b"'):
+    # Reproduce the reported close pair at 25 NM with synthetic positions.
+    lua.execute("""
+        fullMap=mapData
+        mapData={available=true,version=2,trackVersion=1,ownship={northM=0,eastM=0,headingDeg=11},
+            contacts={{name="b",displayName="Clam Shell",northM=14.6*1852,eastM=9.5*1852,track={id="T15",quality=4}},
+                      {name="c",displayName="Big Bird",northM=14.6*1852,eastM=9.5*1852,track={id="T16",quality=3}}}}
+        state.xmit=false; hsd.rangeIndex=3; hsd.declutter="MIN"
+    """)
+    for change in ('hsd.decentered=false', 'mapData=fullMap; hsd.rangeIndex=4; state.xmit=true; hsd.declutter="NORMAL"; hsd.decentered=true', 'hsd.expandName="b"'):
         lua.execute(change+'; now=now+.25; update(); update(); hook.onSimulationFrame(); update(); assert(params.GRW_MAP_LIVE==1)')
         yield dict(lua.globals().params.items())
 
@@ -609,12 +617,16 @@ def render_mfd_probe(output):
             PB_positions[6+i]={-336+169*i,500}
             PB_positions[20-i]={-336+169*i,-500}
         end
+        -- Use a non-unit synthetic indicator scale to exercise the controller
+        -- gains, then convert the result back to DDI space for the painter.
+        function GetScale() return 0.000125 end
         function addPlaceholderParam(n,p,parent,c,h)
             shown[n]=not parent or shown[parent]
             if not shown[n] then return end
             if c[1][1]=="move_left_right_using_parameter" then
                 if h[3] and params[h[3]]<=c[3][3] then shown[n]=false; return end
-                offsets[n]={params[h[1]],params[h[2]],math.deg(params[h[4]] or 0)}
+                offsets[n]={params[h[1]]*c[1][3]/GetScale(),params[h[2]]*c[2][3]/GetScale(),
+                            math.deg(h[4] and params[h[4]]*c[4][3] or 0)}
             else
                 local v=params[h[1]]
                 shown[n]=v>c[1][3] and v<c[1][4]
@@ -658,7 +670,7 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   ESM > EMIT > ASSIGN > HSD   /   REV 16',780,34,25,'#eef6fa')
+    label('EA-18G   /   ESM > EMIT > ASSIGN > HSD   /   REV 17',780,34,25,'#eef6fa')
     frames = mfd_hsd_frames()
     for i, title in enumerate(['01   ESM  /  PB16 EMIT', '02   EMIT  /  PB15 ASGN', '03   ESM  /  ASSIGN',
                                '04   HSD  /  NORTH UP', '05   HSD  /  DCNTR', '06   HSD  /  EXPAND']):

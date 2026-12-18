@@ -1,4 +1,4 @@
-# EA-18G · fullscreen HSD, ESM and EMIT · revision 16
+# EA-18G · fullscreen HSD, ESM and EMIT · revision 17
 
 Open **left TAC → SA (PB13) → ESM (PB4)**. Press **PB6 HSD** (top left) to open the tactical plot from ESM, EMIT or ASSIGN. PB16 at bottom right switches between EMIT and your last ESM view. PB15 opens ESM ASSIGN from either page or returns to ESM MAIN. PB18 returns to SA.
 
@@ -11,11 +11,13 @@ The preview renders the actual page Lua with simulated priority. HSD frames use 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 15 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–14. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 16 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–15. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
-## Revision 16 HSD flight check
+## Revision 17 HSD flight check
+
+First reproduce the 25 NM north-up view with MIN declutter. Check for ownship, compass letters and both track crosses before assigning TDC priority. The preview uses a synthetic close pair for this scenario. The IDs can shift above or below their plotted crosses to avoid overlapping. After SCS Left, try TDC selection on both the cross and the ID. Zoom and switch to heading-up, then leave HSD open for at least 30 seconds to check the periodic log.
 
 1. Use a Growler test flight with tracked emitters and the existing native client and relay. Start with the panel hidden. Open left TAC → SA → ESM → HSD. WAIT should clear on the first usable map snapshot. Compare the range, rings, ownship, tracks and heading against the native HSD.
 2. Press SCS Left and slew the yellow cursor continuously. Depress TDC over a contact. The box and detail line should follow the inspected emitter. Try PB2 and PB12 without priority. Transfer SCS right while slewing and check for stuck cursor input.
@@ -89,8 +91,9 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
+| `page.load revision=17`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The LMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
 | `HSD feed`, `HSD scene`, `HSD display`, `HSD command`, `HSD inspect` | Compare contact and stroke counts with what is drawn. Check that the feed releases on exit. |
-| `EW panel r16`, `EW status=` | Check device.load revision=16. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r16`, `EW status=` | Check device.load revision=17. The unchanged native bridge reports r16. Loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
 | `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF. Goal codes 4 and 5 mean Q3 and Q4. |
 

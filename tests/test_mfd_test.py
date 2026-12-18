@@ -105,6 +105,7 @@ class NativeDisplayTests(unittest.TestCase):
 
     def test_layer_uses_native_priority_and_cursor_transform(self):
         self.lua.execute("""
+            function GetScale() return .000125 end
             PB_positions={}
             for i=1,20 do PB_positions[i]={i,0} end
             function addPlaceholderParam(n,p,parent,c,h)
@@ -112,6 +113,9 @@ class NativeDisplayTests(unittest.TestCase):
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
                               GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 if c[1][1]=="move_left_right_using_parameter" then
+                    assert(c[1][3]==GetScale() and c[2][3]==GetScale())
+                    assert(c[2][1]=="move_up_down_using_parameter")
+                    if h[4] then assert(c[4][3]==1) end
                     visible[n]=visible[parent]
                     return
                 end
@@ -471,6 +475,30 @@ class NativeDisplayTests(unittest.TestCase):
         panel.lua.execute("now=now+1.4; hook.onSimulationFrame()")
         self.assertFalse(panel.requests[-1]["map_visible"])
         self.assertEqual(panel.requests[-1]["dlink_scope"], "OFF")
+
+    def test_hsd_close_pair_and_heartbeat_without_priority(self):
+        self.setup_slots()
+        self.g.tactical = self.lua.execute((patch.SOURCE.parent / "Growler_TacticalMap.lua").read_bytes())
+        self.lua.execute("""
+            hsd.rangeIndex=3; hsd.dlinkScope="GLOBAL"; hsd.declutter="MIN"
+            mapData={available=true,version=2,trackVersion=1,
+                ownship={northM=0,eastM=0,headingDeg=11},
+                contacts={{name="a",northM=14.6*1852,eastM=9.5*1852,track={id="T15",quality=4}},
+                          {name="b",northM=14.6*1852,eastM=9.5*1852,track={id="T16",quality=3}}}}
+            tap(3206)
+            indications[1]="GRW_HSD_READY GRW_MAP_HEADER GRW_MAP_TEXT_ID1 GRW_MAP_TEXT_TAG1 GRW_MAP_LINE1"
+            pollStatus()
+            assert(params.GRW_MAP_COUNT==2 and params.GRW_MAP_ID1=="T15" and params.GRW_MAP_ID2=="T16")
+            assert(math.abs(params.GRW_MAP_PX1-101)<2 and math.abs(params.GRW_MAP_PY1-155)<2)
+            assert(math.abs(params.GRW_MAP_Y1-params.GRW_MAP_Y2)>=36)
+            advance(100)
+            indications[1]=indications[1].." GRW_HSD_PRIORITY"
+            advance(100)
+            local logs=table.concat(events,"|")
+            assert(logs:find("+tracks+labels+strokes",1,true))
+            assert(logs:find("heartbeat field=%d+ priority=false [^|]+selected=1"))
+            assert(logs:find("heartbeat field=%d+ priority=true [^|]+selected=1"))
+        """)
 
     def test_hsd_plugin_hidden_panel_cursor_settings_and_stale(self):
         self.setup_slots()

@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=16 host=SA input=ESM period=0.1")
+trace("device.load revision=17 host=SA input=ESM period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -149,8 +149,24 @@ local function renderPlot(raw)
         x,y=xy(x,y)
         local i=#items+1
         items[i]={id=tonumber(id),x=x,y=y,selected=flag=="2"}
-        put("X"..i,x); put("Y"..i,y)
+        put("PX"..i,x); put("PY"..i,y)
         put("FLAG"..i,tonumber(flag)); put("ID"..i,label)
+    end
+    -- Panel click targets can be just 30 pixels apart. Keep a cross at
+    -- the original projected marker and give its DDI text a separate row.
+    for i,m in ipairs(items) do
+        local x=math.max(-355,math.min(355,m.x))
+        for _,dy in ipairs({29,-29,66,-66,103,-103}) do
+            local y=m.y+dy
+            local free=math.abs(y)<=265
+            for _,other in ipairs(items) do
+                if math.abs(other.x-x)<42 and math.abs(other.y-y)<24 then free=false end
+                if other.ly and math.abs(other.lx-x)<76 and math.abs(other.ly-y)<36 then free=false end
+            end
+            if free then m.lx,m.ly=x,y; break end
+        end
+        m.lx,m.ly=m.lx or x,m.ly or m.y
+        put("X"..i,m.lx); put("Y"..i,m.ly)
     end
     local count=0
     for part in labels:gmatch("[^;]+") do
@@ -184,6 +200,9 @@ local function renderPlot(raw)
     end
     if #items~=#plot.markers or not plot.previous then
         trace("HSD display contacts="..#items.." strokes="..n.." range="..range)
+        for i,m in ipairs(items) do
+            trace(string.format("HSD marker=%d id=%d x=%.1f y=%.1f",i,m.id,m.x,m.y))
+        end
     end
     plot.markers,plot.previous=items,raw
     put("COUNT",#items); put("STROKES",n)
@@ -334,6 +353,11 @@ local function inspect(name)
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
             if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") or has("GRW_MAP_HEADER") then
                 state=state.."+fullscreen"
+                if has("GRW_MAP_HEADER") then
+                    if has("GRW_MAP_TEXT_ID") then state=state.."+tracks" end
+                    if has("GRW_MAP_TEXT_TAG") then state=state.."+labels" end
+                    if has("GRW_MAP_LINE") then state=state.."+strokes" end
+                end
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
                 end
@@ -548,7 +572,8 @@ local function mapPress(pb)
         local index
         for i,m in ipairs(plot.markers) do
             if m.selected then index=i end
-            local distance=(plot.x-m.x)^2+(plot.y-m.y)^2
+            local distance=math.min((plot.x-m.x)^2+(plot.y-m.y)^2,
+                                          (plot.x-m.lx)^2+(plot.y-m.ly)^2)
             if distance<best then best=distance; pick=m.id end
         end
         if pb and #plot.markers>0 then
@@ -696,8 +721,8 @@ function update()
         lastArgs = args
     end
     if not open and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
-    local left, onSA, selected = inspect("LMDI")
-    observe(onSA,selected)
+    local left, onSA, hasPriority = inspect("LMDI")
+    observe(onSA,hasPriority)
     if open and assigned and emit:get()==3 then
         local function rate(code)
             local a=axes[code]
@@ -728,5 +753,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=16")
+    trace("release revision=17")
 end
