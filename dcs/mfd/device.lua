@@ -13,22 +13,33 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=12 host=SA input=ESM period=0.1")
+trace("device.load revision=13 host=SA input=ESM period=0.1")
 
--- Read-only poll of the local panel. No cockpit action is sent to the relay.
+-- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
 local udp, clock, key, seq, last, value, stage
-local function display(code)
-    if value ~= code then
-        trace("EW status="..code)
+local mode=get_param_handle("GRW_ESM_MODE")
+local goal=get_param_handle("GRW_ESM_GOAL")
+local feedback=get_param_handle("GRW_ESM_FEEDBACK")
+local ticket, pending, untilTime, refresh
+local function message(n)
+    if feedback:get()~=n then trace("ESM feedback="..n) end
+    feedback:set(n)
+end
+local function display(code,objective)
+    if value~=code or goal:get()~=objective then
+        trace("EW status="..code.." goal="..objective)
         status:set(code)
-        value = code
+        value=code
+        mode:set(math.floor(code/2))
+        goal:set(objective)
     end
 end
 local function close()
     if udp then pcall(udp.close,udp) end
-    udp, last, key = nil, nil, nil
-    display(0)
+    udp,last,key,ticket,pending,untilTime,refresh=nil,nil,nil,0,nil,0,false
+    display(0,0)
+    feedback:set(6)
 end
 local function connect()
     stage="config"
@@ -46,25 +57,47 @@ local function connect()
     assert(udp:settimeout(0))
     stage="peer"
     assert(udp:setpeername("127.0.0.1",port))
-    trace("EW read-only poll ready")
+    trace("EW sync ready")
+end
+local function send(now,index)
+    seq=math.max(seq+1,math.floor(now*1000))
+    return udp:send(string.format("%s %.0f %.0f %d",key,seq,index==0 and 0 or ticket,index))
 end
 local function poll()
     if not udp then return end
     local now=clock()
     for _=1,4 do
-        local packet=udp:receive(100)
+        local packet=udp:receive(120)
         if not packet then break end
-        local token,id,code=packet:match("^([a-f0-9]+) (%d+) ([1-7])$")
-        if token==key and tonumber(id)==seq and math.abs(now-seq/1000)<1 then
-            last=now
-            display(tonumber(code))
+        local token,id,code,objective,proof,result=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-5])$")
+        if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 then
+            last,ticket,result=now,tonumber(proof),tonumber(result)
+            display(tonumber(code),tonumber(objective))
+            if pending and result==0 then
+                -- An unacknowledged datagram may have been lost. Only poll.
+                result=1
+            elseif pending and result~=1 then
+                trace("ESM response field="..pending.index.." result="..result)
+                pending=nil
+            end
+            if result>=2 and result<=4 then untilTime=now+1.5 end
+            if result~=0 or now>=untilTime then message(result) end
             break
         end
     end
-    if last and (now-last>1.5 or now<last) then display(0) end
-    if ticks%4==1 then
-        seq=math.max(seq+1,math.floor(now*1000))
-        local sent=udp:send(key.." "..string.format("%.0f",seq))
+    if pending and (now>=pending.deadline or now<pending.deadline-6) then
+        trace("ESM timeout field="..pending.index.." refresh only")
+        pending,ticket,refresh,untilTime=nil,0,true,now+1.5
+        message(3)
+    end
+    if last and (now-last>1.5 or now<last) then
+        ticket,last,untilTime=0,nil,0
+        display(0,0)
+        message(6)
+    end
+    if refresh or ticks%4==1 then
+        refresh=false
+        local sent=send(now,0)
         if not last and (ticks==1 or ticks%300==1) then
             trace("EW poll sent="..tostring(sent~=nil).." awaiting valid reply")
         end
@@ -74,16 +107,13 @@ end
 local page=get_param_handle("GRW_ESM_OPEN")
 local priority=get_param_handle("GRW_ESM_PRIORITY")
 local cursor=get_param_handle("GRW_ESM_CURSOR")
-local mode=get_param_handle("GRW_ESM_MODE")
-local goal=get_param_handle("GRW_ESM_GOAL")
 local open, assigned, field, misses
 local owners, axes, warnings = {}, {}, {}
 local function liveMode()
     return value and value>=2 and math.floor(value/2) or 0
 end
 local function sync()
-    mode:set(liveMode())
-    goal:set(0)
+    refresh=true
     field=liveMode()>0 and liveMode() or 2
     cursor:set(field)
 end
@@ -104,7 +134,7 @@ function post_initialize()
     sync()
     enabled:set(active and 1 or 0)
     trace("routes dispatch="..type(dispatch_action).." GetDevice="..type(GetDevice)..
-          " entry=PB4 exit=PB18 SCS=native local_only=true")
+          " entry=PB4 exit=PB18 SCS=native sync=panel")
     trace("post_initialize aircraft=" .. (ok and tostring(model) or "unknown") ..
           " enabled=" .. tostring(active) .. " indication_api=" .. type(list_indication) ..
           " argument_api=" .. type(get_cockpit_draw_argument_value))
@@ -214,11 +244,36 @@ end
 local function choose(index,source)
     field=index
     cursor:set(index)
-    if index<=3 then mode:set(index)
-    elseif index<=5 then goal:set(index)
-    else sync() end
     trace("ESM select source="..source.." field="..index.." mode="..mode:get()..
-          " goal="..goal:get().." live="..tostring(value).." local_only=true")
+          " goal="..goal:get().." live="..tostring(value))
+    if index==6 then refresh=true; trace("ESM refresh only"); return end
+    if pending or ticket==0 or not last then
+        trace("ESM blocked pending or unavailable")
+        refresh=true
+        return
+    end
+    local now=clock()
+    if now-last>=1 or now<last then
+        trace("ESM blocked stale snapshot")
+        ticket,refresh=0,true
+        return
+    end
+    if mode:get()==index or goal:get()==index then
+        message(4)
+        untilTime=now+1.5
+        return
+    end
+    local ok,sent=pcall(send,now,index)
+    ticket=0
+    if ok and sent then
+        pending={index=index,deadline=now+6}
+        message(1)
+        trace("ESM requested field="..index)
+    else
+        message(2)
+        untilTime,refresh=now+1.5,true
+        trace("ESM send failed")
+    end
 end
 
 local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
@@ -342,5 +397,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=12")
+    trace("release revision=13")
 end

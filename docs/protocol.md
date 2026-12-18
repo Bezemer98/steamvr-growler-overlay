@@ -342,8 +342,10 @@ live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
 
-## Optional SA display test r11
+## Optional SA and ESM test r13
 
-The installed panel hook serves read-only display codes on IPv4 loopback. The installer generates a random high port and independent 64-character hex token and inserts matching values into the two installed Lua scripts. Keep the installed scripts and private installer backup local. No relay credentials or SET commands are involved.
+The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket and field. The ID must be within one second. Field 0 polls every 400 ms or on SYNC. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4.
 
-The cockpit polls every 400 ms with the token, a space and a 13-digit millisecond timestamp. The panel checks source, token and one-second freshness, handles up to four packets of 100 bytes per 100 ms and echoes the request with one space and one digit. Code 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 respectively plus one for TX on. Cockpit code 0 means unavailable. Replies must match the current poll. Data expires after 1.5 seconds at each end. This optional display has no authority over mission state.
+Replies carry token, matching ID, mode code, goal, ticket and result. Mode 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 plus one for TX on. Cockpit code 0 means unavailable. Goal is 0 for unknown or 4/5 for Q3/Q4. See [diagnostics](MFD-TEST.md#diagnostics) for result codes. Data expires after 1.5 seconds.
+
+Writes require a fresh nonzero ticket bound to the cockpit port, unit, command context and settings. The hook consumes it before calling the existing panel command path. Only esm_task and esm_goal are allowed. A later matching state confirms the change. The hook waits up to five seconds and the cockpit up to six. No automatic SET retries. The relay and mission protocol are unchanged.

@@ -18,6 +18,9 @@ DYNAMIC_HASH = "1aed81d3671b2cdbd7f134009beb84512eeb22b95c1e541d6d9efa8746a2d57c
 CLICK = SCRIPTS + "clickabledata.lua"
 R11_DEVICE = "c306d6a3d89218058a623ad19c4fbb0327e4bf6e235d8d1a80ce06f4d22b2831"
 R11_SA = "c636b0683d52af675a9c8f7e4916b6603650be92d8c8dd6a6fbaf863e9b73c9b"
+R12_SA = "30aeee2a24892f6aa83961dc525845e235a341fc437182814be392a567585872"
+R12_DEVICE = "14c6d5fc5b40354baa7ea84c5728d779617e9a9a56a30973b2ba560188dc8720"
+R11_ADAPTER = "56db65603e4087a96e64e0261ff721a3ae0c642fb87225e2770b50a4afc00007"
 R10_SA = "5ff7754648b1ba5d19dd36094912e79094cdde8b86491477ed4d4f0469bf949f"
 R8_HELPER = "0f888b5ce96cd38b54784c6fb8d1685b1b5baea30e56896ffa0884bd76be01cf"
 CHECK = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Checklists.lua"
@@ -153,11 +156,13 @@ def configured(data, config):
     return data.replace(CONFIG, f'{config[:5]}, "{config[6:]}"'.encode())
 
 
-def patch_panel(data, previous=None):
+def patch_panel(data, previous=None, old_config=None):
     anchor = b"  DCS.setUserCallbacks(hook)"
     required = (b"function hook.onSimulationFrame()", b"function hook.onSimulationStop()",
                 b"local state", b"lastReply", b"state.esm", b"state.xmit", b"GrowlerNativePanel")
-    if b"mfd10.link" in data or b"EW panel r11" in data or data.count(anchor) != 1 or not all(item in data for item in required):
+    if previous is None:
+        required += (b"local function command(action, value)", b"state.commandContext", b"uiReady", b"lastAccepted")
+    if b"mfd10.link" in data or b"EW panel r" in data or data.count(anchor) != 1 or not all(item in data for item in required):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
@@ -165,7 +170,11 @@ def patch_panel(data, previous=None):
         before, after = data.split(anchor)
         end = len(previous) - len(anchor + after + nl)
         adapter = previous[len(before):end].replace(b"\r\n", b"\n")
-        if hashlib.sha256(adapter).hexdigest() != R10_ADAPTER:
+        if old_config is not None:
+            clean = adapter.replace(configured(CONFIG, old_config), CONFIG, 1)
+            if hashlib.sha256(clean).hexdigest() != R11_ADAPTER:
+                raise ValueError("Modified revision 11/12 panel. Preserve the backup.")
+        elif hashlib.sha256(adapter).hexdigest() != R10_ADAPTER:
             raise ValueError("Modified revision 10 panel. Preserve the backup.")
     return data.replace(anchor, adapter.replace(b"\n", nl) + nl + anchor)
 
@@ -324,18 +333,23 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
-        if prior_sa:
+        # Revision 13 keeps the r12 input loader, bindings and clickable routes.
+        r12 = installed and not legacy and not prior_sa and hashlib.sha256(current[SA]).hexdigest() == R12_SA
+        if prior_sa or r12:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
                 literal = configured(CONFIG, info.get("ew_config"))
                 old_device = old_device.replace(literal, CONFIG, 1)
-            if (hashlib.sha256(old_device).hexdigest() != (R10_DEVICE if r10 else R11_DEVICE)
-                    or hashlib.sha256(current[SA]).hexdigest() != (R10_SA if r10 else R11_SA)):
+            device_hash, sa_hash = (R10_DEVICE, R10_SA) if r10 else (R11_DEVICE, R11_SA)
+            if r12:
+                device_hash, sa_hash = R12_DEVICE, R12_SA
+            if (hashlib.sha256(old_device).hexdigest() != device_hash
+                    or hashlib.sha256(current[SA]).hexdigest() != sa_hash):
                 raise ValueError("Unrecognized SA installation. Preserve the backup.")
             if not restoring:
                 raise ValueError("Older SA test detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
             changes[DEVICE], changes[SA] = current[DEVICE], current[SA]
-            report(f"Removing verified revision {10 if r10 else 11}.")
+            report(f"Removing verified revision {12 if r12 else 10 if r10 else 11}.")
         # Only attach to a panel in the Player Module's own Saved Games profile.
         profile = root.parent.parent.parent
         panel, link = profile / PANEL, profile / LINK
@@ -360,18 +374,20 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 if hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256"):
                     raise ValueError("Revision 10 link changed. Preserve the backup.")
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
-            if not prior_sa:
+            if not prior_sa and not r12:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = b"mfd10.link" if r10 else b"EW panel r11"
+            marker = b"mfd10.link" if r10 else b"EW panel r11" if prior_sa or r12 else b"EW panel r13"
             if installed and restoring and marker not in current[PANEL]:
                 report("Panel already replaced. Preserving the current native panel.")
             else:
                 if r10:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
+                elif prior_sa or r12:
+                    changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"])
                 else:
                     changes[PANEL] = configured(patch_panel(original[PANEL]), info["ew_config"])
                 files[PANEL] = panel
-                report(f"Read-only EW display using existing client hook: {panel}")
+                report(f"ESM sync using existing client hook: {panel}")
         elif not legacy:
             report("No adjacent native panel. SA will show EW NO LINK.")
         files[LOADER] = loader

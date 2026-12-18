@@ -110,7 +110,7 @@ class NativeDisplayTests(unittest.TestCase):
             function addPlaceholderParam(n,p,parent,c,h)
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3}
+                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0}
                 local v=assert(values[h[1]])
                 visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
@@ -172,15 +172,15 @@ class NativeDisplayTests(unittest.TestCase):
             indications[1]="GRW_HSD_READY GRW_ESM_TITLE"
             tap(3106); assert(#forwarded==4 and forwarded[3][1]==13 and forwarded[3][2]==3023)
             tap(3207); tap(3220); tap(3211)
-            assert(params.GRW_ESM_MODE==1 and params.GRW_ESM_GOAL==4 and #forwarded==4)
+            assert(params.GRW_ESM_CURSOR==4 and params.GRW_ESM_GOAL==0 and #forwarded==4)
             indications[1]=selected
             update(); assert(params.GRW_ESM_PRIORITY==1)
             SetCommand(3107,0.8); SetCommand(3107,0.9)
             assert(params.GRW_ESM_CURSOR==5)
-            tap(3106); assert(params.GRW_ESM_GOAL==5)
+            tap(3106); assert(params.GRW_ESM_CURSOR==5 and params.GRW_ESM_GOAL==0)
             SetCommand(3107,0); tap(3104); tap(3106)
-            assert(params.GRW_ESM_MODE==2 and #forwarded==4)
-            tap(3209); assert(params.GRW_ESM_MODE==3)
+            assert(params.GRW_ESM_CURSOR==2 and #forwarded==4)
+            tap(3209); assert(params.GRW_ESM_CURSOR==3 and params.GRW_ESM_MODE==0)
             tap(3217); assert(params.GRW_ESM_MODE==0 and params.GRW_ESM_GOAL==0)
             tap(3218); assert(params.GRW_ESM_OPEN==0 and #forwarded==4)
             tap(3218); assert(#forwarded==6 and forwarded[5][2]==3028)
@@ -193,7 +193,7 @@ class NativeDisplayTests(unittest.TestCase):
             indications[1]=selected.." DCNTR_1_"
             advance(2)
             tap(3308); tap(3319)
-            assert(params.GRW_ESM_MODE==2 and params.GRW_ESM_GOAL==5)
+            assert(params.GRW_ESM_MODE==0 and params.GRW_ESM_CURSOR==5)
             tap(3218)
             assert(#forwarded==0 and params.GRW_ESM_OPEN==0)
             tap(3304)
@@ -213,7 +213,7 @@ class NativeDisplayTests(unittest.TestCase):
             assert(forwarded[4][2]==3023 and forwarded[4][3]==0)
             indications[1]=selected
             SetCommand(3108,0); SetCommand(3108,-0.8); down(3106)
-            assert(params.GRW_ESM_GOAL==5)
+            assert(params.GRW_ESM_CURSOR==5 and params.GRW_ESM_GOAL==0)
             indications[1]="GRW_HSD_READY GRW_ESM_TITLE"
             update(); up(3106)
             assert(#forwarded==5 and forwarded[5][3]==-0.8)
@@ -262,10 +262,25 @@ class NativeDisplayTests(unittest.TestCase):
             if aircraft=='EA-18G':
                 self.lua.execute('assert(elements.pnt_57.action[1]==3304 and elements.pnt_72.stop_action[1]==3318)')
 
-    def test_read_only_panel_poll_and_stale_cleanup(self):
+    def test_confirmed_esm_sync_and_stale_cleanup(self):
         self.lua.execute("""
             now=1800000000; base=""; ready=true; running=true; lastReply=now
-            state={esm={task="FOCUS"},xmit=true}
+            state={esm={task="FOCUS",goal="Q4"},xmit=true,unit="EA-18G",commandContext="first",
+                   esmSettingsVersion=4,esmSettingsTransportVersion=4}
+            uiReady=true; hsd={}; lastAccepted=1; commands={}
+            function command(action,value)
+                commands[#commands+1]=action.."="..value
+                return true
+            end
+            function tap(id) SetCommand(id,1); SetCommand(id,0) end
+            function frame()
+                now=now+0.2
+                hook.onSimulationFrame()
+                update()
+            end
+            function sync()
+                tap(3217); update(); frame()
+            end
             io=nil; LockOn_Options=nil
             hook={onSimulationFrame=function()frames=(frames or 0)+1 end,onSimulationStop=function()stopped=true end}
             socket={gettime=function()return now end,udp=function()
@@ -290,11 +305,40 @@ class NativeDisplayTests(unittest.TestCase):
             post_initialize()
             update(); hook.onSimulationFrame(); update()
             assert(params.GRW_EW_STATUS==7 and frames==1)
-            now=now+0.4; state.esm.task='WIDE'; state.xmit=false
-            advance(3); hook.onSimulationFrame(); update()
-            assert(params.GRW_EW_STATUS==2)
-            now=now+2; advance(3); hook.onSimulationFrame(); update()
-            assert(params.GRW_EW_STATUS==1)
+            assert(params.GRW_ESM_GOAL==5 and params.GRW_ESM_MODE==3)
+            indications[1]="GRW_HSD_READY GRW_ESM_ENTRY"
+            tap(3204)
+            indications[1]="GRW_HSD_READY GRW_ESM_TITLE GRW_HSD_PRIORITY"
+            tap(3308); local duplicate=request
+            tap(3219); frame()
+            assert(#commands==1 and commands[1]=="esm_task=BALANCED")
+            assert(params.GRW_ESM_MODE==3 and params.GRW_ESM_FEEDBACK==1)
+            request=duplicate; frame()
+            assert(#commands==1)
+            state.esm.task="BALANCED"; lastAccepted=2
+            sync()
+            assert(params.GRW_ESM_MODE==2 and params.GRW_ESM_FEEDBACK==4)
+            tap(3102); tap(3102); tap(3106); frame()
+            assert(#commands==2 and commands[2]=="esm_goal=Q3" and params.GRW_ESM_GOAL==5)
+            state.esm.goal="Q3"; lastAccepted=3
+            sync()
+            assert(params.GRW_ESM_GOAL==4)
+            state.esm.task="WIDE"; state.esm.goal="Q4"; state.xmit=false
+            sync()
+            assert(params.GRW_EW_STATUS==2 and params.GRW_ESM_GOAL==5 and #commands==2)
+            tap(3209); state.commandContext="new"; frame()
+            assert(#commands==2 and params.GRW_ESM_FEEDBACK==2)
+            lastReply=now
+            tap(3209); frame()
+            assert(#commands==3 and commands[3]=="esm_task=FOCUS")
+            now=now+5; lastReply=now
+            sync()
+            assert(#commands==3 and params.GRW_ESM_FEEDBACK==3 and params.GRW_ESM_MODE==1)
+            hsd.jetBusy=true; tap(3220); frame()
+            assert(#commands==3)
+            now=now+2; sync()
+            assert(params.GRW_EW_STATUS==1 and params.GRW_ESM_GOAL==0)
+            tap(3209); sync(); assert(#commands==3)
             hook.onSimulationStop(); assert(stopped)
             now=now+2; reply=string.rep("b",64).." 1800000004400 7"; update()
             assert(params.GRW_EW_STATUS==0)

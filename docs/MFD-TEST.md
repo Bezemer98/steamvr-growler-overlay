@@ -1,8 +1,8 @@
-# EA-18G · fullscreen ESM · revision 12
+# EA-18G · fullscreen ESM · revision 13
 
 Open **left TAC → SA (PB13) → ESM (PB4)**. PB4 is the second button down the left edge. PB18, the bottom center button, returns to SA.
 
-**This is a local interaction test.** The top and bottom boxes show your test selections. The LIVE line reflects collection mode and TX from the existing EW panel, including when hidden. The link stays read-only. No ESM setting, transmission command or mission change is sent. The original TAC menu, checklist and right display retain their stock functions.
+**This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and right display retain their stock functions.
 
 ![Generated preview of SA entry, ESM without priority and ESM selection](../screenshots/mfd/mfd-test.png)
 
@@ -11,9 +11,9 @@ The preview renders the actual ESM Lua against a simplified background with simu
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 11 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–10. For JAM revision 7 use its own uninstaller.
-3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `Read-only EW display using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
-4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. The test controls also work offline.
+2. Run **uninstall-mfd.bat** first if revision 12 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–11. For JAM revision 7 use its own uninstaller.
+3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
+4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
 ## Test sequence
 
@@ -22,11 +22,11 @@ The preview renders the actual ESM Lua against a simplified background with simu
 | 1. Check stock left TAC, SA and another display. Try the native cursor, STEP and a bezel press. | Stock controls work before entry. If PB13 or normal slew fails, keep the log and roll back. |
 | 2. Open the main left SA page, close SA submenus, then press PB4 next to ESM. | The full ESM setup replaces SA. No compass, tracks, menu options or SA cursor remain. The native priority diamond, clock and cautions can remain. |
 | 3. Press SCS Left. | The diamond, boxed EW + and two cursor bars should appear together. If SA already has priority these may be present on entry. |
-| 4. Slew left/right and up/down. Center after each movement. Press and release TDC depress. | The cursor steps between six fields. One deflection past 35% moves one field. Return below 18% to rearm. The box changes only on selection. A selection does not change LIVE. |
-| 5. Try PB7 WIDE, PB8 BAL and PB9 FOCUS. Try PB20 Q3, PB19 Q4 and PB17 SYNC. | PBs select directly. SYNC reloads the live mode and clears the local objective. With no live data SYNC clears both boxes. |
+| 4. Slew left/right and up/down. Center after each movement. Press and release TDC depress. | The cursor steps between six fields. One deflection past 35% moves one field. Return below 18% to rearm. Wait for PENDING to clear before the next selection. Check that the box and native panel agree. |
+| 5. Try PB7 WIDE, PB8 BAL and PB9 FOCUS. Try PB20 Q3, PB19 Q4 and PB17 SYNC. | PBs select directly. SYNC only refreshes. If TIMEOUT appears, check both settings before making another selection. |
 | 6. Try an unused button such as PB6 while ESM is open. Transfer SCS Right, Aft, Forward, then Left. | Unused PBs are consumed. The ESM cursor disappears with left priority. Slew and depress follow the assigned display. Check return to left both centered and during a held input. |
 | 7. Press PB18. Repeat with the mouse and physical MFD separately. | First PB18 restores SA. Verify stock MAP, scale, STEP, TDC and menu functions. Check for any underlying changes. With left priority and confirmed airborne state, Undesignate also exits. Nose-wheel steering stays native on the ground. |
-| 8. Reopen ESM, change the panel's collection mode and hide the panel. | LIVE follows the panel. Test selections stay local until SYNC or re-entry. Check right SA and CHKLST. |
+| 8. Reopen ESM, change the panel's collection mode and objective and hide the panel. | Both boxes follow automatically. Test a TDC change with the panel hidden, then reopen it and verify. Check right SA and CHKLST. |
 
 The SCS stays on CJS. The custom cursor uses field-to-field movement inside ESM. Native SA motion is continuous outside it. ESM uses the native assigned-display indicator exported by the left display. Loss of the host closes ESM after two missed reads. The pilot can operate the bezel without TDC priority. The FRND identification option takes precedence over ESM at PB4.
 
@@ -39,9 +39,10 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `loader r12`, `left_PBs=20`, `routed_hotas`, `bypass` | Check the keys and axes groups separately. Counts include unbound rows. SCS stays native. |
 | `clickable r12`, `source=mouse`, `source=binding` | The cockpit click path requires the EA-18G identity in clickabledata. If it reports stock, use the physical MFD for testing. Mouse clicks may still perform native actions. |
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
-| `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, local mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
+| `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `EW panel r11`, `EW status=` | The proven revision 11 link is unchanged. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r13`, `EW status=` | Check device.load revision=13. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link. Goal codes 4 and 5 mean Q3 and Q4. |
 
 ## Scope and input routing
 

@@ -31,10 +31,12 @@ local soi=gate("GRW_ESM_SELECTED","GRW_HSD_SOI","GRW_ESM_OPEN",1)
 local large=STROKE_FNT_DFLT_150
 text("ESM_TITLE","ESM   /   SETUP",0,386,page,large)
 text("ESM_RECEIVER","AN/ALQ-218",0,339,page)
-text("ESM_TEST","LOCAL TEST",0,292,page)
+for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK"}) do
+    text("ESM_RESULT"..i,label,0,292,gate("GRW_ESM_FEEDBACK_"..i,page,"GRW_ESM_FEEDBACK",i-1))
+end
 text("ESM_COLLECTION","COLLECTION MODE",0,216,page)
 text("ESM_OBJECTIVE","ANALYSIS OBJECTIVE",-132,-50,page)
-text("ESM_TOOLS","TEST",264,-50,page)
+text("ESM_TOOLS","DATA",264,-50,page)
 text("ESM_SA","SA",0,-433,page,large)
 box("ESM_RETURN",83,42,0,-433,page)
 text("ESM_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_ESM_NO_SOI",page,"GRW_ESM_PRIORITY",0))
@@ -42,7 +44,7 @@ text("ESM_HELP","SLEW    TDC SELECT",0,-274,soi)
 text("ESM_LIVE","LIVE", -237,-350,page)
 local fields={
     {"WIDE","10 / 0.75X",7,"WIDE"}, {"BAL","5 / 1X",8,"BAL"}, {"FOCUS","2 / 2X",9,"FOCUS"},
-    {"Q3","LOCATION",20,"Q3"}, {"Q4","PRECISION",19,"Q4"}, {"SYNC","LIVE MODE",17,"SYNC"}
+    {"Q3","LOCATION",20,"Q3"}, {"Q4","PRECISION",19,"Q4"}, {"SYNC","REFRESH",17,"SYNC"}
 }
 for i,f in ipairs(fields) do
     local x,y=((i-1)%3-1)*264,i<=3 and 111 or -151

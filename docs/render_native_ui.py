@@ -592,7 +592,7 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT SA > ESM   /   REV 12',780,34,25,'#eef6fa')
+    label('EA-18G   /   LEFT SA > ESM   /   REV 13',780,34,25,'#eef6fa')
     for i, title in enumerate(['01   SA  /  PB4 ESM', '02   ESM  /  SCS LEFT', '03   ESM  /  TDC SELECT']):
         cx = 268+512*i
         label(title,cx,83,21,'#cff3e1')
@@ -631,10 +631,10 @@ def render_mfd_probe(output):
         g.priority = i==2
         g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=i==0)
         g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=int(i>0),
-                             GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=2 if i==2 else 3,
-                             GRW_ESM_GOAL=5 if i==2 else 0, GRW_ESM_CURSOR=5)
+                             GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=3, GRW_ESM_FEEDBACK=4 if i==2 else 0,
+                             GRW_ESM_GOAL=5 if i==2 else 4, GRW_ESM_CURSOR=5)
         lua.execute(page)
-    label('Generated preview   /   Simplified SA   /   Yellow bars show cursor focus. Boxes show local selections.',
+    label('Generated preview   /   Simplified SA   /   Yellow bars show cursor focus. Boxes show confirmed settings.',
           780,650,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
