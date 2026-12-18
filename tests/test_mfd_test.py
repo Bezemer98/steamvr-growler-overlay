@@ -111,7 +111,11 @@ class NativeDisplayTests(unittest.TestCase):
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
                               GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
-                local v=assert(values[h[1]])
+                if c[1][1]=="move_left_right_using_parameter" then
+                    visible[n]=visible[parent]
+                    return
+                end
+                local v=h[1]:match("^GRW_MAP_") and 1 or assert(values[h[1]])
                 visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
             function addPlaceholder(n,p,parent,c)
@@ -127,7 +131,7 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,383 do
+                for i=0,511 do
                     enabled=i%2==1
                     priority=i%4>=2
                     position=i%8>=4
@@ -142,6 +146,10 @@ class NativeDisplayTests(unittest.TestCase):
                     assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position and full==0))
                     local setup=left and full==1 and emit==0
                     local list=left and full==1 and emit==1
+                    local map=left and full==1 and emit==3
+                    assert((not not visible.GRW_MAP_HEADER)==map)
+                    assert((not not visible.GRW_MAP_BAR1)==(map and priority))
+                    assert((not not visible.GRW_EMIT_TEXT0)==(left and full==1 and not map))
                     local slots=left and full==1 and emit==2
                     assert((not not visible.GRW_SLOTS_TITLE)==slots)
                     assert((not not visible.GRW_SLOT_BAR1_1)==(slots and priority))
@@ -428,6 +436,84 @@ class NativeDisplayTests(unittest.TestCase):
             assert(hsd.filter=="EWR" and params.GRW_EMIT_LINE3==" ")
             tap(3219); frame()
             assert(hsd.emitterRange==80 and params.GRW_EMIT_LINE7=="NO CONTACTS")
+        """)
+
+    def test_patched_native_hook_requests_and_expires_hidden_map(self):
+        from tests.test_native_panel_lua import NativePanelLuaTests
+
+        class InstalledPanel(NativePanelLuaTests):
+            def load_hook(self):
+                self.lua.execute("now=1800000000")
+                panel = patch.patch_panel(Path("dcs/Growler_NativePanel.lua").read_bytes())
+                self.lua.execute(patch.configured(panel, "55555 " + "b"*64))
+                self.lua.execute("""
+                    package.loaded.socket.udp=function() return {
+                        settimeout=function()return true end, setsockname=function()return true end,
+                        receivefrom=function()local v=message; message=nil; return v,"127.0.0.1",43210 end,
+                        sendto=function(_,v)displayReply=v; return #v end}
+                    end
+                """)
+
+        panel = InstalledPanel()
+        panel.setUp()
+        self.assertFalse(panel.requests[-1]["map_visible"])
+        panel.lua.execute("""
+            now=now+.25
+            message=string.rep("b",64).." 1800000000250 0 0 0 1"
+        """)
+        panel.update(status={"unit":"Growler","esm":{"task":"FOCUS","goal":"Q4"}},
+                     tactical={"available":True,"ownship":{"northM":0,"eastM":0,"headingDeg":45},
+                               "contacts":[{"name":"Radar","northM":18520,"eastM":0}]})
+        self.assertIn("#50,0,NORMAL,FLIGHT", panel.lua.globals().displayReply)
+        panel.lua.execute("now=now+.3; hook.onSimulationFrame()")
+        self.assertTrue(panel.requests[-1]["map_visible"])
+        self.assertEqual(panel.requests[-1]["dlink_scope"], "FLIGHT")
+        panel.lua.execute("now=now+1.4; hook.onSimulationFrame()")
+        self.assertFalse(panel.requests[-1]["map_visible"])
+        self.assertEqual(panel.requests[-1]["dlink_scope"], "OFF")
+
+    def test_hsd_plugin_hidden_panel_cursor_settings_and_stale(self):
+        self.setup_slots()
+        self.g.tactical = self.lua.execute((patch.SOURCE.parent / "Growler_TacticalMap.lua").read_bytes())
+        self.lua.execute("""
+            hsd.rangeIndex=4; hsd.dlinkScope="FLIGHT"; hsd.declutter="NORMAL"
+            mapData={available=true,version=2,trackVersion=1,
+                ownship={northM=0,eastM=0,headingDeg=70},
+                contacts={{name="a",displayName="Alpha",northM=0,eastM=12*1852,track={id="T11",quality=4}},
+                          {name="b",displayName="Beta",track={id="T12",quality=1,state="FRESH",
+                           bearing={northM=0,eastM=0,deg=330}}}}}
+            tap(3206)
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY GRW_MAP_HEADER"
+            pollStatus()
+            assert(params.GRW_MAP_LIVE==1 and params.GRW_MAP_COUNT==2 and hsd.mfdUntil>now)
+            assert(params.GRW_MAP_STROKES>0 and params.GRW_MAP_ID2=="BT12")
+            tap(3212); frame()
+            assert(hsd.focus=="b" and hsd.emitter=="b" and params.GRW_MAP_DETAIL:find("BRG ONLY"))
+            SetCommand(3107,0.65); advance(3); SetCommand(3107,0)
+            assert(params.GRW_MAP_CX>50)
+            tap(3106); frame()
+            assert(hsd.focus=="a" and hsd.emitter=="a" and params.GRW_MAP_FLAG1==2)
+            tap(3203); frame(); assert(hsd.rangeIndex==3)
+            tap(3213); frame(); assert(hsd.rangeIndex==4)
+            tap(3209); frame(); assert(params.GRW_MAP_OFFSET==1)
+            tap(3208); frame(); assert(hsd.expandName=="a" and params.GRW_MAP_OFFSET==0)
+            tap(3208); frame()
+            pollStatus()
+            tap(3210); frame(); assert(hsd.declutter=="ALL")
+            tap(3220); frame(); assert(hsd.dlinkScope=="GLOBAL")
+            tap(3219); frame(); assert(hsd.esmGuide)
+            tap(3215); pollStatus()
+            assert(params.GRW_EMIT_OPEN==2 and not hsd.mfdUntil)
+            assert(params.GRW_EMIT_LINE0=="SEL  A  T11" and #commands==0)
+            tap(3206); pollStatus()
+            indications[1]="GRW_HSD_READY GRW_MAP_HEADER"
+            update(); local x=params.GRW_MAP_CX
+            SetCommand(3107,.9); advance(2); SetCommand(3107,0)
+            assert(params.GRW_MAP_CX==x)
+            mapData.available=false; pollStatus()
+            assert(params.GRW_MAP_LIVE==0 and params.GRW_MAP_COUNT==0)
+            tap(3218); advance(4); frame()
+            assert(not hsd.mfdUntil and params.GRW_ESM_OPEN==0 and #commands==0)
         """)
 
     def test_confirmed_esm_sync_and_stale_cleanup(self):

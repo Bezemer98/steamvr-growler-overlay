@@ -35,7 +35,7 @@ do
                     local id=ids[name] or serial
                     nextIds[name]=id
                     if pick==id and not hsd.jetMode and not hsd.jetBusy then
-                        hsd.emitter=name
+                        hsd.emitter,hsd.focus=name,name
                         report("inspect id="..id)
                     end
                     if hsd.emitter==name then selected=id end
@@ -54,7 +54,138 @@ do
         ids=nextIds
         return selected.."|"..table.concat(rows,"|")
     end
+    -- Project with the installed native tactical plugin. Send only clipped display
+    -- geometry and opaque IDs to the cockpit, never mission coordinates.
+    local mapIds,previousPlot={},nil
+    local function clean(text,n)
+        return tostring(text or "-"):upper():gsub("[^A-Z0-9 /%.%-]"," "):sub(1,n)
+    end
+    local function pixel(v)
+        return math.max(0,math.min(999,math.floor(v+0.5)))
+    end
+    -- The GUI normally annotates contacts while drawing its visible map.
+    -- Build the same view on copies when the GUI is hidden.
+    local function snapshotMap()
+        local picks,byName={},{}
+        for _,target in ipairs(targets or {}) do
+            byName[target.name]=target
+            if target.selected and type(state.selectedTargets)~="table" then picks[target.name]=true end
+        end
+        for _,name in ipairs(state.selectedTargets or {}) do picks[name]=true end
+        local view={contacts={}}
+        for k,v in pairs(mapData) do if k~="contacts" then view[k]=v end end
+        for _,c in ipairs(mapData.contacts or {}) do
+            local item={}
+            for k,v in pairs(c) do item[k]=v end
+            local target=byName[c.name] or {}
+            item.displayName=c.displayName or target.displayName
+            item.harmCode=target.harmCodes or c.harmCode
+            if state.targetingMode=="MANUAL" then item.selected=picks[c.name]==true end
+            item.jamming=tactical.jamming(state.xmit and state.jammedSams or {},c.name)
+            view.contacts[#view.contacts+1]=item
+        end
+        return view,picks
+    end
+    local function mapControl(field,pick)
+        if not tactical or not mapData or not mapData.available then return end
+        if field==21 then
+            for _,c in ipairs(mapData.contacts or {}) do
+                if mapIds[c.name]==pick then
+                    hsd.focus,hsd.emitter,hsd.dlinkInspect=c.name,c.name,nil
+                    report("HSD inspect id="..pick)
+                    return
+                end
+            end
+        elseif field==22 then hsd.rangeIndex=math.max(1,hsd.rangeIndex-1)
+        elseif field==23 then hsd.rangeIndex=math.min(#tactical.ranges,hsd.rangeIndex+1)
+        elseif field==24 then hsd.expandName=nil; hsd.rangeIndex=tactical.fit(snapshotMap())
+        elseif field==25 then
+            if hsd.expandName then hsd.expandName=nil else hsd.expandName=hsd.focus end
+        elseif field==26 then hsd.decentered=not hsd.decentered
+        elseif field==27 then hsd.declutter=cycle({"MIN","NORMAL","ALL"},hsd.declutter)
+        elseif field==28 then
+            hsd.dlinkScope=cycle({"FLIGHT","GLOBAL","OFF"},hsd.dlinkScope)
+            hsd.dlink,hsd.dlinkInspect,hsd.dlinkMotion={},nil,nil
+        elseif field==29 then hsd.esmGuide=not hsd.esmGuide
+        elseif field==30 then
+            local peers=(hsd.dlink or {}).wingmen or {}
+            local index=1
+            for i,peer in ipairs(peers) do
+                if peer.id==hsd.dlinkInspect then index=i+1; break end
+            end
+            hsd.dlinkInspect=peers[index] and peers[index].id
+        end
+    end
+    local function plot(now)
+        if not tactical or not mapData or not mapData.available then mapIds={}; return "WAIT" end
+        local view,picks=snapshotMap()
+        local dl=hsd.dlink or {}
+        if dl.scope~=hsd.dlinkScope or hsd.dlinkScope=="OFF" then dl={} end
+        -- A hidden native window clears map focus when its feed goes idle.
+        if not hsd.focus then hsd.focus=hsd.emitter end
+        local scene=tactical.scene(view,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,
+            now,dl,hsd.dlinkInspect,picks,hsd.declutter,hsd.decentered,hsd.esmGuide)
+        if not scene.available then mapIds={}; return "WAIT" end
+        if not scene.expanded then hsd.expandName=nil end
+        local markers,nextIds,segments={}, {}, {}
+        local detail="NO SELECTION"
+        for _,m in ipairs(scene.markers) do
+            local id=mapIds[m.name]
+            if not id then serial=serial+1; id=serial end
+            nextIds[m.name]=id
+            local track=m.track or {}
+            local selected=m.name==hsd.focus
+            local label=clean(track.id or m.harmCode or m.displayName,5)
+            if m.bearingOnly then label="B"..label elseif m.offscale then label=">"..label end
+            local effect=m.jamming
+            if selected then
+                detail=string.format("%s %s Q%s %03d %s %s",clean(m.displayName,12),clean(track.id,6),
+                    clean(track.quality,1),math.floor(m.bearingDeg+.5)%360,
+                    m.bearingOnly and "BRG ONLY" or string.format("%.1fNM",m.rangeNm),
+                    state.xmit and clean(effect.label,12) or "TX OFF")
+            end
+            markers[#markers+1]=string.format("%d,%d,%d,%d,%s",id,pixel(m.x),pixel(m.y),
+                selected and 2 or (m.selected or picks[m.name]) and 1 or 0,label)
+        end
+        mapIds=nextIds
+        -- Static rings are drawn once by the DDI. Prioritize ownship and data link
+        -- over lower priority uncertainty/leader strokes in the bounded pool.
+        for priority=1,2 do
+            for _,l in ipairs(scene.lines) do
+                local primary=l.role=="own" or l.role=="dlink" or l.role=="guide"
+                if l.role~="grid" and primary==(priority==1) and #segments<170 then
+                    segments[#segments+1]=string.format("%03d%03d%03d%03d",
+                        pixel(l.x1),pixel(l.y1),pixel(l.x2),pixel(l.y2))
+                end
+            end
+        end
+        local meta=string.format("%g,%d,%s,%s,%d,%d,%d,%d",scene.rangeNm,
+            scene.decentered and 1 or 0,hsd.declutter,hsd.dlinkScope,hsd.esmGuide and 1 or 0,
+            scene.expanded and 1 or 0,math.floor((mapData.ownship.headingDeg or 0)+.5)%360,
+            scene.ownOutside and 1 or 0)
+        local status=meta:match("^(.-),%d+,%d$").." contacts="..#markers
+        if status~=previousPlot then report("HSD scene "..status.." lines="..#segments); previousPlot=status end
+        local labels={}
+        for _,l in ipairs(scene.labels) do
+            local cardinal=l.text:match("^[NESW]$")
+            if #labels<10 and (cardinal or (l.role=="own" and l.text~="YOU" and l.text~="OWN AIRCRAFT OUTSIDE EXPAND")) then
+                local x=l.x+(cardinal and 5 or (l.width or 0)/2)
+                if cardinal or (x>=45 and x<=575 and l.y>0 and l.y<432) then
+                    labels[#labels+1]=string.format("%d,%d,%s",pixel(x),pixel(l.y+9),clean(l.text,10))
+                end
+            end
+        end
+        for _,peer in ipairs(dl.wingmen or {}) do
+            if peer.id==hsd.dlinkInspect then
+                detail="DL "..clean(peer.label,18)..(peer.tx and "  TX ON" or "  STBY")
+            end
+        end
+        return meta.."|"..clean(detail,49).."|"..table.concat(markers,";").."|"..
+            table.concat(labels,";").."|"..table.concat(segments)
+    end
     local function shutdown()
+        hsd.mfdUntil=nil
+        mapIds,previousPlot={},nil
         ids={}
         ticket,owner,context,unit,snapshot,pending=0,nil,nil,nil,nil,nil
         if server then pcall(server.close,server) end
@@ -72,7 +203,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r15 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r16 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -186,7 +317,7 @@ do
     end
     -- A ticket belongs to one cockpit socket and one confirmed settings snapshot.
     -- Rotate it before dispatch, including on refusal. Never retry a command.
-    local function handle(now,ip,port,id,proof,field,pick)
+    local function handle(now,ip,port,id,proof,field,pick,onMap)
         local esm=type(state.esm)=="table" and state.esm or {}
         local mode,goal=modes[esm.task],goals[esm.goal] or 0
         local code=1
@@ -223,8 +354,17 @@ do
                 pending=nil
             end
         end
+        if changed or code==1 then mapIds={} end
+        if onMap~=(hsd.mfdUntil~=nil) then report("HSD feed="..tostring(onMap)) end
+        hsd.mfdUntil=onMap and now+1.25 or nil
         local inspect
-        if field==6 then
+        if field>=21 then
+            if onMap and writable and not pending and proof~=0 and proof==ticket and id>high then
+                high,ticket=id,0
+                mapControl(field,pick)
+                report("HSD control="..field.." pick="..pick)
+            end
+        elseif field==6 then
             if writable and not pending and proof~=0 and proof==ticket and id>high and not hsd.jetMode then
                 inspect,high,ticket=pick,id,0
             else
@@ -246,9 +386,20 @@ do
         end
         stage="reply"
         local list=contacts(code>1,changed,inspect)
-        if inspect or field==18 or field==19 then
+        if inspect or field==18 or field==19 or field==21 then
             settings=table.concat(values(esm),",")
             snapshot=signature(esm,settings,mode,goal)
+        end
+        if onMap then
+            local ok,data=pcall(function()
+                if code==1 or hsd.jetBusy then return "WAIT" end
+                return plot(now)
+            end)
+            if not ok then
+                if previousPlot~="ERROR" then report("HSD scene failed"); previousPlot="ERROR" end
+                data="WAIT"
+            end
+            if #list+#data<7900 then list=list.."#"..data else list=list.."#WAIT" end
         end
         list=settings.." "..list
         local sent=server:sendto(string.format("%s %.0f %d %d %.0f %d %s",secret,id,code,goal,ticket,result,list),ip,port)
@@ -268,10 +419,10 @@ do
         for _=1,4 do
             local raw,ip,port=server:receivefrom(120)
             if not raw then break end
-            local token,id,proof,field,pick=raw:match("^([a-f0-9]+) (%d+) (%d+) (%d%d?) (%d+)$")
-            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=20
+            local token,id,proof,field,pick,onMap=raw:match("^([a-f0-9]+) (%d+) (%d+) (%d%d?) (%d+) ([01])$")
+            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=30
                and math.abs(now-tonumber(id)/1000)<1 then
-                handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick))
+                handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick),onMap=="1")
             end
         end
     end
@@ -280,7 +431,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r15 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r16 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)

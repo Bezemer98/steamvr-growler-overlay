@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=15 host=SA input=ESM period=0.1")
+trace("device.load revision=16 host=SA input=ESM period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -107,11 +107,102 @@ local function listUpdate(data)
     for i,item in ipairs(rows) do if item.id==old then position=i end end
     drawList()
 end
+-- HSD uses display coordinates only. All projection and track eligibility
+-- stay in the native tactical plugin. Lazily bind the fixed drawing pool.
+local plot={markers={},x=0,y=0,handles={},previous=nil}
+local function put(name,v)
+    local h=plot.handles[name]
+    if not h then h=get_param_handle("GRW_MAP_"..name); plot.handles[name]=h end
+    h:set(v)
+end
+local function resetPlot()
+    plot.markers,plot.previous={},nil
+    put("LIVE",0)
+    put("COUNT",0)
+    put("STROKES",0)
+    put("TITLE","HSD   /   WAIT")
+    put("STATUS","WAITING FOR MAP")
+    put("DETAIL"," ")
+    put("DL","DL")
+    put("GUIDE","GUIDE")
+    put("VIEW","VIEW")
+    put("DCL","DCL")
+    put("EXP","EXP")
+end
+local function slew(dx,dy)
+    plot.x=math.max(-370,math.min(370,plot.x+dx))
+    plot.y=math.max(-278,math.min(278,plot.y+dy))
+    put("CX",plot.x); put("CY",plot.y)
+end
+local function renderPlot(raw)
+    if not raw or raw=="WAIT" then resetPlot(); return end
+    if raw==plot.previous then return end
+    local meta,detail,markers,labels,strokes=raw:match("^([^|]+)|([A-Z0-9 /%.%-]+)|([^|]*)|([^|]*)|(%d*)$")
+    if not meta or #strokes>2040 or #strokes%12~=0 then resetPlot(); return end
+    local range,forward,dcl,dl,guide,expand,hdg,outside=meta:match("^([%d%.]+),([01]),(%u+),(%u+),([01]),([01]),(%d+),([01])$")
+    if not range then resetPlot(); return end
+    local function xy(x,y) return (x-310)*1.25,(231-y)*1.25 end
+    local items={}
+    for part in markers:gmatch("[^;]+") do
+        local id,x,y,flag,label=part:match("^(%d+),(%d+),(%d+),([012]),([A-Z0-9> /%.%-]+)$")
+        if not id or #items>=12 or tonumber(x)>620 or tonumber(y)>462 then resetPlot(); return end
+        x,y=xy(x,y)
+        local i=#items+1
+        items[i]={id=tonumber(id),x=x,y=y,selected=flag=="2"}
+        put("X"..i,x); put("Y"..i,y)
+        put("FLAG"..i,tonumber(flag)); put("ID"..i,label)
+    end
+    local count=0
+    for part in labels:gmatch("[^;]+") do
+        local x,y,label=part:match("^(%d+),(%d+),([A-Z0-9 /%.%-]+)$")
+        if not x or count>=10 then resetPlot(); return end
+        x,y=xy(x,y)
+        count=count+1
+        put("TX"..count,x); put("TY"..count,y); put("TAG"..count,label)
+    end
+    put("TAGS",count)
+    local n=0
+    for ax,ay,bx,by in strokes:gmatch("(%d%d%d)(%d%d%d)(%d%d%d)(%d%d%d)") do
+        local x,y=xy(ax,ay)
+        local u,v=xy(bx,by)
+        local dx,dy=u-x,v-y
+        local length=math.sqrt(dx*dx+dy*dy)
+        if length>1 then
+            local angle=math.atan2(-dx,dy)
+            local count=math.max(1,math.ceil(length/12))
+            for j=1,count do
+                if n>=220 then break end
+                local fraction=count==1 and .5 or (6+(j-1)*(length-12)/(count-1))/length
+                local px,py=x+dx*fraction,y+dy*fraction
+                if math.abs(px)<395 and math.abs(py)<292 then
+                    n=n+1
+                    put("LX"..n,px); put("LY"..n,py); put("LA"..n,angle)
+                end
+            end
+        end
+        if n>=220 then break end
+    end
+    if #items~=#plot.markers or not plot.previous then
+        trace("HSD display contacts="..#items.." strokes="..n.." range="..range)
+    end
+    plot.markers,plot.previous=items,raw
+    put("COUNT",#items); put("STROKES",n)
+    put("TITLE","HSD  "..range.." NM   HDG "..string.format("%03d",tonumber(hdg)))
+    put("STATUS",outside=="1" and "OWN OUTSIDE EXPAND" or
+        (#items.." TRACKS   "..(expand=="1" and "EXP X4" or forward=="1" and "HDG UP" or "NORTH UP")))
+    put("DETAIL",detail:sub(1,48))
+    put("DL",dl); put("GUIDE",guide=="1" and "G ON" or "G OFF")
+    put("VIEW",forward=="1" and "DCNTR" or "N UP")
+    put("DCL",dcl); put("EXP",expand=="1" and "RTN" or "EXP")
+    put("OFFSET",forward=="1" and expand=="0" and 1 or 0)
+    put("LIVE",1)
+end
 local function close()
     if udp then pcall(udp.close,udp) end
     udp,last,key,ticket,pending,untilTime,refresh=nil,nil,nil,0,nil,0,false
     display(0,0)
     listUpdate("0|")
+    resetPlot()
     resetSetup()
     feedback:set(6)
 end
@@ -135,20 +226,22 @@ local function connect()
 end
 local function send(now,index,pick)
     seq=math.max(seq+1,math.floor(now*1000))
-    return udp:send(string.format("%s %.0f %.0f %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0))
+    return udp:send(string.format("%s %.0f %.0f %d %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0,emit:get()==3 and 1 or 0))
 end
 local function poll()
     if not udp then return end
     local now=clock()
     if (clearUntil>0 and now>clearUntil) or (shareUntil>0 and now>shareUntil) then disarm() end
     for _=1,4 do
-        local packet=udp:receive(6144)
+        local packet=udp:receive(8192)
         if not packet then break end
         local token,id,code,objective,proof,result,setup,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-9]) ([A-Z0-9,%-]+) (.+)$")
         if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 and setupUpdate(setup) then
             last,ticket,result=now,tonumber(proof),tonumber(result)
             display(tonumber(code),tonumber(objective))
-            listUpdate(list)
+            local contacts,geometry=list:match("^([^#]+)#(.+)$")
+            listUpdate(contacts or list)
+            if emit:get()==3 then renderPlot(geometry) end
             if pending and result==1 then pending.deadline=now+6 end
             if pending and result==0 then
                 -- An unacknowledged datagram may have been lost. Only poll.
@@ -171,10 +264,11 @@ local function poll()
         ticket,last,untilTime=0,nil,0
         display(0,0)
         listUpdate("0|")
+        resetPlot()
         resetSetup()
         message(6)
     end
-    if refresh or ticks%4==1 then
+    if refresh or ticks%4==1 or (emit:get()==3 and ticks%4==3) then
         refresh=false
         local sent=send(now,0)
         if not last and (ticks==1 or ticks%300==1) then
@@ -238,7 +332,7 @@ local function inspect(name)
             if has("SC Box") then state = state .. "+step" end
             local selected=has("GRW_HSD_PRIORITY")
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") then
+            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") or has("GRW_MAP_HEADER") then
                 state=state.."+fullscreen"
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
@@ -321,7 +415,7 @@ end
 local function switch(toEmit)
     disarm()
     filterCursor:set(0)
-    if toEmit then returnPage=emit:get() end
+    if toEmit then returnPage=emit:get()==2 and 2 or 0 end
     emit:set(toEmit and 1 or returnPage)
     refresh=true
     trace("format="..(toEmit and "EMIT" or returnPage==2 and "SLOTS" or "ESM").." field="..field.." position="..position)
@@ -444,6 +538,45 @@ local function setupPress(n,source)
     disarm()
     choose(action,source)
 end
+local mapButtons={[3]=22,[13]=23,[7]=24,[8]=25,[9]=26,[10]=27,[20]=28,[19]=29,[4]=30}
+local function mapPress(pb)
+    if pb==17 then refresh=true; return end
+    local action=mapButtons[pb]
+    local pick
+    if pb==2 or pb==12 or not pb then
+        local best=55*55
+        local index
+        for i,m in ipairs(plot.markers) do
+            if m.selected then index=i end
+            local distance=(plot.x-m.x)^2+(plot.y-m.y)^2
+            if distance<best then best=distance; pick=m.id end
+        end
+        if pb and #plot.markers>0 then
+            local nextIndex=((index or (pb==2 and 1 or 0))-1+(pb==2 and -1 or 1))%#plot.markers+1
+            pick=plot.markers[nextIndex].id
+        end
+        if not pick then trace("HSD no contact under cursor"); return end
+        action=21
+    end
+    if not action or not udp or not last or pending or ticket==0 then return end
+    local now=clock()
+    if now-last>=1 or now<last then refresh=true; return end
+    local ok,sent=pcall(send,now,action,pick)
+    ticket=0
+    trace("HSD command="..action.." id="..tostring(pick).." sent="..tostring(ok and sent~=nil))
+end
+local function toggleMap()
+    disarm()
+    if emit:get()==3 then emit:set(0)
+    else
+        resetPlot()
+        plot.x,plot.y=0,0
+        slew(0,0)
+        emit:set(3)
+    end
+    refresh=true
+    trace("format="..(emit:get()==3 and "HSD" or "ESM"))
+end
 local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
@@ -462,8 +595,10 @@ local function press(code)
     if pb==18 then leave("PB18"); return true end
     observe(onSA,selected)
     if pb then
-        if open and onSA and pb==16 then switch(emit:get()~=1)
+        if open and onSA and pb==6 then toggleMap()
+        elseif open and onSA and pb==16 then switch(emit:get()~=1)
         elseif open and onSA and pb==15 then slots()
+        elseif open and onSA and emit:get()==3 then mapPress(pb)
         elseif open and onSA and emit:get()==2 then
             if setupButtons[pb] then setupPress(setupButtons[pb],"PB"..pb) end
         elseif open and onSA and emit:get()==1 then
@@ -481,7 +616,10 @@ local function press(code)
         return true
     end
     if not assigned then return false end
-    if code==3102 then move(-1,0,"left")
+    if emit:get()==3 and code>=3102 and code<=3106 then
+        if code==3106 then mapPress()
+        else slew(code==3102 and -32 or code==3103 and 32 or 0,code==3104 and 32 or code==3105 and -32 or 0) end
+    elseif code==3102 then move(-1,0,"left")
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
     elseif code==3105 then move(0,1,"down")
@@ -515,6 +653,7 @@ local function axis(code,v)
     end
     a.v=v
     if not assigned then native(code,v); return end
+    if emit:get()==3 then a.armed=a.armed or math.abs(v)<0.18; return end
     if math.abs(v)<0.18 then
         a.armed=true
     elseif a.armed and math.abs(v)>=0.35 then
@@ -559,6 +698,14 @@ function update()
     if not open and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
     local left, onSA, selected = inspect("LMDI")
     observe(onSA,selected)
+    if open and assigned and emit:get()==3 then
+        local function rate(code)
+            local a=axes[code]
+            if not a or not a.armed or math.abs(a.v)<0.12 then return 0 end
+            return 45*a.v*math.abs(a.v)
+        end
+        slew(rate(3107),-rate(3108))
+    end
     if open and ticks%2~=0 then return end
     local markers = "LMDI=" .. left
     if onSA or watching then
@@ -581,5 +728,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=15")
+    trace("release revision=16")
 end

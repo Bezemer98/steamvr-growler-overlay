@@ -18,6 +18,9 @@ DYNAMIC_HASH = "1aed81d3671b2cdbd7f134009beb84512eeb22b95c1e541d6d9efa8746a2d57c
 CLICK = SCRIPTS + "clickabledata.lua"
 R11_DEVICE = "c306d6a3d89218058a623ad19c4fbb0327e4bf6e235d8d1a80ce06f4d22b2831"
 R11_SA = "c636b0683d52af675a9c8f7e4916b6603650be92d8c8dd6a6fbaf863e9b73c9b"
+R15_SA = "1f8fa9561ecc0b0934055db1b7b585004061ae7b2eec9d0b9e9b706fd7f23655"
+R15_DEVICE = "46513ab512ff7f1e8374429b309e2a979fbde0533be6d3ebdda82205e41b899e"
+R15_ADAPTER = "6d0e8c44952c6918ddc8f6f5951655947778f6aed904aab13c5392fdb7dc6453"
 R14_SA = "36e839697cbc32d50ac007e52fcdc7e03589954f705df8304517c6943874fadf"
 R14_DEVICE = "d247fba273ca5598e642636f00ef8d105a930403b051f686fac223b45f882733"
 R14_ADAPTER = "77be41cf800c8aa58fdcc1bb008637311b5bb4fab74a1361fe500b30d6feda7a"
@@ -172,6 +175,14 @@ def patch_panel(data, previous=None, old_config=None, adapter_hash=R11_ADAPTER):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
+    if previous is None:
+        # A short cockpit lease requests the existing map feed without opening the GUI.
+        feed = b"map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy"
+        if data.count(feed) != 1 or b"tactical.scene(" not in data:
+            raise ValueError("Unsupported native HSD hook. Preserve the existing hook.")
+        active = b"(hsd.mfdUntil and socket.gettime()<hsd.mfdUntil)"
+        data = data.replace(feed, b"map_visible=shown or " + active +
+                            b" or false,dlink_scope=((shown and page=='MAP') or " + active + b") and not hsd.jetBusy")
     if previous is not None:
         before, after = data.split(anchor)
         end = len(previous) - len(anchor + after + nl)
@@ -339,16 +350,18 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
-        # Revision 15 keeps the r12 input loader, bindings and clickable routes.
+        # Revision 16 keeps the r12 input loader, bindings and clickable routes.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy else None
-        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14}.get(installed_sa)
+        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15}.get(installed_sa)
         if prior_sa or previous:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
                 literal = configured(CONFIG, info.get("ew_config"))
                 old_device = old_device.replace(literal, CONFIG, 1)
             device_hash, sa_hash = (R10_DEVICE, R10_SA) if r10 else (R11_DEVICE, R11_SA)
-            if previous == 14:
+            if previous == 15:
+                device_hash, sa_hash = R15_DEVICE, R15_SA
+            elif previous == 14:
                 device_hash, sa_hash = R14_DEVICE, R14_SA
             elif previous == 13:
                 device_hash, sa_hash = R13_DEVICE, R13_SA
@@ -387,9 +400,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
             if not prior_sa and not previous:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = b"EW panel r15"
+            marker = b"EW panel r16"
             if prior_sa or previous:
-                marker = {13: b"EW panel r13", 14: b"EW panel r14"}.get(previous, b"EW panel r11")
+                marker = {13: b"EW panel r13", 14: b"EW panel r14", 15: b"EW panel r15"}.get(previous, b"EW panel r11")
             if r10:
                 marker = b"mfd10.link"
             if installed and restoring and marker not in current[PANEL]:
@@ -399,7 +412,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
                 elif prior_sa or previous:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
-                                                 {13: R13_ADAPTER, 14: R14_ADAPTER}.get(previous, R11_ADAPTER))
+                                                 {13: R13_ADAPTER, 14: R14_ADAPTER, 15: R15_ADAPTER}.get(previous, R11_ADAPTER))
                 else:
                     changes[PANEL] = configured(patch_panel(original[PANEL]), info["ew_config"])
                 files[PANEL] = panel

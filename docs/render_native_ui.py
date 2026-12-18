@@ -542,8 +542,56 @@ def render_pod_card_views(fixture, status, output):
     print('PASS: production pod and inspection views rendered with bounds/overlap assertions.')
 
 
+def mfd_hsd_frames():
+    """Exercise the actual panel projection, local datagram and device with a synthetic flight."""
+    from lupa.lua51 import LuaRuntime
+
+    source = Path(__file__).resolve().parents[1] / 'dcs'
+    lua = LuaRuntime()
+    lua.globals().tactical = lua.execute((source/'Growler_TacticalMap.lua').read_bytes())
+    lua.execute("""
+        now=1800000000; ready=true; running=true; uiReady=true; lastReply=now
+        state={esm={task="FOCUS",goal="Q4"},xmit=true,unit="EA-18G",commandContext="preview",
+            esmSettingsVersion=4,esmSettingsTransportVersion=4,jammedSams={"b 047° 43nm JAMMED 6s"}}
+        hsd={rangeIndex=4,declutter="NORMAL",dlinkScope="FLIGHT"}
+        hook={onSimulationFrame=function()end,onSimulationStop=function()end}
+        log={write=function()end}
+        socket={gettime=function()return now end,udp=function()
+            return {settimeout=function()return true end,close=function()end,
+                setpeername=function()return true end,setsockname=function()return true end,
+                send=function(_,v)request=v;return #v end,
+                receivefrom=function()local v=request; request=nil; return v,"127.0.0.1",32123 end,
+                sendto=function(_,v)reply=v;return #v end,
+                receive=function()local v=reply; reply=nil; return v end}
+        end}
+        package.loaded.socket=socket
+        params={LMDI_INDICATOR_INDEX=1}
+        function get_param_handle(name)
+            return {get=function()return params[name] end,set=function(_,v)params[name]=v end}
+        end
+        function make_default_activity() end
+        function get_aircraft_type()return "EA-18G" end
+        function list_indication()return "GRW_HSD_READY GRW_HSD_PRIORITY GRW_ESM_ENTRY" end
+        function tap(n) SetCommand(n,1); SetCommand(n,0) end
+        targets={{name="a",displayName="Big Bird",track={id="T08",quality=1,state="FRESH",
+            bearing={deg=312,northM=0,eastM=0}}},
+            {name="b",displayName="Clam Shell",northM=29*1852,eastM=31*1852,track={id="T11",quality=4}},
+            {name="c",displayName="Flap Lid",northM=21*1852,eastM=24*1852,track={id="T12",quality=3}},
+            {name="d",northM=3*1852,eastM=-24*1852,track={id="T14",quality=2}},
+            {name="e",northM=-28*1852,eastM=7*1852,track={id="T16",quality=3}}}
+        mapData={available=true,version=2,trackVersion=1,ownship={northM=0,eastM=0,headingDeg=30},contacts=targets}
+    """)
+    for name in ('device.lua','ew_panel.lua'):
+        lua.execute((source/'mfd'/name).read_text().replace('0, "GRW_EW_CONFIG"', '55555, "'+'a'*64+'"'))
+    lua.execute('post_initialize(); tap(3204); tap(3206); hsd.focus="b"; hsd.emitter="b"')
+    for change in ('hsd.decentered=false', 'hsd.decentered=true', 'hsd.expandName="b"'):
+        lua.execute(change+'; now=now+.25; update(); update(); hook.onSimulationFrame(); update(); assert(params.GRW_MAP_LIVE==1)')
+        yield dict(lua.globals().params.items())
+
+
 def render_mfd_probe(output):
     """Render the installed ESM page Lua with simulated panel and priority states."""
+    import math
     from lupa.lua51 import LuaRuntime
     from PySide6.QtGui import QPen
 
@@ -556,12 +604,27 @@ def render_mfd_probe(output):
         STROKE_FNT_DFLT_120=24; STROKE_FNT_DFLT_100=20; STROKE_FNT_DFLT_150=30
         PB_positions={}
         for i=0,4 do
+            PB_positions[5-i]={-500,307-i*167}
+            PB_positions[11+i]={500,307-i*167}
             PB_positions[6+i]={-336+169*i,500}
             PB_positions[20-i]={-336+169*i,-500}
         end
         function addPlaceholderParam(n,p,parent,c,h)
-            local v=params[h[1]]
-            shown[n]=(not parent or shown[parent]) and v>c[1][3] and v<c[1][4]
+            shown[n]=not parent or shown[parent]
+            if not shown[n] then return end
+            if c[1][1]=="move_left_right_using_parameter" then
+                if h[3] and params[h[3]]<=c[3][3] then shown[n]=false; return end
+                offsets[n]={params[h[1]],params[h[2]],math.deg(params[h[4]] or 0)}
+            else
+                local v=params[h[1]]
+                shown[n]=v>c[1][3] and v<c[1][4]
+                offsets[n]=offsets[parent]
+            end
+        end
+        function place(p,parent)
+            local o=offsets[parent] or {0,0,0}
+            local rad=math.rad(o[3])
+            return {o[1]+p[1]*math.cos(rad)-p[2]*math.sin(rad),o[2]+p[1]*math.sin(rad)+p[2]*math.cos(rad)},o[3]
         end
         function addPlaceholder(n,p,parent,c)
             local on={TDC_assignedDisplay=priority, MPD_SA_TDCPosition=position}
@@ -571,18 +634,18 @@ def render_mfd_probe(output):
             if shown[parent] then textAt(v,p[1],p[2],s) end
         end
         function addStrokeTextParam(n,v,s,a,p,parent,c,h,f)
-            if shown[parent] then textAt(params[h[1]],p[1],p[2],s) end
+            if shown[parent] then p=place(p,parent); textAt(params[h[1]],p[1],p[2],s) end
         end
         function addStrokeBox(n,w,h,a,p,parent)
-            if shown[parent] then boxAt(p[1],p[2],w,h,false) end
+            if shown[parent] then p=place(p,parent); boxAt(p[1],p[2],w,h,false) end
             return {}
         end
-        function addStrokeLine(n,l,p,r,parent)
-            if shown[parent] then lineAt(p[1],p[2],l,r) end
+        function addStrokeLine(n,l,p,r,parent,c)
+            if shown[parent] then local q,a=place(p,parent); lineAt(q[1],q[2],l,r+a,c~=nil) end
         end
     """)
     page = (Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text()
-    image = QImage(1560, 686, QImage.Format_RGB32)
+    image = QImage(1560, 1260, QImage.Format_RGB32)
     image.fill(QColor('#111c25'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
@@ -595,27 +658,30 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   ESM > EMIT > ASSIGN   /   REV 15',780,34,25,'#eef6fa')
-    for i, title in enumerate(['01   ESM  /  PB16 EMIT', '02   EMIT  /  PB15 ASGN', '03   ESM  /  ASSIGN']):
-        cx = 268+512*i
-        label(title,cx,83,21,'#cff3e1')
-        painter.fillRect(cx-250,112,500,500,QColor('#030b08'))
+    label('EA-18G   /   ESM > EMIT > ASSIGN > HSD   /   REV 16',780,34,25,'#eef6fa')
+    frames = mfd_hsd_frames()
+    for i, title in enumerate(['01   ESM  /  PB16 EMIT', '02   EMIT  /  PB15 ASGN', '03   ESM  /  ASSIGN',
+                               '04   HSD  /  NORTH UP', '05   HSD  /  DCNTR', '06   HSD  /  EXPAND']):
+        cx = 268+512*(i%3)
+        cy = 360+574*(i//3)
+        label(title,cx,cy-277,21,'#cff3e1')
+        painter.fillRect(cx-250,cy-248,500,500,QColor('#030b08'))
 
         def text_at(value,u,v,size):
-            label(value,cx+u*.48,360-v*.48,size*.64,green)
+            label(value,cx+u*.48,cy-v*.48,size*.64,green)
 
         def box(u,v,w,h,diamond):
             painter.save()
-            painter.translate(cx+u*.48,360-v*.48)
+            painter.translate(cx+u*.48,cy-v*.48)
             painter.rotate(45 if diamond else 0)
             painter.setPen(QPen(QColor(green),1.5))
             painter.drawRect(round(-w*.24),round(-h*.24),round(w*.48),round(h*.48))
             painter.restore()
 
-        def line(u,v,length,rotation):
-            painter.setPen(QPen(QColor('#fff196'),1.8))
-            x,y = cx+u*.48,360-v*.48
-            painter.drawLine(QPointF(x,y),QPointF(x,y-length*.48))
+        def line(u,v,length,rotation,yellow):
+            painter.setPen(QPen(QColor('#fff196' if yellow else green),1.8 if yellow else 1.0))
+            x,y = cx+u*.48,cy-v*.48
+            painter.drawLine(QPointF(x,y),QPointF(x-math.sin(math.radians(rotation))*length*.48,y-math.cos(math.radians(rotation))*length*.48))
 
         box(448,455,18,18,True)
         text_at('1248',2,-481,24)
@@ -635,9 +701,12 @@ def render_mfd_probe(output):
                              GRW_EMIT_LINE11='NONE',GRW_EMIT_LINE12='SHORAD',GRW_EMIT_LINE13='SELECTED',
                              GRW_EMIT_LINE14='FLIGHT',GRW_EMIT_LINE15='ALL',GRW_EMIT_LINE16='100 NM',
                              GRW_EMIT_LINE17='2 / 8',GRW_EMIT_LINE18='CLEAR')
+        g.offsets=lua.table()
+        if i>=3:
+            g.params=lua.table_from(next(frames))
         lua.execute(page)
     label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
-          780,650,17,'#9bbed0')
+          780,1224,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
 
