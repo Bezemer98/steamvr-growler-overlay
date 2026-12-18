@@ -10,7 +10,42 @@ do
     local function report(message)
         log.write("GrowlerMFD",log.INFO,"ESM bridge "..message)
     end
+    -- Opaque per-contact IDs keep inspection tied to the panel name across reordering.
+    -- Drop IDs for vanished contacts. Never transport raw mission names as commands.
+    local ids, serial = {}, 0
+    local function contacts(live,changed,pick)
+        local rows,nextIds,selected={}, {}, 0
+        if changed then ids={} end
+        if live then
+            for i,t in ipairs(targets or {}) do
+                if i>100 then break end
+                local name=t.name
+                if type(name)=="string" and name~="" and not nextIds[name] then
+                    if not ids[name] then serial=serial+1 end
+                    local id=ids[name] or serial
+                    nextIds[name]=id
+                    if pick==id and not hsd.jetMode and not hsd.jetBusy then
+                        hsd.emitter=name
+                        report("inspect id="..id)
+                    end
+                    if hsd.emitter==name then selected=id end
+                    local track=type(t.track)=="table" and t.track or {}
+                    local label=tostring(t.displayName or name):upper():gsub("[^A-Z0-9 /%-]"," "):sub(1,16)
+                    local trackId=tostring(track.id or "---"):upper():gsub("[^A-Z0-9%-]",""):sub(1,6)
+                    local quality=tostring(track.quality or "-"):match("^[0-5]$") or "-"
+                    local bearing=type(track.bearing)=="table" and tonumber(track.bearing.deg)
+                    local range=track.latitude and track.longitude and tonumber(track.rangeNm)
+                    local brg=bearing and string.format("%03d",math.floor(bearing+0.5)%360) or "---"
+                    local nm=range and range>=0 and range<1000 and string.format("%.1f",range) or "---"
+                    rows[#rows+1]=id..":"..label..":"..trackId.." Q"..quality.."  "..brg.."  "..nm
+                end
+            end
+        end
+        ids=nextIds
+        return selected.."|"..table.concat(rows,"|")
+    end
     local function shutdown()
+        ids={}
         ticket,owner,context,unit,snapshot,pending=0,nil,nil,nil,nil,nil
         if server then pcall(server.close,server) end
         server, secret, nextPoll = nil, nil, 0
@@ -27,11 +62,11 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r13 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r14 ESM sync ready")
     end
     -- A ticket belongs to one cockpit socket and one confirmed settings snapshot.
     -- Rotate it before dispatch, including on refusal. Never retry a command.
-    local function handle(now,ip,port,id,proof,field)
+    local function handle(now,ip,port,id,proof,field,pick)
         local esm=type(state.esm)=="table" and state.esm or {}
         local mode,goal=modes[esm.task],goals[esm.goal] or 0
         local code=1
@@ -45,7 +80,9 @@ do
             and state.commandContext~="" and state.unit and not hsd.jetBusy
             and state.esmSettingsVersion==4 and state.esmSettingsTransportVersion==4 and not esm.detailOmitted
         local settings=code>1 and mode*10+goal or 0
-        local changed=context~=state.commandContext or unit~=state.unit or owner~=port
+        local rebound=context~=state.commandContext or unit~=state.unit
+        if rebound and context then hsd.emitter=nil end
+        local changed=rebound or owner~=port
         if changed or snapshot~=settings or not writable then ticket=0 end
         context,unit,owner,snapshot=state.commandContext,state.unit,port,settings
         local result=writable and 0 or 5
@@ -59,7 +96,14 @@ do
                 pending=nil
             end
         end
-        if field>0 then
+        local inspect
+        if field==6 then
+            if writable and not pending and proof~=0 and proof==ticket and id>high and not hsd.jetMode then
+                inspect,high,ticket=pick,id,0
+            else
+                report("inspection blocked")
+            end
+        elseif field>0 then
             local action=field<=3 and "esm_task" or "esm_goal"
             if not writable or pending or proof==0 or proof~=ticket or id<=high then
                 result=pending and 1 or 2
@@ -82,7 +126,8 @@ do
             ticket=generation
         end
         stage="reply"
-        local sent=server:sendto(string.format("%s %.0f %d %d %.0f %d",secret,id,code,goal,ticket,result),ip,port)
+        local list=contacts(code>1,changed,inspect)
+        local sent=server:sendto(string.format("%s %.0f %d %d %.0f %d %s",secret,id,code,goal,ticket,result,list),ip,port)
         if not replied then
             report("first reply="..tostring(sent~=nil).." live="..settings.." result="..result)
             replied=true
@@ -99,10 +144,10 @@ do
         for _=1,4 do
             local raw,ip,port=server:receivefrom(120)
             if not raw then break end
-            local token,id,proof,field=raw:match("^([a-f0-9]+) (%d+) (%d+) ([0-5])$")
-            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13
+            local token,id,proof,field,pick=raw:match("^([a-f0-9]+) (%d+) (%d+) ([0-6]) (%d+)$")
+            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9
                and math.abs(now-tonumber(id)/1000)<1 then
-                handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field))
+                handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick))
             end
         end
     end
@@ -111,7 +156,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r13 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r14 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)

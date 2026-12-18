@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=13 host=SA input=ESM period=0.1")
+trace("device.load revision=14 host=SA input=ESM period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -35,10 +35,51 @@ local function display(code,objective)
         goal:set(objective)
     end
 end
+local emit=get_param_handle("GRW_EMIT_OPEN")
+local row=get_param_handle("GRW_EMIT_ROW")
+local selectedRow=get_param_handle("GRW_EMIT_SELECTED")
+local lines={}
+for i=0,7 do lines[i]=get_param_handle("GRW_EMIT_LINE"..i) end
+local rows,position,selected={},1,"0"
+local function drawList()
+    local first=position-(position-1)%3
+    local picked="SEL  NONE"
+    for _,item in ipairs(rows) do
+        if item.id==selected then picked="SEL  "..item.label.."  "..item.detail:match("^%S+") end
+    end
+    lines[0]:set(picked)
+    lines[7]:set(#rows>0 and string.format("%d / %d    %d CONTACTS",math.ceil(position/3),math.ceil(#rows/3),#rows)
+                 or (value and value>1 and "NO CONTACTS" or "NO DATA"))
+    selectedRow:set(0)
+    row:set(#rows>0 and position-first+1 or 0)
+    for i=1,3 do
+        local item=rows[first+i-1]
+        lines[2*i-1]:set(item and item.label or " ")
+        lines[2*i]:set(item and item.detail or " ")
+        if item and item.id==selected then selectedRow:set(i) end
+    end
+end
+local function listUpdate(data)
+    local old=rows[position] and rows[position].id
+    local incoming={}
+    local pick,body=data:match("^(%d+)|(.*)$")
+    if not pick then return end
+    for part in body:gmatch("[^|]+") do
+        local id,label,detail=part:match("^(%d+):([A-Z0-9 /%-]*):([A-Z0-9 .%-]+)$")
+        if not id or #label>16 or #detail>26 or #incoming>=100 then return end
+        incoming[#incoming+1]={id=id,label=label,detail=detail}
+    end
+    if pick~=selected or #incoming~=#rows then trace("EMIT count="..#incoming.." selected="..pick) end
+    rows,selected=incoming,pick
+    position=math.max(1,math.min(position,#rows))
+    for i,item in ipairs(rows) do if item.id==old then position=i end end
+    drawList()
+end
 local function close()
     if udp then pcall(udp.close,udp) end
     udp,last,key,ticket,pending,untilTime,refresh=nil,nil,nil,0,nil,0,false
     display(0,0)
+    listUpdate("0|")
     feedback:set(6)
 end
 local function connect()
@@ -59,20 +100,21 @@ local function connect()
     assert(udp:setpeername("127.0.0.1",port))
     trace("EW sync ready")
 end
-local function send(now,index)
+local function send(now,index,pick)
     seq=math.max(seq+1,math.floor(now*1000))
-    return udp:send(string.format("%s %.0f %.0f %d",key,seq,index==0 and 0 or ticket,index))
+    return udp:send(string.format("%s %.0f %.0f %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0))
 end
 local function poll()
     if not udp then return end
     local now=clock()
     for _=1,4 do
-        local packet=udp:receive(120)
+        local packet=udp:receive(6144)
         if not packet then break end
-        local token,id,code,objective,proof,result=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-5])$")
+        local token,id,code,objective,proof,result,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-5]) (.+)$")
         if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 then
             last,ticket,result=now,tonumber(proof),tonumber(result)
             display(tonumber(code),tonumber(objective))
+            listUpdate(list)
             if pending and result==0 then
                 -- An unacknowledged datagram may have been lost. Only poll.
                 result=1
@@ -93,6 +135,7 @@ local function poll()
     if last and (now-last>1.5 or now<last) then
         ticket,last,untilTime=0,nil,0
         display(0,0)
+        listUpdate("0|")
         message(6)
     end
     if refresh or ticks%4==1 then
@@ -129,6 +172,7 @@ function post_initialize()
     end
     open,assigned,misses=false,false,0
     owners,axes,warnings={},{},{}
+    emit:set(0)
     page:set(0)
     priority:set(0)
     sync()
@@ -158,7 +202,7 @@ local function inspect(name)
             if has("SC Box") then state = state .. "+step" end
             local selected=has("GRW_HSD_PRIORITY")
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") then
+            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") then
                 state=state.."+fullscreen"
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
@@ -221,6 +265,7 @@ local function transfer(on)
 end
 
 local function leave(reason)
+    emit:set(0)
     page:set(0)
     open=false
     transfer(false)
@@ -234,10 +279,38 @@ local function observe(onSA,selected)
     if misses>=2 then leave("host_lost") end
 end
 
+local function switch(toEmit)
+    emit:set(toEmit and 1 or 0)
+    refresh=true
+    trace("format="..(toEmit and "EMIT" or "ESM").." field="..field.." position="..position)
+end
+local function scroll(step)
+    position=math.max(1,math.min(#rows,position+step))
+    drawList()
+    trace("EMIT scroll position="..position)
+end
+local function inspectRow(i,source)
+    local index=position-(position-1)%3+i-1
+    local item=rows[index]
+    if not item then return end
+    position=index
+    drawList()
+    if pending or ticket==0 or not last then trace("EMIT blocked busy or offline"); return end
+    local now=clock()
+    if now<last or now-last>=1 then refresh=true; return end
+    local ok,sent=pcall(send,now,6,tonumber(item.id))
+    ticket=0
+    trace("EMIT inspect source="..source.." id="..item.id.." sent="..tostring(ok and sent~=nil))
+end
 local function move(dx,dy,source)
+    if emit:get()==1 then
+        if dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
+        return
+    end
+    if dx>0 and field%3==0 then switch(true); return end
     local col=(field-1)%3
-    local row=math.floor((field-1)/3)
-    field=1+math.max(0,math.min(2,col+dx))+3*math.max(0,math.min(1,row+dy))
+    local gridRow=math.floor((field-1)/3)
+    field=1+math.max(0,math.min(2,col+dx))+3*math.max(0,math.min(1,gridRow+dy))
     cursor:set(field)
     trace("ESM slew source="..source.." field="..field)
 end
@@ -294,7 +367,12 @@ local function press(code)
     if pb==18 then leave("PB18"); return true end
     observe(onSA,selected)
     if pb then
-        if open and onSA and fields[pb] then choose(fields[pb],"PB"..pb)
+        if open and onSA and pb==16 then switch(emit:get()~=1)
+        elseif open and onSA and emit:get()==1 then
+            if pb>=2 and pb<=4 then inspectRow(5-pb,"PB"..pb)
+            elseif pb==7 or pb==9 then scroll(pb==7 and -3 or 3)
+            elseif pb==17 then refresh=true end
+        elseif open and onSA and fields[pb] then choose(fields[pb],"PB"..pb)
         else trace("ESM blocked PB"..pb.." host="..state) end
         return true
     end
@@ -307,6 +385,7 @@ local function press(code)
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
     elseif code==3105 then move(0,1,"down")
+    elseif code==3106 and emit:get()==1 then inspectRow((position-1)%3+1,"TDC")
     elseif code==3106 then choose(field,"TDC")
     elseif code==3109 then
         -- Preserve the shared nose-wheel steering button on the ground.
@@ -384,7 +463,10 @@ function update()
         markers = markers .. " RMDI=" .. inspect("RMDI") .. " AMPCD=" .. inspect("AMPCD") ..
                   " HUD=" .. inspect("HUD")
     end
-    if open and ticks%100==0 then trace("ESM heartbeat field="..field.." priority="..tostring(assigned).." live="..value) end
+    if open and ticks%100==0 then
+        trace("ESM heartbeat field="..field.." priority="..tostring(assigned).." live="..value..
+            " emit="..emit:get().." count="..#rows.." position="..position.." selected="..selected)
+    end
     if previous ~= markers or ticks % 150 == 0 then trace("markers " .. markers) end
     previous, watching = markers, onSA
 end
@@ -397,5 +479,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=13")
+    trace("release revision=14")
 end

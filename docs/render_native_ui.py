@@ -570,6 +570,9 @@ def render_mfd_probe(output):
         function addStrokeText(n,v,s,a,p,parent)
             if shown[parent] then textAt(v,p[1],p[2],s) end
         end
+        function addStrokeTextParam(n,v,s,a,p,parent,c,h,f)
+            if shown[parent] then textAt(params[h[1]],p[1],p[2],s) end
+        end
         function addStrokeBox(n,w,h,a,p,parent)
             if shown[parent] then boxAt(p[1],p[2],w,h,false) end
             return {}
@@ -592,8 +595,8 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT SA > ESM   /   REV 13',780,34,25,'#eef6fa')
-    for i, title in enumerate(['01   SA  /  PB4 ESM', '02   ESM  /  SCS LEFT', '03   ESM  /  TDC SELECT']):
+    label('EA-18G   /   SA > ESM > EMIT   /   REV 14',780,34,25,'#eef6fa')
+    for i, title in enumerate(['01   SA  /  PB4 ESM', '02   ESM  /  SCS LEFT', '03   EMIT  /  TDC SELECT']):
         cx = 268+512*i
         label(title,cx,83,21,'#cff3e1')
         painter.fillRect(cx-250,112,500,500,QColor('#030b08'))
@@ -632,7 +635,12 @@ def render_mfd_probe(output):
         g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=i==0)
         g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=int(i>0),
                              GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=3, GRW_ESM_FEEDBACK=4 if i==2 else 0,
-                             GRW_ESM_GOAL=5 if i==2 else 4, GRW_ESM_CURSOR=5)
+                             GRW_ESM_GOAL=5, GRW_ESM_CURSOR=5, GRW_EMIT_OPEN=int(i==2),
+                             GRW_EMIT_ROW=3, GRW_EMIT_SELECTED=2, GRW_EMIT_LINE0='SEL  CLAM SHELL  T11',
+                             GRW_EMIT_LINE1='BIG BIRD', GRW_EMIT_LINE2='T08 Q2  013  ---',
+                             GRW_EMIT_LINE3='CLAM SHELL', GRW_EMIT_LINE4='T11 Q4  047  42.6',
+                             GRW_EMIT_LINE5='FLAP LID', GRW_EMIT_LINE6='T12 Q3  056  37.2',
+                             GRW_EMIT_LINE7='1 / 3    9 CONTACTS')
         lua.execute(page)
     label('Generated preview   /   Simplified SA   /   Yellow bars show cursor focus. Boxes show confirmed settings.',
           780,650,17,'#9bbed0')

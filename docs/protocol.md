@@ -342,10 +342,10 @@ live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
 
-## Optional SA and ESM test r13
+## Optional SA, ESM and EMIT test r14
 
-The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket and field. The ID must be within one second. Field 0 polls every 400 ms or on SYNC. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4.
+The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket, field and numeric contact ID (zero except for inspection). The ID must be within one second. Field 0 polls every 400 ms or on SYNC. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4. Field 6 inspects a live contact through the existing panel hsd.emitter selection. This is a local UI action.
 
-Replies carry token, matching ID, mode code, goal, ticket and result. Mode 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 plus one for TX on. Cockpit code 0 means unavailable. Goal is 0 for unknown or 4/5 for Q3/Q4. See [diagnostics](MFD-TEST.md#diagnostics) for result codes. Data expires after 1.5 seconds.
+Replies carry token, matching ID, mode code, goal, ticket, result and a contact list. The list starts with the selected ID or zero and a pipe. Up to 100 pipe-separated rows carry a contact ID, sanitized label and track summary separated by colons. The cockpit reads up to 6144 bytes. The panel assigns IDs by contact name and discards mappings on contact loss or identity changes. Mode 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 plus one for TX on. Cockpit code 0 means unavailable. Goal is 0 for unknown or 4/5 for Q3/Q4. See [diagnostics](MFD-TEST.md#diagnostics) for result codes. Data expires after 1.5 seconds.
 
 Writes require a fresh nonzero ticket bound to the cockpit port, unit, command context and settings. The hook consumes it before calling the existing panel command path. Only esm_task and esm_goal are allowed. A later matching state confirms the change. The hook waits up to five seconds and the cockpit up to six. No automatic SET retries. The relay and mission protocol are unchanged.

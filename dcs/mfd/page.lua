@@ -26,22 +26,51 @@ local function box(id,w,h,x,y,parent)
 end
 local entry=enabled("GRW_ESM_MENU","TopLevelPBs_6_10_Root")
 text("ESM_ENTRY","ESM",-444,140,entry)
-local page=gate("GRW_ESM_PAGE",root,"GRW_ESM_OPEN",1)
-local soi=gate("GRW_ESM_SELECTED","GRW_HSD_SOI","GRW_ESM_OPEN",1)
+local host=gate("GRW_ESM_PAGE",root,"GRW_ESM_OPEN",1)
+local priority=gate("GRW_ESM_SELECTED","GRW_HSD_SOI","GRW_ESM_OPEN",1)
+local page=gate("GRW_SETUP",host,"GRW_EMIT_OPEN",0)
+local soi=gate("GRW_SETUP_PRIORITY",priority,"GRW_EMIT_OPEN",0)
+local emit=gate("GRW_EMIT",host,"GRW_EMIT_OPEN",1)
+local focus=gate("GRW_EMIT_PRIORITY",priority,"GRW_EMIT_OPEN",1)
 local large=STROKE_FNT_DFLT_150
+local function dynamic(index,y,parent)
+    addStrokeTextParam("GRW_EMIT_TEXT"..index,nil,STROKE_FNT_DFLT_120,"CenterCenter",{0,y},parent,
+        {{"text_using_parameter",0,0}},{"GRW_EMIT_LINE"..index},{"%s"})
+end
+dynamic(0,339,host)
+text("EMIT_TAB","EMIT",PB_positions[16][1],-478,page)
+text("SETUP_TAB","ESM",PB_positions[16][1],-478,emit)
+text("EMIT_TITLE","EMIT   /   INSPECT",0,386,emit,large)
+text("EMIT_PREV","PREV",PB_positions[7][1],478,emit)
+text("EMIT_NEXT","NEXT",PB_positions[9][1],478,emit)
+text("EMIT_SYNC","SYNC",PB_positions[17][1],-478,emit)
+dynamic(7,290,emit)
+text("EMIT_COLUMNS","TRACK  QUAL  BRG  EST NM",0,243,emit)
+for i=1,3 do
+    local y=(2-i)*160
+    text("EMIT_PB"..i,"SEL",-447,y,emit)
+    dynamic(2*i-1,y+24,emit)
+    dynamic(2*i,y-24,emit)
+    box("EMIT_BOX"..i,680,116,0,y,gate("GRW_EMIT_PICK"..i,emit,"GRW_EMIT_SELECTED",i))
+    local hover=gate("GRW_EMIT_HOVER"..i,focus,"GRW_EMIT_ROW",i)
+    for side=-1,1,2 do
+        addStrokeLine("GRW_EMIT_BAR"..i.."_"..side,80,{side*358,y-40},0,hover,{{"MPD_SA_SetYellowColor"}})
+    end
+end
+text("EMIT_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_EMIT_NO_SOI",emit,"GRW_ESM_PRIORITY",0))
+text("EMIT_HELP","TDC SELECT   LEFT ESM",0,-274,focus)
 text("ESM_TITLE","ESM   /   SETUP",0,386,page,large)
-text("ESM_RECEIVER","AN/ALQ-218",0,339,page)
 for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK"}) do
     text("ESM_RESULT"..i,label,0,292,gate("GRW_ESM_FEEDBACK_"..i,page,"GRW_ESM_FEEDBACK",i-1))
 end
 text("ESM_COLLECTION","COLLECTION MODE",0,216,page)
 text("ESM_OBJECTIVE","ANALYSIS OBJECTIVE",-132,-50,page)
 text("ESM_TOOLS","DATA",264,-50,page)
-text("ESM_SA","SA",0,-433,page,large)
-box("ESM_RETURN",83,42,0,-433,page)
+text("ESM_SA","SA",0,-433,host,large)
+box("ESM_RETURN",83,42,0,-433,host)
 text("ESM_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_ESM_NO_SOI",page,"GRW_ESM_PRIORITY",0))
 text("ESM_HELP","SLEW    TDC SELECT",0,-274,soi)
-text("ESM_LIVE","LIVE", -237,-350,page)
+text("ESM_LIVE","LIVE", -237,-350,host)
 local fields={
     {"WIDE","10 / 0.75X",7,"WIDE"}, {"BAL","5 / 1X",8,"BAL"}, {"FOCUS","2 / 2X",9,"FOCUS"},
     {"Q3","LOCATION",20,"Q3"}, {"Q4","PRECISION",19,"Q4"}, {"SYNC","REFRESH",17,"SYNC"}
@@ -73,4 +102,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=12 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=14 left=SA") end

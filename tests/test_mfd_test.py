@@ -110,7 +110,7 @@ class NativeDisplayTests(unittest.TestCase):
             function addPlaceholderParam(n,p,parent,c,h)
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0}
+                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 local v=assert(values[h[1]])
                 visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
@@ -118,6 +118,7 @@ class NativeDisplayTests(unittest.TestCase):
                 assert(c[1][1]=="TDC_assignedDisplay")
                 visible[n]=visible[parent] and priority
             end
+            function addStrokeTextParam(n,v,s,a,p,parent,c,h,f) visible[n]=visible[parent] end
             function addStrokeText(n,v,s,a,p,parent) visible[n]=visible[parent] end
             function addStrokeBox(n,w,h,a,p,parent) visible[n]=visible[parent] end
             function addStrokeLine(n,l,p,r,parent) visible[n]=visible[parent] end
@@ -126,22 +127,28 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,127 do
+                for i=0,255 do
                     enabled=i%2==1
                     priority=i%4>=2
                     position=i%8>=4
                     code=math.floor(i/8)%8
-                    full=math.floor(i/64)
+                    full=math.floor(i/64)%2
+                    emit=math.floor(i/128)
                     visible={TDC_Root=priority and position and full==0, TopLevelPBs_6_10_Root=full==0}
                     draw()
                     local left=display=='MDI_left' and enabled
                     assert((not not visible.GRW_HSD_READY)==left)
                     assert((not not visible.GRW_HSD_PRIORITY)==(left and priority))
                     assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position and full==0))
-                    assert((not not visible.GRW_ESM_TITLE)==(left and full==1))
+                    local setup=left and full==1 and emit==0
+                    local list=left and full==1 and emit==1
+                    assert((not not visible.GRW_EMIT_TITLE)==list)
+                    assert((not not visible.GRW_EMIT_BOX1)==list)
+                    assert((not not visible.GRW_EMIT_BAR2_1)==(list and priority))
+                    assert((not not visible.GRW_ESM_TITLE)==setup)
                     assert((not not visible.GRW_ESM_ENTRY)==(left and full==0))
-                    assert((not not visible.GRW_ESM_BAR3_1)==(left and full==1 and priority))
-                    assert((not not visible.GRW_ESM_BOX2)==(left and full==1))
+                    assert((not not visible.GRW_ESM_BAR3_1)==(setup and priority))
+                    assert((not not visible.GRW_ESM_BOX2)==setup)
                     assert(not visible.GRW_ESM_BOX1)
                     for j=1,8 do
                         assert((not not visible['GRW_EW_LABEL_'..j])==(left and code==j-1 and full==0))
@@ -334,6 +341,32 @@ class NativeDisplayTests(unittest.TestCase):
             now=now+5; lastReply=now
             sync()
             assert(#commands==3 and params.GRW_ESM_FEEDBACK==3 and params.GRW_ESM_MODE==1)
+            -- Same native inspection identity across formats, reordering and paging.
+            local a={name="a",displayName="Big Bird"}
+            local b={name="b",displayName="Clam Shell",track={id="T11",quality=4,
+                bearing={deg=47},latitude=1,longitude=2,rangeNm=42.6}}
+            local c,d={name="c"},{name="d"}
+            targets={a,b,c,d}; lastReply=now; sync()
+            tap(3216); assert(params.GRW_EMIT_OPEN==1)
+            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY GRW_EMIT_TITLE"
+            assert(params.GRW_EMIT_LINE4=="T11 Q4  047  42.6")
+            tap(3105); tap(3106)
+            targets={b,a,c,d}; frame()
+            assert(hsd.emitter=="b" and params.GRW_EMIT_SELECTED==1 and params.GRW_EMIT_ROW==1)
+            tap(3102)
+            assert(params.GRW_EMIT_OPEN==0 and params.GRW_EMIT_LINE0=="SEL  CLAM SHELL  T11")
+            assert(params.GRW_ESM_MODE==1 and params.GRW_ESM_GOAL==5)
+            tap(3103); assert(params.GRW_EMIT_OPEN==1)
+            tap(3209); tap(3304); frame()
+            assert(hsd.emitter=="d" and params.GRW_EMIT_SELECTED==1)
+            tap(3216); tap(3216); assert(params.GRW_EMIT_LINE1=="D")
+            tap(3207); tap(3203); targets={b,c,d}; frame()
+            assert(hsd.emitter=="d" and params.GRW_EMIT_SELECTED==3)
+            hsd.emitter="c"; lastReply=now; sync()
+            assert(params.GRW_EMIT_SELECTED==2 and #commands==3)
+            targets={}; sync()
+            assert(params.GRW_EMIT_SELECTED==0 and params.GRW_EMIT_LINE7=="NO CONTACTS")
+            tap(3216)
             hsd.jetBusy=true; tap(3220); frame()
             assert(#commands==3)
             now=now+2; sync()

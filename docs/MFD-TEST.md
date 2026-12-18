@@ -1,21 +1,29 @@
-# EA-18G · fullscreen ESM · revision 13
+# EA-18G · fullscreen ESM and EMIT · revision 14
 
-Open **left TAC → SA (PB13) → ESM (PB4)**. PB4 is the second button down the left edge. PB18, the bottom center button, returns to SA.
+Open **left TAC → SA (PB13) → ESM (PB4)**. PB4 is the second button down the left edge. PB16 at bottom right switches between ESM and EMIT. PB18 at bottom center returns either format to SA.
 
 **This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and right display retain their stock functions.
 
-![Generated preview of SA entry, ESM without priority and ESM selection](../screenshots/mfd/mfd-test.png)
+![Generated preview of SA entry, ESM setup and EMIT inspection](../screenshots/mfd/mfd-test.png)
 
 The preview renders the actual ESM Lua against a simplified background with simulated priority. Check the real display for clipping, extra SA symbols, stuck inputs or double actions.
 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 12 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–11. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 13 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–12. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
-## Test sequence
+## EMIT flight check
+
+1. Set a collection mode and objective in ESM. Wait for confirmation. Press PB16 or slew right from FOCUS or SYNC with left priority. Center between deflections.
+2. On EMIT, check three contacts per page against the native EMITTERS list with filter ALL and maximum range. The MFD uses the first 100 supplied contacts independent of panel filters. Each row shows name, track ID, quality, bearing and estimated NM. Missing estimates show dashes.
+3. Slew up/down across rows and page boundaries. Right advances three contacts. PB7 and PB9 step back and forward by three. TDC depress or PB4 / PB3 / PB2 inspects the top / middle / bottom row. The yellow bars indicate the cursor. The box and SEL header show the panel's inspected emitter. Try another contact from the native panel too.
+4. Slew left or press PB16 to return to ESM. Check the same SEL header, mode and objective. Return to EMIT and verify the cursor and selection separately. Repeat with the panel hidden. Watch for blank dynamic lines or overlap on the actual DDI.
+5. Check list changes, priority transfer and PB18 exit. When a contact disappears its box should clear, never jump to another emitter. In a two-client test verify each pilot sees their own inspection. Inspection does not assign a focus slot, change a pod, toggle TX or export a waypoint.
+
+## ESM and native controls
 
 | Action | Expected result |
 | --- | --- |
@@ -41,7 +49,8 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `EW panel r13`, `EW status=` | Check device.load revision=13. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r14`, `EW status=` | Check device.load revision=14. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
 | `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link. Goal codes 4 and 5 mean Q3 and Q4. |
 
 ## Scope and input routing
