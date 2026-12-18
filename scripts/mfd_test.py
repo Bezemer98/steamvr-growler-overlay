@@ -14,6 +14,23 @@ INIT = SCRIPTS + "device_init.lua"
 MENU = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Menu_TAC.lua"
 SA = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/SA/SA.lua"
 DYNAMIC = SA.replace("/SA.lua", "/SA_Dynamic_Symbols.lua")
+RDR = SA.rsplit("SA/", 1)[0] + "RDR/"
+RADAR = {
+    RDR + "RDR_AA_AG_BASE.lua": "5a238bfc070c6042de3c37135dcec3212149c3e725df1126aa751b1b93c14260",
+    RDR + "RDR_AA_AG.lua": "ddfccc0ed26a88c17cc1beb4cb9fc525723dbf8aaa10965f94c3275d031ecd40",
+    RDR + "RDR_AA_BASE.lua": "6b93d11279fab5241cccf2d65436d0fbc85eea2f7bfb6cc6aa75a4dc44d6173e",
+    RDR + "RDR_AA_MAIN_PBs.lua": "a4fc04e9eb108a32b4661a9ba3af1067ad7de7bba05ede43d07c53ff592d07aa",
+    RDR + "RDR_AA_SPECIAL.lua": "764b6ab3f55c95f97f9714a97e47d40787c21d30067655236dd4c60bd2f815b7",
+    RDR + "RDR_AA.lua": "a9d6ab58fb1db4d8b7fbaf7f47abd81ceed51c302b4d99d125f8b491ab6e1d5e",
+    RDR + "RDR_AG_BASE.lua": "af24e0a5e5f946b1486b2873a59d5c5af3090a5acfe6166a1325383b029b25a1",
+    RDR + "RDR_AG_MAIN_PBs.lua": "f9a3f6ad50f5bf4f21bb369ff958910f040c5eb65c0f2a0282aa43c0a7808785",
+    RDR + "RDR_AG.lua": "9ba40f5a1381e004550e66387930e7637212d45bdaab26b0eddfcf7ea50cd2a2",
+}
+R17_SA = "822ad6e6e978151adc0528ec92f36d9bda39eab2815ef0aa3d19e13c489d9686"
+R17_DEVICE = "d101d1ad665e1c98fdc598740db8e16e0e2f57360a2ee849f2fe8c2d4571d5a9"
+R12_CLICK = "75ef65093169e79a093bcd7741c4d8cbdc980b0e973ba49c2108eb850b7b533b"
+R12_DYNAMIC = "99fde4134eafad593abeade7dc06994ad0d0cbb42c83d3e1c72be20c36531890"
+R12_HELPER = "16590c8e1837f11fa9e0c0d59361bd2ddf58a9f2213395f8d6b99ae065b739a3"
 DYNAMIC_HASH = "1aed81d3671b2cdbd7f134009beb84512eeb22b95c1e541d6d9efa8746a2d57c"
 CLICK = SCRIPTS + "clickabledata.lua"
 R11_DEVICE = "c306d6a3d89218058a623ad19c4fbb0327e4bf6e235d8d1a80ce06f4d22b2831"
@@ -101,7 +118,7 @@ def stock_subset(data, name):
     """Keep the original definitions outside the temporary element parent."""
     header = re.match(rb"(?:dofile\([^\r\n]+\)\r?\n)+", data)
     if not header:
-        raise ValueError(f"Missing SA definitions in {name}")
+        raise ValueError(f"Missing indicator definitions in {name}")
     return (header[0] + (SOURCE / "stock.lua").read_bytes() +
             b"\ngrowlerStock(function()\n" + data[header.end():] +
             b'\nend, "GRW_STOCK_' + name.encode() + b'")\n')
@@ -114,6 +131,11 @@ def patched(original, *, revision=12):
                   b'LockOn_Options.script_path.."GrowlerMfdTest.lua"}\n')
     if revision == 12:
         out[CLICK] += b"\ndo\n" + (SOURCE / "clickable.lua").read_bytes() + b"\nend\n"
+        for name in RADAR:
+            if name in original:
+                out[name] = stock_subset(original[name], Path(name).stem)
+                if name.endswith("_MAIN_PBs.lua"):
+                    out[name] += b"\ndo\n" + (SOURCE / "radar.lua").read_bytes() + b"\nend\n"
         out[DYNAMIC] = stock_subset(original[DYNAMIC], "DYNAMIC")
         out[SA] = stock_subset(original[SA], "SA")
         out[SA] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
@@ -208,7 +230,7 @@ def patch_loader(data, *, old_loader=None, legacy=None):
     else:
         # Check the embedded helper and reconstruct the entire patch against
         # the saved loader so edits outside our hook are also detected.
-        digest = {5: R5_HELPER, 6: R6_HELPER, 8: R8_HELPER}[legacy]
+        digest = {5: R5_HELPER, 6: R6_HELPER, 8: R8_HELPER, 12: R12_HELPER}[legacy]
         start = old_loader.find(f"-- GrowlerMFD resolved input r{legacy}.".encode())
         end = old_loader.find(b"local function addKeyCommands(", start)
         helper = old_loader[start:end].replace(b"\r\n", b"\n").strip()
@@ -273,6 +295,8 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             if not backup.is_dir() or (backup / (DYNAMIC.replace("/", "_") + ".bak")).is_file():
                 hashes[DYNAMIC] = DYNAMIC_HASH
                 hashes[CLICK] = ROUTE_DEFS[CLICK]
+                if not backup.is_dir() or any((backup / (n.replace("/", "_") + ".bak")).exists() for n in RADAR):
+                    hashes.update(RADAR)
     elif (backup / (CHECK.replace("/", "_") + ".bak")).is_file():
         del hashes[MENU]
         hashes[CHECK] = CHECK_HASH
@@ -344,24 +368,34 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             raise ValueError("DCS loader backup hash mismatch")
         if installed:
             current[LOADER] = loader.read_bytes()
-        hook_rev = legacy if legacy in (5, 6) else (8 if legacy or prior_sa else 12)
-        prior = current[LOADER] if hook_rev != 12 and b"growlerResolvedInput" in current[LOADER] else None
+        dual = any(name in original for name in RADAR)
+        hook_rev = legacy if legacy in (5, 6) else (8 if legacy or prior_sa else 18 if dual else 12)
+        prior = current[LOADER] if installed and hook_rev != 18 and b"growlerResolvedInput" in current[LOADER] else None
         updated = patch_loader(data, old_loader=prior, legacy=hook_rev)
         report(f"resolved input hook r{hook_rev} sha256={hashlib.sha256(updated).hexdigest()}")
         if not installed:
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
-        # Revision 17 keeps the r12 input loader, bindings and clickable routes.
+        # Older fullscreen builds used only left DDI input and stock gates.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy else None
-        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16}.get(installed_sa)
+        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17}.get(installed_sa)
         if prior_sa or previous:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
                 literal = configured(CONFIG, info.get("ew_config"))
                 old_device = old_device.replace(literal, CONFIG, 1)
             device_hash, sa_hash = (R10_DEVICE, R10_SA) if r10 else (R11_DEVICE, R11_SA)
-            if previous == 16:
+            if previous:
+                if dual:
+                    raise ValueError("Unexpected radar backups on an older installation.")
+                for name, digest in ((CLICK, R12_CLICK), (DYNAMIC, R12_DYNAMIC)):
+                    if hashlib.sha256(current[name]).hexdigest() != digest:
+                        raise ValueError("Changed legacy cockpit file. Preserve the backup.")
+                    changes[name] = current[name]
+            if previous == 17:
+                device_hash, sa_hash = R17_DEVICE, R17_SA
+            elif previous == 16:
                 device_hash, sa_hash = R16_DEVICE, R16_SA
             elif previous == 15:
                 device_hash, sa_hash = R15_DEVICE, R15_SA
@@ -405,7 +439,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             if not prior_sa and not previous:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
             marker = b"EW panel r16"
-            # r16 and r17 have the same native panel patch.
+            # r16 through r18 have the same native panel patch.
             if prior_sa or (previous and previous < 16):
                 marker = {13: b"EW panel r13", 14: b"EW panel r14", 15: b"EW panel r15"}.get(previous, b"EW panel r11")
             if r10:

@@ -342,7 +342,9 @@ live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
 
-## Optional SA, ESM, EMIT and HSD test r16
+## Optional dual DDI test r18
+
+The r16 panel protocol is unchanged. Right RDR ATTK hosts HSD and supplies the visibility flag independently of left SA, ESM, EMIT or ASSIGN. Both displays use a single cockpit connection and share selection and request state.
 
 The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket, field, numeric contact ID (zero on polls) and a final 0/1 cockpit HSD visibility flag. The ID must be within one second. Field 0 polls every 400 ms or on SYNC. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4. Field 6 inspects a live contact through the existing panel hsd.emitter selection. This is a local UI action.
 

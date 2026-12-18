@@ -1,4 +1,4 @@
--- EA-18G SA host. Native CJS priority controls temporary ESM input ownership.
+-- EA-18G left SA and right radar hosts share native CJS priority.
 local function trace(message)
     if type(log) == "table" and type(log.write) == "function" and
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=17 host=SA input=ESM period=0.1")
+trace("device.load revision=18 host=SA/RDR input=ESM/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -35,6 +35,8 @@ local function display(code,objective)
         goal:set(objective)
     end
 end
+local rightPage=get_param_handle("GRW_R_MAP_OPEN")
+local rightOpen,rightMisses,rightAssigned=false,0,false
 local emit=get_param_handle("GRW_EMIT_OPEN")
 local row=get_param_handle("GRW_EMIT_ROW")
 local selectedRow=get_param_handle("GRW_EMIT_SELECTED")
@@ -130,8 +132,8 @@ local function resetPlot()
     put("EXP","EXP")
 end
 local function slew(dx,dy)
-    plot.x=math.max(-370,math.min(370,plot.x+dx))
-    plot.y=math.max(-278,math.min(278,plot.y+dy))
+    plot.x=math.max(-395,math.min(395,plot.x+dx))
+    plot.y=math.max(-382,math.min(382,plot.y+dy))
     put("CX",plot.x); put("CY",plot.y)
 end
 local function renderPlot(raw)
@@ -141,7 +143,14 @@ local function renderPlot(raw)
     if not meta or #strokes>2040 or #strokes%12~=0 then resetPlot(); return end
     local range,forward,dcl,dl,guide,expand,hdg,outside=meta:match("^([%d%.]+),([01]),(%u+),(%u+),([01]),([01]),(%d+),([01])$")
     if not range then resetPlot(); return end
-    local function xy(x,y) return (x-310)*1.25,(231-y)*1.25 end
+    local offset=forward=="1" and expand=="0"
+    local scale=offset and 1.48 or 1.74
+    local cy,radius=offset and -179.08 or 0,offset and 384.8 or 370.62
+    local function xy(x,y)
+        x,y=(x-310)*scale,(231-y)*scale
+        local edge=math.max(1,math.abs(x)/390,math.abs(y)/375)
+        return x/edge,y/edge
+    end
     local items={}
     for part in markers:gmatch("[^;]+") do
         local id,x,y,flag,label=part:match("^(%d+),(%d+),(%d+),([012]),([A-Z0-9> /%.%-]+)$")
@@ -155,17 +164,25 @@ local function renderPlot(raw)
     -- Panel click targets can be just 30 pixels apart. Keep a cross at
     -- the original projected marker and give its DDI text a separate row.
     for i,m in ipairs(items) do
-        local x=math.max(-355,math.min(355,m.x))
+        local x=math.max(-325,math.min(325,m.x))
+        local fallback
         for _,dy in ipairs({29,-29,66,-66,103,-103}) do
             local y=m.y+dy
-            local free=math.abs(y)<=265
+            local free=math.abs(y)<=365
             for _,other in ipairs(items) do
                 if math.abs(other.x-x)<42 and math.abs(other.y-y)<24 then free=false end
                 if other.ly and math.abs(other.lx-x)<76 and math.abs(other.ly-y)<36 then free=false end
             end
-            if free then m.lx,m.ly=x,y; break end
+            if free then
+                fallback=fallback or y
+                local distance=math.sqrt(x*x+(y-cy)^2)
+                if math.abs(distance-radius)>26 and math.abs(distance-radius/2)>26 then
+                    m.ly=y
+                    break
+                end
+            end
         end
-        m.lx,m.ly=m.lx or x,m.ly or m.y
+        m.lx,m.ly=x,m.ly or fallback or m.y
         put("X"..i,m.lx); put("Y"..i,m.ly)
     end
     local count=0
@@ -173,6 +190,10 @@ local function renderPlot(raw)
         local x,y,label=part:match("^(%d+),(%d+),([A-Z0-9 /%.%-]+)$")
         if not x or count>=10 then resetPlot(); return end
         x,y=xy(x,y)
+        if label:match("^[NSEW]$") then
+            local angle=math.atan2(y-cy,x)
+            x,y=(radius-23)*math.cos(angle),cy+(radius-23)*math.sin(angle)
+        end
         count=count+1
         put("TX"..count,x); put("TY"..count,y); put("TAG"..count,label)
     end
@@ -190,7 +211,7 @@ local function renderPlot(raw)
                 if n>=220 then break end
                 local fraction=count==1 and .5 or (6+(j-1)*(length-12)/(count-1))/length
                 local px,py=x+dx*fraction,y+dy*fraction
-                if math.abs(px)<395 and math.abs(py)<292 then
+                if math.abs(px)<395 and math.abs(py)<380 then
                     n=n+1
                     put("LX"..n,px); put("LY"..n,py); put("LA"..n,angle)
                 end
@@ -213,7 +234,7 @@ local function renderPlot(raw)
     put("DL",dl); put("GUIDE",guide=="1" and "G ON" or "G OFF")
     put("VIEW",forward=="1" and "DCNTR" or "N UP")
     put("DCL",dcl); put("EXP",expand=="1" and "RTN" or "EXP")
-    put("OFFSET",forward=="1" and expand=="0" and 1 or 0)
+    put("OFFSET",offset and 1 or 0)
     put("LIVE",1)
 end
 local function close()
@@ -245,7 +266,7 @@ local function connect()
 end
 local function send(now,index,pick)
     seq=math.max(seq+1,math.floor(now*1000))
-    return udp:send(string.format("%s %.0f %.0f %d %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0,emit:get()==3 and 1 or 0))
+    return udp:send(string.format("%s %.0f %.0f %d %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0,rightOpen and 1 or 0))
 end
 local function poll()
     if not udp then return end
@@ -260,7 +281,7 @@ local function poll()
             display(tonumber(code),tonumber(objective))
             local contacts,geometry=list:match("^([^#]+)#(.+)$")
             listUpdate(contacts or list)
-            if emit:get()==3 then renderPlot(geometry) end
+            if rightOpen then renderPlot(geometry) end
             if pending and result==1 then pending.deadline=now+6 end
             if pending and result==0 then
                 -- An unacknowledged datagram may have been lost. Only poll.
@@ -287,7 +308,7 @@ local function poll()
         resetSetup()
         message(6)
     end
-    if refresh or ticks%4==1 or (emit:get()==3 and ticks%4==3) then
+    if refresh or ticks%4==1 or (rightOpen and ticks%4==3) then
         refresh=false
         local sent=send(now,0)
         if not last and (ticks==1 or ticks%300==1) then
@@ -320,6 +341,8 @@ function post_initialize()
         trace("EW unavailable stage="..stage)
     end
     open,assigned,misses=false,false,0
+    rightOpen,rightMisses,rightAssigned=false,0,false
+    rightPage:set(0)
     owners,axes,warnings={},{},{}
     emit:set(0)
     page:set(0)
@@ -343,6 +366,17 @@ local function inspect(name)
     if not ok then return "read_failed" end
     if type(text) ~= "string" or text == "" then return "empty" end
     local function has(marker) return text:find(marker, 1, true) ~= nil end
+    if name=="RMDI" and has("GRW_R_READY") then
+        local selected=has("GRW_R_PRIORITY")
+        local state=selected and "RDR+priority" or "RDR"
+        if has("GRW_MAP_HEADER") then
+            state=state.."+HSD"
+            if has("GRW_MAP_TEXT_ID") then state=state.."+tracks" end
+            if has("GRW_MAP_TEXT_TAG") then state=state.."+labels" end
+            if has("GRW_MAP_LINE") then state=state.."+strokes" end
+        end
+        return state,true,selected
+    end
     if name == "LMDI" then
         if has("GRW_HSD_READY") or has("GRW_HSD_PRIORITY") then
             local state = has("GRW_HSD_PRIORITY") and "HSD+priority" or "HSD"
@@ -351,13 +385,8 @@ local function inspect(name)
             if has("SC Box") then state = state .. "+step" end
             local selected=has("GRW_HSD_PRIORITY")
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") or has("GRW_MAP_HEADER") then
+            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") then
                 state=state.."+fullscreen"
-                if has("GRW_MAP_HEADER") then
-                    if has("GRW_MAP_TEXT_ID") then state=state.."+tracks" end
-                    if has("GRW_MAP_TEXT_TAG") then state=state.."+labels" end
-                    if has("GRW_MAP_LINE") then state=state.."+strokes" end
-                end
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
                 end
@@ -386,6 +415,7 @@ local originals={[3102]=3021,[3103]=3022,[3104]=3019,[3105]=3020,
 local function native(code,v)
     local pb=code>=3201 and code<=3220
     local id,cmd=pb and 35 or 13,pb and (3010+code-3200) or originals[code]
+    if code>=3401 and code<=3420 then id,cmd=36,3010+code-3400 end
     if not cmd then return end
     local ok,result=false,nil
     if type(dispatch_action)=="function" then
@@ -400,23 +430,29 @@ local function native(code,v)
     end
 end
 
-local function transfer(on)
-    if assigned and not on then disarm() end
-    if assigned==on then return end
-    assigned=on
-    priority:set(on and 1 or 0)
-    trace("ESM priority="..tostring(on).." source=TDC_assignedDisplay")
+local function transfer(on,right)
+    right=right==true
+    if assigned==on and rightAssigned==right then return end
+    if assigned then disarm() end
+    assigned,rightAssigned=on,right
+    priority:set(on and not right and 1 or 0)
+    trace("TDC owner="..(right and "HSD" or on and "ESM" or "native").." source=TDC_assignedDisplay")
     for code,a in pairs(axes) do
-        if a.localInput~=on then
-            if on then
-                if a.v~=0 then native(code,0) end
-                a.armed=math.abs(a.v)<0.18
-            elseif a.v~=0 then
-                native(code,a.v)
-            end
-            a.localInput=on
-        end
+        if on then
+            if not a.localInput and a.v~=0 then native(code,0) end
+            a.armed=math.abs(a.v)<0.18
+        elseif a.v~=0 then native(code,a.v) end
+        a.localInput=on
     end
+end
+
+local function closeRight(reason)
+    rightOpen=false
+    rightPage:set(0)
+    if rightAssigned then transfer(false) end
+    resetPlot()
+    refresh=true
+    trace("HSD exit reason="..reason.." restore=RDR")
 end
 
 local function leave(reason)
@@ -425,15 +461,26 @@ local function leave(reason)
     emit:set(0)
     page:set(0)
     open=false
-    transfer(false)
+    if not rightAssigned then transfer(false) end
     trace("ESM exit reason="..reason.." restore=SA")
 end
 
 local function observe(onSA,selected)
-    if not open then return end
-    transfer(onSA==true and selected==true)
-    misses=onSA and 0 or misses+1
-    if misses>=2 then leave("host_lost") end
+    local radar,rSelected
+    if rightOpen then
+        local state
+        state,radar,rSelected=inspect("RMDI")
+        rightMisses=radar and 0 or rightMisses+1
+        if rightMisses>=2 then closeRight("host_lost "..state) end
+    end
+    if open then
+        misses=onSA and 0 or misses+1
+        if misses>=2 then leave("host_lost") end
+    end
+    local left=open and onSA==true and selected==true
+    local right=rightOpen and radar==true and rSelected==true
+    transfer(left~=right,right and not left)
+    return radar
 end
 
 local function switch(toEmit)
@@ -591,59 +638,64 @@ local function mapPress(pb)
     trace("HSD command="..action.." id="..tostring(pick).." sent="..tostring(ok and sent~=nil))
 end
 local function toggleMap()
-    disarm()
-    if emit:get()==3 then emit:set(0)
-    else
-        resetPlot()
-        plot.x,plot.y=0,0
-        slew(0,0)
-        emit:set(3)
-    end
+    if rightOpen then closeRight("left PB6"); return end
+    local state,radar=inspect("RMDI")
+    if not radar then trace("HSD blocked: select right RDR ATTK main, host="..state); return end
+    resetPlot()
+    plot.x,plot.y=0,0
+    slew(0,0)
+    rightOpen,rightMisses=true,0
+    rightPage:set(1)
     refresh=true
-    trace("format="..(emit:get()==3 and "HSD" or "ESM"))
+    trace("HSD enter left PB6 right host="..state.." slew=900/s")
+    local _,onSA,selected=inspect("LMDI")
+    observe(onSA,selected)
 end
 local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
-    if not active or (not open and pb~=4) then return false end
+    local rp=code>=3401 and code<=3420 and code-3400
+    if not active or (rp and not rightOpen) or (pb and not open and pb~=4) then return false end
+    if not open and not rightOpen and not pb then return false end
     local state,onSA,selected,entry=inspect("LMDI")
-    if not open then
+    if not open and pb==4 then
         trace("ESM PB4 host="..state.." entry="..tostring(entry))
         if not entry then return false end
         open,misses=true,0
         sync()
         page:set(1)
-        transfer(selected==true)
+        observe(onSA,selected)
         trace("ESM enter PB4 live="..tostring(value).." field="..field)
         return true
     end
+    local radar=observe(onSA,selected)
+    if rp then
+        if not radar then return false end
+        if rp==6 or rp==18 then closeRight("PB"..rp) else mapPress(rp) end
+        return true
+    end
+    if pb and not onSA then return false end
     if pb==18 then leave("PB18"); return true end
-    observe(onSA,selected)
     if pb then
-        if open and onSA and pb==6 then toggleMap()
-        elseif open and onSA and pb==16 then switch(emit:get()~=1)
-        elseif open and onSA and pb==15 then slots()
-        elseif open and onSA and emit:get()==3 then mapPress(pb)
-        elseif open and onSA and emit:get()==2 then
+        if pb==6 then toggleMap()
+        elseif pb==16 then switch(emit:get()~=1)
+        elseif pb==15 then slots()
+        elseif emit:get()==2 then
             if setupButtons[pb] then setupPress(setupButtons[pb],"PB"..pb) end
-        elseif open and onSA and emit:get()==1 then
+        elseif emit:get()==1 then
             filterCursor:set(0)
             if pb>=2 and pb<=4 then inspectRow(5-pb,"PB"..pb)
             elseif pb==7 or pb==9 then scroll(pb==7 and -3 or 3)
             elseif pb==20 or pb==19 then choose(38-pb,"PB"..pb)
             elseif pb==17 then refresh=true end
-        elseif open and onSA and fields[pb] then choose(fields[pb],"PB"..pb)
+        elseif fields[pb] then choose(fields[pb],"PB"..pb)
         else trace("ESM blocked PB"..pb.." host="..state) end
         return true
     end
-    if not onSA and open and code~=3109 then
-        trace("ESM blocked HOTAS missing host="..state)
-        return true
-    end
     if not assigned then return false end
-    if emit:get()==3 and code>=3102 and code<=3106 then
+    if rightAssigned and code>=3102 and code<=3106 then
         if code==3106 then mapPress()
-        else slew(code==3102 and -32 or code==3103 and 32 or 0,code==3104 and 32 or code==3105 and -32 or 0) end
+        else slew(code==3102 and -48 or code==3103 and 48 or 0,code==3104 and 48 or code==3105 and -48 or 0) end
     elseif code==3102 then move(-1,0,"left")
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
@@ -656,7 +708,7 @@ local function press(code)
         -- Preserve the shared nose-wheel steering button on the ground.
         local ok,wow=pcall(function() return get_base_data():getWOW_LeftMainLandingGear() end)
         if not ok or wow~=0 then return false end
-        leave("undesignate")
+        if rightAssigned then closeRight("undesignate") else leave("undesignate") end
     else return false end
     return true
 end
@@ -666,19 +718,19 @@ local function axis(code,v)
     if not a then
         a={armed=true,localInput=assigned,v=0}
         axes[code]=a
-        trace("axis first code="..code.." ESM="..tostring(assigned))
+        trace("axis first code="..code.." local="..tostring(assigned))
     end
     local edge=math.abs(v)>=0.35 and math.abs(a.v)<0.35
-    if edge and open then
+    if edge and (open or rightOpen) then
         local _,onSA,selected=inspect("LMDI")
         observe(onSA,selected)
     end
     if edge or (math.abs(v)<0.18 and math.abs(a.v)>=0.18) then
-        trace("axis code="..code.." value="..string.format("%.2f",v).." ESM="..tostring(assigned))
+        trace("axis code="..code.." value="..string.format("%.2f",v).." local="..tostring(assigned))
     end
     a.v=v
     if not assigned then native(code,v); return end
-    if emit:get()==3 then a.armed=a.armed or math.abs(v)<0.18; return end
+    if rightAssigned then a.armed=a.armed or math.abs(v)<0.18; return end
     if math.abs(v)<0.18 then
         a.armed=true
     elseif a.armed and math.abs(v)>=0.35 then
@@ -691,12 +743,12 @@ end
 -- Keep each press paired with its release across display and priority changes.
 function SetCommand(code,v)
     if code==3107 or code==3108 then axis(code,v); return end
-    local mouse=code>=3301 and code<=3320
+    local mouse=(code>=3301 and code<=3320) or (code>=3501 and code<=3520)
     if mouse then code=code-100 end
-    if not originals[code] and (code<3201 or code>3220) then return end
+    if not originals[code] and (code<3201 or code>3220) and (code<3401 or code>3420) then return end
     if v>0 then
         if owners[code] then return end
-        owners[code]=press(code) and "ESM" or "native"
+        owners[code]=press(code) and ((code>=3401 or (code<3201 and rightAssigned)) and "HSD" or "ESM") or "native"
         local source=mouse and "mouse" or (code>=3201 and "binding" or "HOTAS")
         trace("down code="..code.." owner="..owners[code].." source="..source)
         if owners[code]=="native" then native(code,v) end
@@ -720,25 +772,25 @@ function update()
         if args ~= lastArgs then trace("animation " .. args) end
         lastArgs = args
     end
-    if not open and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
+    if not open and not rightOpen and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
     local left, onSA, hasPriority = inspect("LMDI")
     observe(onSA,hasPriority)
-    if open and assigned and emit:get()==3 then
+    if rightAssigned then
         local function rate(code)
             local a=axes[code]
             if not a or not a.armed or math.abs(a.v)<0.12 then return 0 end
-            return 45*a.v*math.abs(a.v)
+            return 90*a.v*(0.25+0.75*math.abs(a.v))
         end
         slew(rate(3107),-rate(3108))
     end
-    if open and ticks%2~=0 then return end
+    if (open or rightOpen) and ticks%2~=0 then return end
     local markers = "LMDI=" .. left
-    if onSA or watching then
+    if onSA or watching or rightOpen then
         markers = markers .. " RMDI=" .. inspect("RMDI") .. " AMPCD=" .. inspect("AMPCD") ..
                   " HUD=" .. inspect("HUD")
     end
-    if open and ticks%100==0 then
-        trace("ESM heartbeat field="..field.." priority="..tostring(assigned).." live="..value..
+    if (open or rightOpen) and ticks%100==0 then
+        trace("ESM heartbeat field="..field.." priority="..tostring(assigned).." live="..value.." rightOpen="..tostring(rightOpen).." rightPriority="..tostring(rightAssigned)..
             " emit="..emit:get().." count="..#rows.." position="..position.." selected="..selected)
     end
     if previous ~= markers or ticks % 150 == 0 then trace("markers " .. markers) end
@@ -749,9 +801,10 @@ function release()
     for code,owner in pairs(owners) do if owner=="native" then native(code,0) end end
     for code,a in pairs(axes) do if not a.localInput and a.v~=0 then native(code,0) end end
     owners,axes={},{}
+    if rightOpen then closeRight("release") end
     if open then leave("release") end
     close()
     active = false
     enabled:set(0)
-    trace("release revision=17")
+    trace("release revision=18")
 end

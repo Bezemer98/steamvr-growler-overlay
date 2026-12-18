@@ -565,13 +565,16 @@ def mfd_hsd_frames():
                 receive=function()local v=reply; reply=nil; return v end}
         end}
         package.loaded.socket=socket
-        params={LMDI_INDICATOR_INDEX=1}
+        params={LMDI_INDICATOR_INDEX=1,RMDI_INDICATOR_INDEX=2}
         function get_param_handle(name)
             return {get=function()return params[name] end,set=function(_,v)params[name]=v end}
         end
         function make_default_activity() end
         function get_aircraft_type()return "EA-18G" end
-        function list_indication()return "GRW_HSD_READY GRW_HSD_PRIORITY GRW_ESM_ENTRY" end
+        function list_indication(id)
+            if id==2 then return "GRW_R_READY GRW_R_PRIORITY GRW_MAP_HEADER" end
+            return "GRW_HSD_READY GRW_ESM_ENTRY"
+        end
         function tap(n) SetCommand(n,1); SetCommand(n,0) end
         targets={{name="a",displayName="Big Bird",track={id="T08",quality=1,state="FRESH",
             bearing={deg=312,northM=0,eastM=0}}},
@@ -657,7 +660,8 @@ def render_mfd_probe(output):
         end
     """)
     page = (Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text()
-    image = QImage(1560, 1260, QImage.Format_RGB32)
+    radar = (Path(__file__).resolve().parents[1]/'dcs/mfd/radar.lua').read_text()
+    image = QImage(1048, 1834, QImage.Format_RGB32)
     image.fill(QColor('#111c25'))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
@@ -670,12 +674,13 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   ESM > EMIT > ASSIGN > HSD   /   REV 17',780,34,25,'#eef6fa')
+    label('EA-18G   /   LEFT SA   +   RIGHT RDR ATTK   /   REV 18',524,34,25,'#eef6fa')
     frames = mfd_hsd_frames()
-    for i, title in enumerate(['01   ESM  /  PB16 EMIT', '02   EMIT  /  PB15 ASGN', '03   ESM  /  ASSIGN',
-                               '04   HSD  /  NORTH UP', '05   HSD  /  DCNTR', '06   HSD  /  EXPAND']):
-        cx = 268+512*(i%3)
-        cy = 360+574*(i//3)
+    for display, title in enumerate(['ESM  /  SETUP', 'HSD  /  NORTH UP', 'EMIT  /  INSPECT',
+                                     'HSD  /  DCNTR', 'ESM  /  ASSIGN', 'HSD  /  EXPAND']):
+        i = (0,3,1,4,2,5)[display]
+        cx = 268+512*(display%2)
+        cy = 360+574*(display//2)
         label(title,cx,cy-277,21,'#cff3e1')
         painter.fillRect(cx-250,cy-248,500,500,QColor('#030b08'))
 
@@ -695,18 +700,20 @@ def render_mfd_probe(output):
             x,y = cx+u*.48,cy-v*.48
             painter.drawLine(QPointF(x,y),QPointF(x-math.sin(math.radians(rotation))*length*.48,y-math.cos(math.radians(rotation))*length*.48))
 
-        box(448,455,18,18,True)
+        if i in (3,1,2):
+            box(448,455,18,18,True)
         text_at('1248',2,-481,24)
         g = lua.globals()
         g.textAt, g.boxAt, g.lineAt = text_at, box, line
-        g.priority = True
+        g.priority = i in (3,1,2)
+        g.MDG_init_specifics = "MDI_right_specifics.lua" if i>=3 else "MDI_left_specifics.lua"
         g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=False)
-        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=1,
+        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_R_MAP_OPEN=1, GRW_EW_STATUS=6 if i==0 else 7, GRW_ESM_OPEN=1,
                              GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=3, GRW_ESM_FEEDBACK=4 if i==2 else 0,
                              GRW_ESM_GOAL=5, GRW_ESM_CURSOR=5, GRW_EMIT_OPEN=i,
-                             GRW_EMIT_ROW=3, GRW_EMIT_SELECTED=2, GRW_EMIT_LINE0='SEL  CLAM SHELL  T11',
+                             GRW_EMIT_ROW=3, GRW_EMIT_SELECTED=2, GRW_EMIT_LINE0='SEL  CLAM SHELL  T15' if i==0 else 'SEL  CLAM SHELL  T11',
                              GRW_EMIT_LINE1='BIG BIRD', GRW_EMIT_LINE2='T08 Q2  013  ---',
-                             GRW_EMIT_LINE3='CLAM SHELL', GRW_EMIT_LINE4='T11 Q4  047  42.6',
+                             GRW_EMIT_LINE3='CLAM SHELL', GRW_EMIT_LINE4='T11 Q4  047  42.4',
                              GRW_EMIT_LINE5='FLAP LID', GRW_EMIT_LINE6='T12 Q3  056  37.2',
                              GRW_EMIT_LINE7='1 / 3    9 CONTACTS', GRW_SETUP_CURSOR=1, GRW_FILTER_CURSOR=0,
                              GRW_EMIT_LINE8='T11',GRW_EMIT_LINE9='T12',GRW_EMIT_LINE10='T11',
@@ -716,9 +723,9 @@ def render_mfd_probe(output):
         g.offsets=lua.table()
         if i>=3:
             g.params=lua.table_from(next(frames))
-        lua.execute(page)
+        lua.execute(radar if i>=3 else page)
     label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
-          780,1224,17,'#9bbed0')
+          524,1798,15,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
 

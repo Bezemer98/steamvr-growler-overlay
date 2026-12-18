@@ -112,7 +112,7 @@ function Invoke-MfdSetup {
         Write-Host "DCS client: $DcsRoot"
         $extra = @('--dcs-root', $DcsRoot)
     }
-    Write-Host 'Revision 17 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
+    Write-Host 'Revision 18 includes the client Scripts\Input\Loader.lua hook. Keep the backup for removal.'
     if ($Mode -eq 'install') {
         Write-Host 'Matching VPC layout only. Unassigned buttons 19, 13 and X/Y can control native HOTAS across all EA-18G pages.'
     }

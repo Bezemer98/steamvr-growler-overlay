@@ -1,8 +1,10 @@
-# EA-18G · fullscreen HSD, ESM and EMIT · revision 17
+# EA-18G · dual DDI HOTAS test · revision 18
 
-Open **left TAC → SA (PB13) → ESM (PB4)**. Press **PB6 HSD** (top left) to open the tactical plot from ESM, EMIT or ASSIGN. PB16 at bottom right switches between EMIT and your last ESM view. PB15 opens ESM ASSIGN from either page or returns to ESM MAIN. PB18 returns to SA.
+Select **RDR ATTK main on the right** and **TAC → SA (PB13) → ESM (PB4) on the left**. Press **left PB6 R HSD** to open HSD on the right. The boxed label confirms the request. Both A/A and A/G radar main pages are supported hosts. DATA, backup and other formats do not provide the HSD entry marker.
 
-**This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and right display retain their stock functions.
+Use **SCS Right** for continuous HSD slew and inspection. Use **SCS Left** for ESM, EMIT and ASSIGN. Left PB16 switches EMIT and the last ESM view. Left PB15 switches ASSIGN and ESM MAIN. Right PB6 or PB18 restores radar. Left PB18 restores SA independently.
+
+**This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and radar outside HSD retain their stock functions.
 
 ![Generated preview of ESM setup, EMIT inspection, ESM assignments and three HSD views](../screenshots/mfd/mfd-test.png)
 
@@ -11,21 +13,19 @@ The preview renders the actual page Lua with simulated priority. HSD frames use 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 16 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–15. For JAM revision 7 use its own uninstaller.
-3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
-4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
+2. Run **uninstall-mfd.bat** first if revision 17 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–16. For JAM revision 7 use its own uninstaller.
+3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r18`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
+4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and both MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
-## Revision 17 HSD flight check
+## Revision 18 flight check
 
-First reproduce the 25 NM north-up view with MIN declutter. Check for ownship, compass letters and both track crosses before assigning TDC priority. The preview uses a synthetic close pair for this scenario. The IDs can shift above or below their plotted crosses to avoid overlapping. After SCS Left, try TDC selection on both the cross and the ID. Zoom and switch to heading-up, then leave HSD open for at least 30 seconds to check the periodic log.
-
-1. Use a Growler test flight with tracked emitters and the existing native client and relay. Start with the panel hidden. Open left TAC → SA → ESM → HSD. WAIT should clear on the first usable map snapshot. Compare the range, rings, ownship, tracks and heading against the native HSD.
-2. Press SCS Left and slew the yellow cursor continuously. Depress TDC over a contact. The box and detail line should follow the inspected emitter. Try PB2 and PB12 without priority. Transfer SCS right while slewing and check for stuck cursor input.
-3. Press PB16 to verify SEL on EMIT, then PB15 to inspect the same ID on ASSIGN. Choose a tracked emitter that passes the EMIT range and type filters. HSD inspection alone does not assign a focus slot, toggle TX, change a pod or export a waypoint. A plot-only or filtered contact may have no corresponding EMIT selection.
+1. In a connected Growler mission, hide the panel. Verify the right radar buttons work before entering HSD. Open the two pages as above. Check that the radar video, cursor and native labels disappear while the HSD is open. Compare ownship and contacts at 25 NM, N UP and MIN against the panel.
+2. Press SCS Right. Confirm the priority diamond, EW + and yellow bars move together. Inspect a track with TDC depress. Verify the left SEL field follows. Transfer left while slewing, center the control and try again. Only one cursor should respond. Transfer to another native format and check its controls. Repeat with the bezel and mouse. Keep HSD open for 30 seconds to capture heartbeats.
+3. On the left, press PB16 to verify SEL on EMIT, then PB15 to inspect the same ID on ASSIGN. Choose a tracked emitter that passes the EMIT range and type filters. HSD inspection alone does not assign a focus slot, toggle TX, change a pod or export a waypoint. A plot-only or filtered contact may have no corresponding EMIT selection.
 4. Check the views and buttons below using both mouse and hardware. Compare a bearing-only track with a located track. The B prefix indicates bearing only, > marks off-scale contacts, underlining shows active selection and a box indicates inspection. Range rings represent half and full scale. The detail line reports the inspected contact's name, track quality, grid bearing, range when known and TX or jamming state.
 5. Check that the plot clears when data is unavailable. Reopen after respawn. With a second pilot, compare FLIGHT scope and peer inspection. Check VR frame time with a busy plot and after returning to stock SA. Keep both logs and a short recording.
 
-| HSD buttons | Action |
+| Right HSD buttons | Action |
 |---|---|
 | PB3 / PB13 | Zoom in / out through 5, 10, 25, 50, 100 and 200 NM |
 | PB7 / PB8 | Fit selected contacts / toggle 4× expand on the inspected located emitter |
@@ -33,7 +33,9 @@ First reproduce the 25 NM north-up view with MIN declutter. Check for ownship, c
 | PB2 / PB12 | Inspect previous / next plotted contact |
 | PB20 / PB4 | Cycle FLIGHT, GLOBAL and OFF / cycle peer info |
 | PB19 / PB17 | Toggle native ESM guide / refresh |
-| PB6 / PB15 / PB16 / PB18 | ESM main / ASSIGN / EMIT / stock SA |
+| PB6 or PB18 | Return to RDR ATTK. Left PB6 can also close HSD. |
+
+The Hornet guide SA examples on pages 629–634 informed the larger compass and peripheral labels. The centered ring diameter increases by 39%. Full horizontal deflection moves 90 display units per 100 ms, about 0.9 seconds edge to edge. Compare with native SA on the same axis settings. This is a trial rate because the guide gives no numeric speed.
 
 The cockpit uses the native HSD projection and shared display settings. Terrain imagery, map appearance controls and the full panel legends stay in the native window. The DDI uses monochrome strokes and bounded drawing pools. Dense plots can omit lower priority lines and labels. Test the DCS parameter scale, rotation, symbol overlap and performance in flight.
 
@@ -86,14 +88,14 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 
 | Log marker | What to check |
 | --- | --- |
-| `loader r12`, `left_PBs=20`, `routed_hotas`, `bypass` | Check the keys and axes groups separately. Counts include unbound rows. SCS stays native. |
-| `clickable r12`, `source=mouse`, `source=binding` | The cockpit click path requires the EA-18G identity in clickabledata. If it reports stock, use the physical MFD for testing. Mouse clicks may still perform native actions. |
+| `loader r18`, `left_PBs=20`, `right_PBs=20`, `routed_hotas`, `bypass` | Check the keys and axes groups separately. Counts include unbound rows. SCS stays native. |
+| `clickable r18`, `source=mouse`, `source=binding` | The cockpit click path requires the EA-18G identity in clickabledata. If it reports stock, use the physical MFD for testing. Mouse clicks may still perform native actions. |
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
-| `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
+| `TDC owner=`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `page.load revision=17`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The LMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
+| `page.load revision=18`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
 | `HSD feed`, `HSD scene`, `HSD display`, `HSD command`, `HSD inspect` | Compare contact and stroke counts with what is drawn. Check that the feed releases on exit. |
-| `EW panel r16`, `EW status=` | Check device.load revision=17. The unchanged native bridge reports r16. Loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r16`, `EW status=` | Check device.load revision=18. The unchanged native bridge reports r16. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
 | `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF. Goal codes 4 and 5 mean Q3 and Q4. |
 
@@ -101,9 +103,9 @@ Look for `ESM setup=` followed by focus IDs, TDOA IDs, plan, sector, sharing, fi
 
 ## Scope and input routing
 
-The installer patches seven CJS files plus the shared client loader, adds a cockpit device and attaches to the existing native panel hook when present. Keep the installed Lua files and backup private. Remove before updating DCS, CJS or the native panel. Multiplayer integrity checks, physical inputs and VR behavior need live verification.
+The installer patches the CJS files for SA, both bezels, EA-18G input, device registration and nine radar subsets plus the shared client loader, adds a cockpit device and attaches to the existing native panel hook when present. Keep the installed Lua files and backup private. Remove before updating DCS, CJS or the native panel. Multiplayer integrity checks, physical inputs and VR behavior need live verification.
 
-The marked EA-18G profile temporarily routes left PBs, TDC and Undesignate through Lua after DCS resolves the profile. Original bindings, filters and modifiers remain in the profile. CJS receives the original input outside ESM. The previous fallback for a unique LEFT VPC Throttle MT-50CM3 with Forward 20, Aft 18, Right 17 and SCS depress 16 is retained. It can supply unassigned Left 19, TDC depress 13 and X/Y slew with Y inverted and a 3% dead zone. Existing controller bindings, reserved inputs, ambiguous layouts and unsupported checks block the corresponding additions. Saved Games input profiles stay untouched.
+The marked EA-18G profile temporarily routes both DDIs’ PBs, TDC and Undesignate through Lua after DCS resolves the profile. Original bindings, filters and modifiers remain in the profile. CJS receives the original input outside the relevant custom format. The previous fallback for a unique LEFT VPC Throttle MT-50CM3 with Forward 20, Aft 18, Right 17 and SCS depress 16 is retained. It can supply unassigned Left 19, TDC depress 13 and X/Y slew with Y inverted and a 3% dead zone. Existing controller bindings, reserved inputs, ambiguous layouts and unsupported checks block the corresponding additions. Saved Games input profiles stay untouched.
 
 ## Rollback
 
