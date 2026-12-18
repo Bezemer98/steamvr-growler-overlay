@@ -1,24 +1,44 @@
-# EA-18G · fullscreen ESM and EMIT · revision 14
+# EA-18G · fullscreen ESM and EMIT · revision 15
 
-Open **left TAC → SA (PB13) → ESM (PB4)**. PB4 is the second button down the left edge. PB16 at bottom right switches between ESM and EMIT. PB18 at bottom center returns either format to SA.
+Open **left TAC → SA (PB13) → ESM (PB4)**. PB4 is the second button down the left edge. PB16 at bottom right switches between EMIT and your last ESM view. PB15 opens ESM ASSIGN from either page or returns to ESM MAIN. PB18 returns to SA.
 
 **This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and right display retain their stock functions.
 
-![Generated preview of SA entry, ESM setup and EMIT inspection](../screenshots/mfd/mfd-test.png)
+![Generated preview of ESM setup, EMIT inspection and ESM assignments](../screenshots/mfd/mfd-test.png)
 
 The preview renders the actual ESM Lua against a simplified background with simulated priority. Check the real display for clipping, extra SA symbols, stuck inputs or double actions.
 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 13 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–12. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 14 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–13. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r12`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and left MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
+
+## Revision 15 flight check
+
+1. Use a test mission with two tracked emitters and the existing Growler panel and relay. Choose FOCUS and Q4 on ESM MAIN. Changing a focus slot leaves the collection mode alone.
+2. Open EMIT with PB16. Use PB4, PB3 or PB2 to inspect an emitter. Wait for SEL to show a track ID. A bearing without a track ID cannot be assigned.
+3. Press **PB15 ASGN → PB7 F1**. Confirm the same ID under FOCUS 1 and in native ESM Setup. PB16 returns to EMIT. Select a different track and repeat with **PB15 → PB8 F2**. Change one slot from the panel and check that the MFD follows. Repeat with the panel hidden.
+4. For HOTAS only, use SCS Left, slew right past FOCUS or SYNC, slew vertically and depress TDC on the contact. Slew left to return to ESM. From MAIN slew down past the lower row to ASSIGN. Slew to the desired cell and depress TDC. Center between movements. Slewing above the top row returns to MAIN, and right past the last column goes to EMIT.
+5. Check duplicate prevention, changing an occupied slot, a disappearing contact and a contact outside the first four native choices. Confirm CLR clears only the intended slot. Transfer priority during a selection and verify other displays retain native input. Repeat after changing slots in DCS. Test pilot isolation and TDOA with two clients.
+
+| ESM ASSIGN button | Function |
+| --- | --- |
+| PB7 / PB8 | Assign SEL to focus slot 1 / 2. Selecting a different track replaces the old one. |
+| PB3 / PB13 | Assign SEL to TDOA slot 1 / 2. Requires FLIGHT sharing and a fresh observation. |
+| PB9 CLR | Arm release for six seconds, then press the desired focus or TDOA slot. Press CLR again to cancel. |
+| PB10 WATCH | Toggle the selected emitter family in the custom watchlist. Applies CUSTOM and shows the count out of eight. |
+| PB20 TYPE | Cycle ALL, EWR, SAM, SHORAD, SEA, OTHER and CUSTOM collection plans. |
+| PB19 SECT | Cycle ALL, FORWARD and SELECTED. SELECTED uses the configured heading. |
+| PB17 SHR | Enable FLIGHT sharing. Switching OFF clears TDOA jobs and requires a second press within four seconds. |
+
+Wait for confirmed slot IDs before the next change. The bridge looks through the native four-track choice pages when necessary. This can change the panel dropdown page and close the Events data feed. Reopen Events to resume it. A timeout does not retry the command. Verify current state before trying again. This revision covers ESM Setup and EMIT. Status, job management, Events and Options remain on the existing panel.
 
 ## EMIT flight check
 
 1. Set a collection mode and objective in ESM. Wait for confirmation. Press PB16 or slew right from FOCUS or SYNC with left priority. Center between deflections.
-2. On EMIT, check three contacts per page against the native EMITTERS list with filter ALL and maximum range. The MFD uses the first 100 supplied contacts independent of panel filters. Each row shows name, track ID, quality, bearing and estimated NM. Missing estimates show dashes.
+2. On EMIT, check three contacts per page against the native EMITTERS list with filter ALL and maximum range. The MFD shares the native category and range filters on the first 100 supplied contacts. PB20 cycles category and PB19 cycles 100, 80, 60, 40 and 20 NM. Slew up above the first contact to select the filter controls, left/right to switch, depress to cycle, then slew down to return. Each row shows name, track ID, quality, bearing and estimated NM. Missing estimates show dashes.
 3. Slew up/down across rows and page boundaries. Right advances three contacts. PB7 and PB9 step back and forward by three. TDC depress or PB4 / PB3 / PB2 inspects the top / middle / bottom row. The yellow bars indicate the cursor. The box and SEL header show the panel's inspected emitter. Try another contact from the native panel too.
 4. Slew left or press PB16 to return to ESM. Check the same SEL header, mode and objective. Return to EMIT and verify the cursor and selection separately. Repeat with the panel hidden. Watch for blank dynamic lines or overlap on the actual DDI.
 5. Check list changes, priority transfer and PB18 exit. When a contact disappears its box should clear, never jump to another emitter. In a two-client test verify each pilot sees their own inspection. Inspection does not assign a focus slot, change a pod, toggle TX or export a waypoint.
@@ -49,9 +69,11 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `ESM priority`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `EW panel r14`, `EW status=` | Check device.load revision=14. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r15`, `EW status=` | Check device.load revision=15. The loader and clickable routes remain r12. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
-| `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link. Goal codes 4 and 5 mean Q3 and Q4. |
+| `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF. Goal codes 4 and 5 mean Q3 and Q4. |
+
+Look for `ESM setup=` followed by focus IDs, TDOA IDs, plan, sector, sharing, filter, range and watch count. Compare `ESM bridge esm_focus1=` or `esm_focus2=` with the confirmed track IDs. Save the same flight's log and a screenshot of each format.
 
 ## Scope and input routing
 

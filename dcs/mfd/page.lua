@@ -33,13 +33,47 @@ local soi=gate("GRW_SETUP_PRIORITY",priority,"GRW_EMIT_OPEN",0)
 local emit=gate("GRW_EMIT",host,"GRW_EMIT_OPEN",1)
 local focus=gate("GRW_EMIT_PRIORITY",priority,"GRW_EMIT_OPEN",1)
 local large=STROKE_FNT_DFLT_150
-local function dynamic(index,y,parent)
-    addStrokeTextParam("GRW_EMIT_TEXT"..index,nil,STROKE_FNT_DFLT_120,"CenterCenter",{0,y},parent,
+local function dynamic(index,y,parent,x)
+    addStrokeTextParam("GRW_EMIT_TEXT"..index,nil,STROKE_FNT_DFLT_120,"CenterCenter",{x or 0,y},parent,
         {{"text_using_parameter",0,0}},{"GRW_EMIT_LINE"..index},{"%s"})
 end
 dynamic(0,339,host)
 text("EMIT_TAB","EMIT",PB_positions[16][1],-478,page)
 text("SETUP_TAB","ESM",PB_positions[16][1],-478,emit)
+local slots=gate("GRW_SLOTS",host,"GRW_EMIT_OPEN",2)
+local activeSlots=gate("GRW_SLOTS_SOI",priority,"GRW_EMIT_OPEN",2)
+text("SLOTS_TITLE","ESM  /  ASSIGN",0,386,slots,large)
+text("SLOTS_OPEN","ASGN",444,-343,page)
+text("SLOTS_DIRECT","ASGN",444,-343,emit)
+text("SLOTS_BACK","MAIN",444,-343,slots)
+text("SLOTS_EMIT","EMIT",PB_positions[16][1],-478,slots)
+text("SLOTS_HINT","SCS LEFT FOR TDC",0,-271,gate("GRW_SLOTS_NEED",slots,"GRW_ESM_PRIORITY",0))
+text("SLOTS_HELP","UP MAIN   RIGHT EMIT",0,-271,activeSlots)
+local controls={
+    {"FOCUS 1",8,7,"F1"},{"FOCUS 2",9,8,"F2"},{"RELEASE",18,9,"CLR"},
+    {"TDOA 1",10,3,"T1"},{"WATCH",17,10,"WATCH"},{"TDOA 2",11,13,"T2"},
+    {"THREAT",12,20,"TYPE"},{"SECTOR",13,19,"SECT"},{"SHARE",14,17,"SHR"}
+}
+for i,f in ipairs(controls) do
+    local x,y=((i-1)%3-1)*269,170-math.floor((i-1)/3)*168
+    local pb=f[3]
+    local px,py
+    if pb==3 then px,py=-448,-27 elseif pb==13 then px,py=448,-27
+    else px,py=PB_positions[pb][1],pb<=10 and 478 or -478 end
+    text("SLOT_PB"..pb,f[4],px,py,slots)
+    text("SLOT_NAME"..i,f[1],x,y+26,slots)
+    dynamic(f[2],y-24,slots,x)
+    box("SLOT_FRAME"..i,220,106,x,y,slots)
+    local hover=gate("GRW_SLOT_HOVER"..i,activeSlots,"GRW_SETUP_CURSOR",i)
+    for side=-1,1,2 do
+        addStrokeLine("GRW_SLOT_BAR"..i.."_"..side,78,{x+side*122,y-39},0,hover,{{"MPD_SA_SetYellowColor"}})
+    end
+end
+for i=1,2 do
+    local x=PB_positions[21-i][1]
+    dynamic(i+14,-478,emit,x)
+    box("FILTER"..i,145,44,x,-478,gate("GRW_FILTER_HOVER"..i,focus,"GRW_FILTER_CURSOR",i))
+end
 text("EMIT_TITLE","EMIT   /   INSPECT",0,386,emit,large)
 text("EMIT_PREV","PREV",PB_positions[7][1],478,emit)
 text("EMIT_NEXT","NEXT",PB_positions[9][1],478,emit)
@@ -60,7 +94,8 @@ end
 text("EMIT_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_EMIT_NO_SOI",emit,"GRW_ESM_PRIORITY",0))
 text("EMIT_HELP","TDC SELECT   LEFT ESM",0,-274,focus)
 text("ESM_TITLE","ESM   /   SETUP",0,386,page,large)
-for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK"}) do
+for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK","ENABLE FLIGHT","SELECT TRACK","DUPLICATE","OFF CLEARS TDOA  CONFIRM"}) do
+    text("SLOT_RESULT"..i,label,0,283,gate("GRW_SLOT_FEEDBACK_"..i,slots,"GRW_ESM_FEEDBACK",i-1))
     text("ESM_RESULT"..i,label,0,292,gate("GRW_ESM_FEEDBACK_"..i,page,"GRW_ESM_FEEDBACK",i-1))
 end
 text("ESM_COLLECTION","COLLECTION MODE",0,216,page)
@@ -102,4 +137,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=14 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=15 left=SA") end

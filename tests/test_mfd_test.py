@@ -110,7 +110,7 @@ class NativeDisplayTests(unittest.TestCase):
             function addPlaceholderParam(n,p,parent,c,h)
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
+                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 local v=assert(values[h[1]])
                 visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
@@ -127,7 +127,7 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,255 do
+                for i=0,383 do
                     enabled=i%2==1
                     priority=i%4>=2
                     position=i%8>=4
@@ -142,6 +142,9 @@ class NativeDisplayTests(unittest.TestCase):
                     assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position and full==0))
                     local setup=left and full==1 and emit==0
                     local list=left and full==1 and emit==1
+                    local slots=left and full==1 and emit==2
+                    assert((not not visible.GRW_SLOTS_TITLE)==slots)
+                    assert((not not visible.GRW_SLOT_BAR1_1)==(slots and priority))
                     assert((not not visible.GRW_EMIT_TITLE)==list)
                     assert((not not visible.GRW_EMIT_BOX1)==list)
                     assert((not not visible.GRW_EMIT_BAR2_1)==(list and priority))
@@ -269,7 +272,7 @@ class NativeDisplayTests(unittest.TestCase):
             if aircraft=='EA-18G':
                 self.lua.execute('assert(elements.pnt_57.action[1]==3304 and elements.pnt_72.stop_action[1]==3318)')
 
-    def test_confirmed_esm_sync_and_stale_cleanup(self):
+    def setup_bridge(self):
         self.lua.execute("""
             now=1800000000; base=""; ready=true; running=true; lastReply=now
             state={esm={task="FOCUS",goal="Q4"},xmit=true,unit="EA-18G",commandContext="first",
@@ -308,6 +311,127 @@ class NativeDisplayTests(unittest.TestCase):
             for bad in (None, "55555 1", "11111 " + "a"*64, config + '"'):
                 with self.assertRaises(ValueError):
                     patch.configured(template, bad)
+
+    def setup_slots(self):
+        self.setup_bridge()
+        self.lua.execute("""
+            local e=state.esm
+            e.focusSlots={"NONE","NONE"}
+            e.tdoaSlots={{id="NONE"},{id="NONE"}}
+            e.sharing="FLIGHT"; e.plan="ALL"; e.sector="ALL"
+            e.options={{id="T11",family="T11"},{id="T12",family="T12"}}
+            e.watchIds={}; e.choicesPage=1; e.choicesTotal=2
+            state.transmitterFilters=true
+            targets={{name="a",track={id="T11"},category="EWR",rangeNm=90},
+                     {name="b",track={id="T12"},category="SAM",rangeNm=40}}
+            function pollStatus()
+                lastReply=now; lastAccepted=lastAccepted+1
+                advance(4); frame()
+            end
+            post_initialize()
+            indications[1]="GRW_HSD_READY GRW_ESM_ENTRY GRW_HSD_PRIORITY"
+            update(); hook.onSimulationFrame(); update()
+            tap(3204); tap(3216)
+            indications[1]="GRW_HSD_READY GRW_EMIT_TITLE GRW_HSD_PRIORITY"
+            tap(3106); frame()
+            assert(hsd.emitter=="a")
+            tap(3215)
+            indications[1]="GRW_HSD_READY GRW_SLOTS_TITLE GRW_HSD_PRIORITY"
+            assert(params.GRW_EMIT_OPEN==2)
+        """)
+
+    def test_focus_assign_transfer_release_and_reorder(self):
+        self.setup_slots()
+        self.lua.execute("""
+            tap(3106); frame()
+            assert(commands[1]=="esm_focus1=T11" and params.GRW_EMIT_LINE8=="NONE")
+            state.esm.focusSlots[1]="T11"; pollStatus()
+            assert(params.GRW_EMIT_LINE8=="T11" and params.GRW_ESM_FEEDBACK==4)
+            tap(3208); frame()
+            assert(#commands==1 and params.GRW_ESM_FEEDBACK==9)
+            tap(3216); tap(3203); frame()
+            tap(3102); assert(params.GRW_EMIT_OPEN==2)
+            tap(3308); targets[1],targets[2]=targets[2],targets[1]; frame()
+            assert(commands[2]=="esm_focus2=T12")
+            state.esm.focusSlots[2]="T12"; pollStatus()
+            assert(params.GRW_EMIT_LINE9=="T12")
+            tap(3209); tap(3207); frame()
+            assert(commands[3]=="esm_focus1=NONE")
+            state.esm.focusSlots[1]="NONE"; pollStatus()
+            assert(params.GRW_EMIT_LINE8=="NONE" and params.GRW_EMIT_LINE9=="T12")
+            tap(3215); tap(3105); tap(3105)
+            assert(params.GRW_EMIT_OPEN==2)
+        """)
+
+    def test_slot_lookup_requires_fresh_matching_track(self):
+        self.setup_slots()
+        self.lua.execute("""
+            local e=state.esm
+            e.options={}; e.choicesTotal=6
+            tap(3207); frame()
+            assert(commands[1]=="esm_page=2")
+            pollStatus(); assert(#commands==1)
+            e.choicesPage=2; e.options={{id="T11"}}; pollStatus()
+            assert(commands[2]=="esm_focus1=T11")
+            now=now+5.1; pollStatus(); pollStatus()
+            assert(#commands==2 and params.GRW_EMIT_LINE8=="NONE")
+            tap(3207); targets[1].track.id="T22"; frame()
+            assert(#commands==2)
+            pollStatus()
+            tap(3207); frame()
+            assert(commands[3]=="esm_page=1")
+            state.commandContext="new"; e.choicesPage=1; e.options={{id="T22"}}
+            pollStatus(); assert(#commands==3)
+            tap(3207); frame(); assert(#commands==3)
+        """)
+
+    def test_tdoa_second_slot_after_events_and_release(self):
+        self.setup_slots()
+        self.lua.execute("""
+            local e=state.esm
+            e.eventPage=2; e.options={}
+            tap(3213); frame()
+            assert(commands[1]=="esm_events=0")
+            e.eventPage=0; e.options={{id="T11"}}; pollStatus()
+            assert(commands[2]=="esm_tdoa2=T11")
+            e.tdoaSlots[2].id="T11"; pollStatus()
+            assert(params.GRW_EMIT_LINE11=="T11")
+            tap(3209); tap(3213); frame()
+            assert(commands[3]=="esm_tdoa2=NONE")
+            e.tdoaSlots[2].id="NONE"; pollStatus()
+            assert(params.GRW_EMIT_LINE11=="NONE")
+            tap(3209); tap(3216); tap(3216)
+            assert(params.GRW_EMIT_LINE18=="CLEAR")
+            tap(3217); now=now+5; pollStatus(); tap(3217)
+            assert(#commands==3 and params.GRW_ESM_FEEDBACK==10)
+        """)
+
+    def test_tdoa_sharing_and_filters(self):
+        self.setup_slots()
+        self.lua.execute("""
+            local e=state.esm
+            tap(3105); tap(3106); frame()
+            assert(commands[1]=="esm_tdoa1=T11")
+            e.tdoaSlots[1].id="T11"; pollStatus()
+            tap(3217); assert(params.GRW_ESM_FEEDBACK==10 and #commands==1)
+            tap(3217); frame(); assert(commands[2]=="esm_share=OFF")
+            e.sharing="OFF"; e.tdoaSlots[1].id="NONE"; pollStatus()
+            tap(3213); frame(); assert(params.GRW_ESM_FEEDBACK==7 and #commands==2)
+            tap(3220); frame(); assert(commands[3]=="esm_plan=EWR")
+            e.plan="EWR"; pollStatus()
+            tap(3219); frame(); assert(commands[4]=="esm_sector=FORWARD")
+            e.sector="FORWARD"; pollStatus()
+            tap(3210); frame(); assert(commands[5]=="esm_watch_set=T11")
+            e.watchIds={"T11"}; e.plan="CUSTOM"; pollStatus()
+            assert(params.GRW_EMIT_LINE17=="1 / 8")
+            tap(3216); tap(3104); tap(3106); frame()
+            assert(hsd.filter=="EWR" and params.GRW_EMIT_LINE3==" ")
+            tap(3219); frame()
+            assert(hsd.emitterRange==80 and params.GRW_EMIT_LINE7=="NO CONTACTS")
+        """)
+
+    def test_confirmed_esm_sync_and_stale_cleanup(self):
+        self.setup_bridge()
         self.lua.execute("""
             post_initialize()
             update(); hook.onSimulationFrame(); update()

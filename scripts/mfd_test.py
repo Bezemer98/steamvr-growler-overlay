@@ -18,6 +18,9 @@ DYNAMIC_HASH = "1aed81d3671b2cdbd7f134009beb84512eeb22b95c1e541d6d9efa8746a2d57c
 CLICK = SCRIPTS + "clickabledata.lua"
 R11_DEVICE = "c306d6a3d89218058a623ad19c4fbb0327e4bf6e235d8d1a80ce06f4d22b2831"
 R11_SA = "c636b0683d52af675a9c8f7e4916b6603650be92d8c8dd6a6fbaf863e9b73c9b"
+R14_SA = "36e839697cbc32d50ac007e52fcdc7e03589954f705df8304517c6943874fadf"
+R14_DEVICE = "d247fba273ca5598e642636f00ef8d105a930403b051f686fac223b45f882733"
+R14_ADAPTER = "77be41cf800c8aa58fdcc1bb008637311b5bb4fab74a1361fe500b30d6feda7a"
 R13_SA = "a5c6edc5a8c3c1896955e86618ee98e010c20473125f3818dc2a7cbd407bc324"
 R13_DEVICE = "72b0a0300961508a5bcddd2a82d2dca0549852ca6eeee1ff674f811e981c2a49"
 R13_ADAPTER = "e4da7fcf3f6c6bd6b9adf68b7a88bcf7b7fb9d5960ae08a9770bcacfa687fb9d"
@@ -336,16 +339,18 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             info = {"dcs": str(loader.parents[2]), "sha256": digest}
 
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
-        # Revision 14 keeps the r12 input loader, bindings and clickable routes.
+        # Revision 15 keeps the r12 input loader, bindings and clickable routes.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy else None
-        previous = {R12_SA: 12, R13_SA: 13}.get(installed_sa)
+        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14}.get(installed_sa)
         if prior_sa or previous:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
                 literal = configured(CONFIG, info.get("ew_config"))
                 old_device = old_device.replace(literal, CONFIG, 1)
             device_hash, sa_hash = (R10_DEVICE, R10_SA) if r10 else (R11_DEVICE, R11_SA)
-            if previous == 13:
+            if previous == 14:
+                device_hash, sa_hash = R14_DEVICE, R14_SA
+            elif previous == 13:
                 device_hash, sa_hash = R13_DEVICE, R13_SA
             elif previous == 12:
                 device_hash, sa_hash = R12_DEVICE, R12_SA
@@ -382,9 +387,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
             if not prior_sa and not previous:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = b"EW panel r14"
+            marker = b"EW panel r15"
             if prior_sa or previous:
-                marker = b"EW panel r13" if previous == 13 else b"EW panel r11"
+                marker = {13: b"EW panel r13", 14: b"EW panel r14"}.get(previous, b"EW panel r11")
             if r10:
                 marker = b"mfd10.link"
             if installed and restoring and marker not in current[PANEL]:
@@ -394,7 +399,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
                 elif prior_sa or previous:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
-                                                 R13_ADAPTER if previous == 13 else R11_ADAPTER)
+                                                 {13: R13_ADAPTER, 14: R14_ADAPTER}.get(previous, R11_ADAPTER))
                 else:
                     changes[PANEL] = configured(patch_panel(original[PANEL]), info["ew_config"])
                 files[PANEL] = panel

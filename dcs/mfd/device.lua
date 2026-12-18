@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=14 host=SA input=ESM period=0.1")
+trace("device.load revision=15 host=SA input=ESM period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -39,8 +39,40 @@ local emit=get_param_handle("GRW_EMIT_OPEN")
 local row=get_param_handle("GRW_EMIT_ROW")
 local selectedRow=get_param_handle("GRW_EMIT_SELECTED")
 local lines={}
-for i=0,7 do lines[i]=get_param_handle("GRW_EMIT_LINE"..i) end
+for i=0,18 do lines[i]=get_param_handle("GRW_EMIT_LINE"..i) end
 local rows,position,selected={},1,"0"
+local setupCursor=get_param_handle("GRW_SETUP_CURSOR")
+local filterCursor=get_param_handle("GRW_FILTER_CURSOR")
+local setupValues,returnPage,clearUntil,shareUntil={},0,0,0
+local function disarm()
+    if shareUntil>0 and feedback:get()==10 then message(0); untilTime=0 end
+    clearUntil,shareUntil=0,0
+    lines[18]:set("CLEAR")
+end
+local function setupUpdate(data)
+    local v={}
+    for part in data:gmatch("[^,]+") do
+        if not part:match("^[A-Z0-9%-]+$") or #part>9 then return false end
+        v[#v+1]=part
+    end
+    if #v~=10 then return false end
+    if table.concat(setupValues,",")~=data then
+        if #setupValues>0 then trace("ESM setup="..data) end
+        disarm()
+    end
+    setupValues=v
+    for i=1,8 do lines[7+i]:set(v[i]) end
+    lines[16]:set(v[9].." NM")
+    lines[17]:set(v[10].." / 8")
+    return true
+end
+local function resetSetup()
+    setupUpdate("-,-,-,-,-,-,-,-,-,0")
+    setupCursor:set(1)
+    filterCursor:set(0)
+    returnPage=0
+    disarm()
+end
 local function drawList()
     local first=position-(position-1)%3
     local picked="SEL  NONE"
@@ -80,6 +112,7 @@ local function close()
     udp,last,key,ticket,pending,untilTime,refresh=nil,nil,nil,0,nil,0,false
     display(0,0)
     listUpdate("0|")
+    resetSetup()
     feedback:set(6)
 end
 local function connect()
@@ -107,14 +140,16 @@ end
 local function poll()
     if not udp then return end
     local now=clock()
+    if (clearUntil>0 and now>clearUntil) or (shareUntil>0 and now>shareUntil) then disarm() end
     for _=1,4 do
         local packet=udp:receive(6144)
         if not packet then break end
-        local token,id,code,objective,proof,result,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-5]) (.+)$")
-        if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 then
+        local token,id,code,objective,proof,result,setup,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-9]) ([A-Z0-9,%-]+) (.+)$")
+        if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 and setupUpdate(setup) then
             last,ticket,result=now,tonumber(proof),tonumber(result)
             display(tonumber(code),tonumber(objective))
             listUpdate(list)
+            if pending and result==1 then pending.deadline=now+6 end
             if pending and result==0 then
                 -- An unacknowledged datagram may have been lost. Only poll.
                 result=1
@@ -122,7 +157,7 @@ local function poll()
                 trace("ESM response field="..pending.index.." result="..result)
                 pending=nil
             end
-            if result>=2 and result<=4 then untilTime=now+1.5 end
+            if (result>=2 and result<=4) or result>=7 then untilTime=now+1.5 end
             if result~=0 or now>=untilTime then message(result) end
             break
         end
@@ -136,6 +171,7 @@ local function poll()
         ticket,last,untilTime=0,nil,0
         display(0,0)
         listUpdate("0|")
+        resetSetup()
         message(6)
     end
     if refresh or ticks%4==1 then
@@ -202,7 +238,7 @@ local function inspect(name)
             if has("SC Box") then state = state .. "+step" end
             local selected=has("GRW_HSD_PRIORITY")
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") then
+            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") then
                 state=state.."+fullscreen"
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
@@ -247,6 +283,7 @@ local function native(code,v)
 end
 
 local function transfer(on)
+    if assigned and not on then disarm() end
     if assigned==on then return end
     assigned=on
     priority:set(on and 1 or 0)
@@ -265,6 +302,8 @@ local function transfer(on)
 end
 
 local function leave(reason)
+    disarm()
+    filterCursor:set(0)
     emit:set(0)
     page:set(0)
     open=false
@@ -280,9 +319,20 @@ local function observe(onSA,selected)
 end
 
 local function switch(toEmit)
-    emit:set(toEmit and 1 or 0)
+    disarm()
+    filterCursor:set(0)
+    if toEmit then returnPage=emit:get() end
+    emit:set(toEmit and 1 or returnPage)
     refresh=true
-    trace("format="..(toEmit and "EMIT" or "ESM").." field="..field.." position="..position)
+    trace("format="..(toEmit and "EMIT" or returnPage==2 and "SLOTS" or "ESM").." field="..field.." position="..position)
+end
+local function slots()
+    disarm()
+    filterCursor:set(0)
+    returnPage=emit:get()==2 and 0 or 2
+    emit:set(returnPage)
+    refresh=true
+    trace("format="..(returnPage==2 and "SLOTS" or "ESM"))
 end
 local function scroll(step)
     position=math.max(1,math.min(#rows,position+step))
@@ -303,10 +353,27 @@ local function inspectRow(i,source)
     trace("EMIT inspect source="..source.." id="..item.id.." sent="..tostring(ok and sent~=nil))
 end
 local function move(dx,dy,source)
-    if emit:get()==1 then
-        if dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
+    if emit:get()==2 then
+        local n=setupCursor:get()
+        if dy<0 and n<=3 then slots(); return end
+        if dx>0 and n%3==0 then switch(true); return end
+        local x=math.max(0,math.min(2,(n-1)%3+dx))
+        local y=math.max(0,math.min(2,math.floor((n-1)/3)+dy))
+        setupCursor:set(1+x+y*3)
+        trace("ESM slots slew field="..setupCursor:get())
         return
     end
+    if emit:get()==1 then
+        local f=filterCursor:get()
+        if f>0 then
+            if dy>0 then filterCursor:set(0)
+            elseif dx<0 and f==1 then switch(false)
+            else filterCursor:set(math.max(1,math.min(2,f+dx))) end
+        elseif dy<0 and position==1 then filterCursor:set(1)
+        elseif dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
+        return
+    end
+    if dy>0 and field>=4 then slots(); return end
     if dx>0 and field%3==0 then switch(true); return end
     local col=(field-1)%3
     local gridRow=math.floor((field-1)/3)
@@ -315,8 +382,7 @@ local function move(dx,dy,source)
     trace("ESM slew source="..source.." field="..field)
 end
 local function choose(index,source)
-    field=index
-    cursor:set(index)
+    if index<=6 then field=index; cursor:set(index) end
     trace("ESM select source="..source.." field="..index.." mode="..mode:get()..
           " goal="..goal:get().." live="..tostring(value))
     if index==6 then refresh=true; trace("ESM refresh only"); return end
@@ -336,7 +402,7 @@ local function choose(index,source)
         untilTime=now+1.5
         return
     end
-    local ok,sent=pcall(send,now,index)
+    local ok,sent=pcall(send,now,index,tonumber(selected))
     ticket=0
     if ok and sent then
         pending={index=index,deadline=now+6}
@@ -349,6 +415,35 @@ local function choose(index,source)
     end
 end
 
+local setupButtons={[7]=1,[8]=2,[9]=3,[3]=4,[10]=5,[13]=6,[20]=7,[19]=8,[17]=9}
+local setupActions={7,8,0,9,20,10,11,12,13}
+local function setupPress(n,source)
+    setupCursor:set(n)
+    if not udp or not last or pending or ticket==0 then refresh=true; return end
+    local now=clock()
+    local action=setupActions[n]
+    if n==3 then
+        local armed=clearUntil>now
+        disarm()
+        if not armed then
+            clearUntil=now+6
+            lines[18]:set("ARMED")
+        end
+        trace("ESM release armed="..tostring(not armed))
+        return
+    end
+    if clearUntil>now and action>=7 and action<=10 then action=action+7 end
+    if action==13 and setupValues[7]=="FLIGHT" and shareUntil<=now then
+        disarm()
+        shareUntil=now+4
+        message(10)
+        untilTime=shareUntil
+        trace("ESM confirm sharing off")
+        return
+    end
+    disarm()
+    choose(action,source)
+end
 local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
@@ -368,9 +463,14 @@ local function press(code)
     observe(onSA,selected)
     if pb then
         if open and onSA and pb==16 then switch(emit:get()~=1)
+        elseif open and onSA and pb==15 then slots()
+        elseif open and onSA and emit:get()==2 then
+            if setupButtons[pb] then setupPress(setupButtons[pb],"PB"..pb) end
         elseif open and onSA and emit:get()==1 then
+            filterCursor:set(0)
             if pb>=2 and pb<=4 then inspectRow(5-pb,"PB"..pb)
             elseif pb==7 or pb==9 then scroll(pb==7 and -3 or 3)
+            elseif pb==20 or pb==19 then choose(38-pb,"PB"..pb)
             elseif pb==17 then refresh=true end
         elseif open and onSA and fields[pb] then choose(fields[pb],"PB"..pb)
         else trace("ESM blocked PB"..pb.." host="..state) end
@@ -385,6 +485,8 @@ local function press(code)
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
     elseif code==3105 then move(0,1,"down")
+    elseif code==3106 and emit:get()==2 then setupPress(setupCursor:get(),"TDC")
+    elseif code==3106 and emit:get()==1 and filterCursor:get()>0 then choose(17+filterCursor:get(),"TDC")
     elseif code==3106 and emit:get()==1 then inspectRow((position-1)%3+1,"TDC")
     elseif code==3106 then choose(field,"TDC")
     elseif code==3109 then
@@ -479,5 +581,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=14")
+    trace("release revision=15")
 end

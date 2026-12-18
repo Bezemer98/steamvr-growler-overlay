@@ -595,8 +595,8 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   SA > ESM > EMIT   /   REV 14',780,34,25,'#eef6fa')
-    for i, title in enumerate(['01   SA  /  PB4 ESM', '02   ESM  /  SCS LEFT', '03   EMIT  /  TDC SELECT']):
+    label('EA-18G   /   ESM > EMIT > ASSIGN   /   REV 15',780,34,25,'#eef6fa')
+    for i, title in enumerate(['01   ESM  /  PB16 EMIT', '02   EMIT  /  PB15 ASGN', '03   ESM  /  ASSIGN']):
         cx = 268+512*i
         label(title,cx,83,21,'#cff3e1')
         painter.fillRect(cx-250,112,500,500,QColor('#030b08'))
@@ -617,32 +617,26 @@ def render_mfd_probe(output):
             x,y = cx+u*.48,360-v*.48
             painter.drawLine(QPointF(x,y),QPointF(x,y-length*.48))
 
-        if i==0:
-            painter.setPen(QColor('#446455'))
-            painter.drawEllipse(QPointF(cx,360),192,192)
-            for word,u,v in [('N',0,355),('W',-360,0),('E',360,0),('MAP',-336,480),
-                             ('DCLTR',-167,480),('40',2,480),('DCNTR',340,480)]:
-                text_at(word,u,v,24)
-            painter.setPen(QColor('#b6d6c6'))
-            painter.drawLine(cx-12,360,cx+12,360)
-            painter.drawLine(cx,353,cx,369)
-        if i==2:
-            box(448,455,18,18,True)
+        box(448,455,18,18,True)
         text_at('1248',2,-481,24)
         g = lua.globals()
         g.textAt, g.boxAt, g.lineAt = text_at, box, line
-        g.priority = i==2
-        g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=i==0)
-        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=int(i>0),
+        g.priority = True
+        g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=False)
+        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_EW_STATUS=7, GRW_ESM_OPEN=1,
                              GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=3, GRW_ESM_FEEDBACK=4 if i==2 else 0,
-                             GRW_ESM_GOAL=5, GRW_ESM_CURSOR=5, GRW_EMIT_OPEN=int(i==2),
+                             GRW_ESM_GOAL=5, GRW_ESM_CURSOR=5, GRW_EMIT_OPEN=i,
                              GRW_EMIT_ROW=3, GRW_EMIT_SELECTED=2, GRW_EMIT_LINE0='SEL  CLAM SHELL  T11',
                              GRW_EMIT_LINE1='BIG BIRD', GRW_EMIT_LINE2='T08 Q2  013  ---',
                              GRW_EMIT_LINE3='CLAM SHELL', GRW_EMIT_LINE4='T11 Q4  047  42.6',
                              GRW_EMIT_LINE5='FLAP LID', GRW_EMIT_LINE6='T12 Q3  056  37.2',
-                             GRW_EMIT_LINE7='1 / 3    9 CONTACTS')
+                             GRW_EMIT_LINE7='1 / 3    9 CONTACTS', GRW_SETUP_CURSOR=1, GRW_FILTER_CURSOR=0,
+                             GRW_EMIT_LINE8='T11',GRW_EMIT_LINE9='T12',GRW_EMIT_LINE10='T11',
+                             GRW_EMIT_LINE11='NONE',GRW_EMIT_LINE12='SHORAD',GRW_EMIT_LINE13='SELECTED',
+                             GRW_EMIT_LINE14='FLIGHT',GRW_EMIT_LINE15='ALL',GRW_EMIT_LINE16='100 NM',
+                             GRW_EMIT_LINE17='2 / 8',GRW_EMIT_LINE18='CLEAR')
         lua.execute(page)
-    label('Generated preview   /   Simplified SA   /   Yellow bars show cursor focus. Boxes show confirmed settings.',
+    label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
           780,650,17,'#9bbed0')
     painter.end()
     assert image.save(str(output/'mfd-test.png'))
