@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=18 host=SA/RDR input=ESM/HSD period=0.1")
+trace("device.load revision=19 host=SA/RDR input=ESM/OPER/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -46,10 +46,45 @@ local rows,position,selected={},1,"0"
 local setupCursor=get_param_handle("GRW_SETUP_CURSOR")
 local filterCursor=get_param_handle("GRW_FILTER_CURSOR")
 local setupValues,returnPage,clearUntil,shareUntil={},0,0,0
+local oper={cards={},index=1,lines={},cursor=get_param_handle("GRW_OPER_CURSOR")}
+for i=1,10 do oper.lines[i]=get_param_handle("GRW_OPER_LINE"..i) end
+function oper.draw()
+    local card=oper.cards[oper.index]
+    local v={"NO POD","-","-","-","-","-","-","CLEAR","-","CHECK POD LINK"}
+    if card then
+        v={card[1].." "..oper.index.."/"..#oper.cards,card[3],card[4],card[5]:gsub("_","/"),
+           card[4]=="DECEPTION" and "FIXED" or card[6],value%2==1 and "ON" or "OFF",
+           card[8],clearUntil>0 and "ARMED" or "CLEAR",card[9],
+           card[2]:gsub("_"," ").."   HEAT "..card[7].."%   "..card[10]}
+    end
+    for i,line in ipairs(v) do oper.lines[i]:set(line) end
+end
 local function disarm()
     if shareUntil>0 and feedback:get()==10 then message(0); untilTime=0 end
     clearUntil,shareUntil=0,0
     lines[18]:set("CLEAR")
+    oper.lines[8]:set("CLEAR")
+end
+function oper.update(raw)
+    local cards={}
+    local old=oper.cards[oper.index]
+    local index
+    for part in (raw or ""):gmatch("[^;]+") do
+        if #cards==3 then break end
+        local c={}
+        for word in part:gmatch("[^,]+") do c[#c+1]=word end
+        if #c==10 then
+            cards[#cards+1]=c
+            if old and old[1]==c[1] then index=#cards end
+        end
+    end
+    if emit:get()==3 and old then
+        local new=cards[index]
+        if not new or old[2]~=new[2] or old[3]~=new[3] or old[4]~=new[4] or old[5]~=new[5]
+            or old[8]~=new[8] or old[9]~=new[9] then disarm() end
+    end
+    oper.cards,oper.index=cards,index or 1
+    oper.draw()
 end
 local function setupUpdate(data)
     local v={}
@@ -275,12 +310,14 @@ local function poll()
     for _=1,4 do
         local packet=udp:receive(8192)
         if not packet then break end
-        local token,id,code,objective,proof,result,setup,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) ([0-9]) ([A-Z0-9,%-]+) (.+)$")
+        local token,id,code,objective,proof,result,setup,list=packet:match("^([a-f0-9]+) (%d+) ([1-7]) ([045]) (%d+) (%d%d?) ([A-Z0-9,%-]+) (.+)$")
         if token==key and #id==13 and #proof<=13 and tonumber(id)==seq and math.abs(now-seq/1000)<1 and setupUpdate(setup) then
             last,ticket,result=now,tonumber(proof),tonumber(result)
             display(tonumber(code),tonumber(objective))
             local contacts,geometry=list:match("^([^#]+)#(.+)$")
-            listUpdate(contacts or list)
+            local rows,pods=(contacts or list):match("^([^!]+)!(.+)$")
+            listUpdate(rows or contacts or list)
+            oper.update(pods)
             if rightOpen then renderPlot(geometry) end
             if pending and result==1 then pending.deadline=now+6 end
             if pending and result==0 then
@@ -304,6 +341,7 @@ local function poll()
         ticket,last,untilTime=0,nil,0
         display(0,0)
         listUpdate("0|")
+        oper.update()
         resetPlot()
         resetSetup()
         message(6)
@@ -343,6 +381,8 @@ function post_initialize()
     open,assigned,misses=false,false,0
     rightOpen,rightMisses,rightAssigned=false,0,false
     rightPage:set(0)
+    oper.cursor:set(1)
+    oper.update()
     owners,axes,warnings={},{},{}
     emit:set(0)
     page:set(0)
@@ -385,7 +425,7 @@ local function inspect(name)
             if has("SC Box") then state = state .. "+step" end
             local selected=has("GRW_HSD_PRIORITY")
             local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") then
+            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") or has("GRW_OPER_TITLE") then
                 state=state.."+fullscreen"
                 if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
                     state=state.."+stock_visible"
@@ -486,10 +526,10 @@ end
 local function switch(toEmit)
     disarm()
     filterCursor:set(0)
-    if toEmit then returnPage=emit:get()==2 and 2 or 0 end
+    if toEmit then returnPage=emit:get() end
     emit:set(toEmit and 1 or returnPage)
     refresh=true
-    trace("format="..(toEmit and "EMIT" or returnPage==2 and "SLOTS" or "ESM").." field="..field.." position="..position)
+    trace("format="..(toEmit and "EMIT" or returnPage==3 and "OPER" or returnPage==2 and "SLOTS" or "ESM").." field="..field.." position="..position)
 end
 local function slots()
     disarm()
@@ -517,7 +557,24 @@ local function inspectRow(i,source)
     ticket=0
     trace("EMIT inspect source="..source.." id="..item.id.." sent="..tostring(ok and sent~=nil))
 end
+function oper.toggle()
+    disarm()
+    filterCursor:set(0)
+    emit:set(emit:get()==3 and 0 or 3)
+    refresh=true
+    trace("format="..(emit:get()==3 and "OPER" or "ESM").." pods="..#oper.cards)
+end
 local function move(dx,dy,source)
+    if emit:get()==3 then
+        local n=oper.cursor:get()
+        if dx<0 and n%3==1 then oper.toggle(); return end
+        if dx>0 and n%3==0 then switch(true); return end
+        local x=math.max(0,math.min(2,(n-1)%3+dx))
+        local y=math.max(0,math.min(2,math.floor((n-1)/3)+dy))
+        oper.cursor:set(1+x+y*3)
+        trace("OPER slew cell="..oper.cursor:get())
+        return
+    end
     if emit:get()==2 then
         local n=setupCursor:get()
         if dy<0 and n<=3 then slots(); return end
@@ -538,6 +595,7 @@ local function move(dx,dy,source)
         elseif dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
         return
     end
+    if dx<0 and field%3==1 then oper.toggle(); return end
     if dy>0 and field>=4 then slots(); return end
     if dx>0 and field%3==0 then switch(true); return end
     local col=(field-1)%3
@@ -546,7 +604,7 @@ local function move(dx,dy,source)
     cursor:set(field)
     trace("ESM slew source="..source.." field="..field)
 end
-local function choose(index,source)
+local function choose(index,source,pick)
     if index<=6 then field=index; cursor:set(index) end
     trace("ESM select source="..source.." field="..index.." mode="..mode:get()..
           " goal="..goal:get().." live="..tostring(value))
@@ -567,7 +625,7 @@ local function choose(index,source)
         untilTime=now+1.5
         return
     end
-    local ok,sent=pcall(send,now,index,tonumber(selected))
+    local ok,sent=pcall(send,now,index,pick or tonumber(selected))
     ticket=0
     if ok and sent then
         pending={index=index,deadline=now+6}
@@ -577,6 +635,34 @@ local function choose(index,source)
         message(2)
         untilTime,refresh=now+1.5,true
         trace("ESM send failed")
+    end
+end
+
+oper.buttons={[7]=1,[8]=2,[9]=3,[3]=4,[10]=5,[13]=6,[20]=7,[19]=8,[17]=9}
+function oper.press(n,source)
+    if not n then return end
+    oper.cursor:set(n)
+    local card=oper.cards[oper.index]
+    if not card or pending or not last or not clock then
+        trace("OPER blocked cell="..n.." pending="..tostring(pending~=nil).." pods="..#oper.cards)
+        refresh=true
+        return
+    end
+    local armed=clearUntil>0 and clock()<clearUntil
+    disarm()
+    if n==1 then
+        oper.index=oper.index%#oper.cards+1
+        oper.draw()
+        trace("OPER pod="..oper.cards[oper.index][1])
+    elseif n==8 then
+        if not armed then clearUntil=clock()+6 end
+        oper.draw()
+        trace("OPER clear armed="..tostring(not armed))
+    else
+        local action=({0,31,32,33,34,35,36,0,37})[n]
+        if armed and action>=36 then action=action+2 end
+        trace("OPER pod="..card[1].." action="..action.." source="..source)
+        choose(action,source,oper.index)
     end
 end
 
@@ -677,9 +763,11 @@ local function press(code)
     if pb and not onSA then return false end
     if pb==18 then leave("PB18"); return true end
     if pb then
-        if pb==6 then toggleMap()
+        if pb==5 then oper.toggle()
+        elseif pb==6 then toggleMap()
         elseif pb==16 then switch(emit:get()~=1)
         elseif pb==15 then slots()
+        elseif emit:get()==3 then oper.press(oper.buttons[pb],"PB"..pb)
         elseif emit:get()==2 then
             if setupButtons[pb] then setupPress(setupButtons[pb],"PB"..pb) end
         elseif emit:get()==1 then
@@ -700,6 +788,7 @@ local function press(code)
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
     elseif code==3105 then move(0,1,"down")
+    elseif code==3106 and emit:get()==3 then oper.press(oper.cursor:get(),"TDC")
     elseif code==3106 and emit:get()==2 then setupPress(setupCursor:get(),"TDC")
     elseif code==3106 and emit:get()==1 and filterCursor:get()>0 then choose(17+filterCursor:get(),"TDC")
     elseif code==3106 and emit:get()==1 then inspectRow((position-1)%3+1,"TDC")
@@ -806,5 +895,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=18")
+    trace("release revision=19")
 end

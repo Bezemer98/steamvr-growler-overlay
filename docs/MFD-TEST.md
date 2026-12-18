@@ -1,23 +1,43 @@
-# EA-18G · dual DDI HOTAS test · revision 18
+# EA-18G · OPERATE and HSD · revision 19
 
 Select **RDR ATTK main on the right** and **TAC → SA (PB13) → ESM (PB4) on the left**. Press **left PB6 R HSD** to open HSD on the right. The boxed label confirms the request. Both A/A and A/G radar main pages are supported hosts. DATA, backup and other formats do not provide the HSD entry marker.
 
-Use **SCS Right** for continuous HSD slew and inspection. Use **SCS Left** for ESM, EMIT and ASSIGN. Left PB16 switches EMIT and the last ESM view. Left PB15 switches ASSIGN and ESM MAIN. Right PB6 or PB18 restores radar. Left PB18 restores SA independently.
+Use **SCS Right** for continuous HSD slew and inspection. Use **SCS Left** for ESM, EMIT, ASSIGN and OPERATE. **Left PB5 OPER** opens the pod controls. Left PB16 switches EMIT and the last ESM view. Left PB15 switches ASSIGN and ESM MAIN. Right PB6 or PB18 restores radar. Left PB18 restores SA independently.
 
-**This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. TX remains display only. The original TAC menu, checklist and radar outside HSD retain their stock functions.
+**This test changes the active Growler mission settings.** The boxes follow confirmed collection mode and analysis objective, even with the native EW panel hidden. **Left PB13 on OPERATE toggles transmission for the whole aircraft.** The original TAC menu, checklist and radar outside HSD retain their stock functions.
 
-![Generated preview of ESM setup, EMIT inspection, ESM assignments and three HSD views](../screenshots/mfd/mfd-test.png)
+![Generated preview of ESM setup, EMIT inspection, ESM assignments and OPERATE alongside HSD](../screenshots/mfd/mfd-test.png)
 
 The preview renders the actual page Lua with simulated priority. HSD frames use the native tactical module, test contacts and the cockpit bridge. Check the real display for clipping, extra SA symbols, stuck inputs or double actions.
 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 17 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–16. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 18 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–17. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r18`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and both MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
-## Revision 18 flight check
+## Revision 19 OPERATE flight check
+
+Choose an EA-18G with at least one jammer pod and a compatible mission with per-pod controls. Inspect a contact on right HSD. Check the ID in the left SEL line, then press **left PB5 OPER**. Compare the native panel with the DDI and repeat with the panel hidden.
+
+| Left button | OPERATE action |
+| --- | --- |
+| PB7 POD | Cycle installed pods. Check station, type, heat and state. |
+| PB8 ROLE | Toggle ATTACK and PROTECT in DECEPTION. PROTECT channels are automatic. |
+| PB9 MODE | Toggle BARRAGE and DECEPTION in ATTACK. |
+| PB3 BAND | Cycle bands supported by this pod. |
+| PB10 POWER | Cycle LOW, NORM and HIGH in BARRAGE. DECEPTION shows FIXED. |
+| PB20 CH1 / PB17 CH2 | Assign the inspected track to an available ATTACK channel. Check the confirmed ID and status. |
+| PB19 CLR | Arm clear for six seconds, then press the channel. Press CLR again to cancel. |
+| PB13 TX | Toggle transmission for the whole aircraft. Check heat and lockout. |
+| PB5 / PB15 / PB16 | Return to ESM / open ASSIGN / inspect on EMIT. PB16 from EMIT returns to the previous view. |
+
+For HOTAS, use SCS Left and slew past the left edge of ESM MAIN. Center between steps. Depress TDC to activate the highlighted control. Slew past the left edge of OPERATE for ESM or past the right edge for EMIT. Use SCS Right to inspect another HSD contact, then return left to check selection and channel assignments separately. A filtered track may require changing the EMIT filters.
+
+Wait for confirmation between changes. Verify blocked assignments, channel clear, a pod change, both priority directions and TX OFF before finishing. Save the flight log and a screenshot of both DDIs.
+
+## HSD flight check
 
 1. In a connected Growler mission, hide the panel. Verify the right radar buttons work before entering HSD. Open the two pages as above. Check that the radar video, cursor and native labels disappear while the HSD is open. Compare ownship and contacts at 25 NM, N UP and MIN against the panel.
 2. Press SCS Right. Confirm the priority diamond, EW + and yellow bars move together. Inspect a track with TDC depress. Verify the left SEL field follows. Transfer left while slewing, center the control and try again. Only one cursor should respond. Transfer to another native format and check its controls. Repeat with the bezel and mouse. Keep HSD open for 30 seconds to capture heartbeats.
@@ -93,11 +113,11 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `TDC owner=`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `page.load revision=18`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
+| `page.load revision=19 left=SA`, `revision=18 right=RDR`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
 | `HSD feed`, `HSD scene`, `HSD display`, `HSD command`, `HSD inspect` | Compare contact and stroke counts with what is drawn. Check that the feed releases on exit. |
-| `EW panel r16`, `EW status=` | Check device.load revision=18. The unchanged native bridge reports r16. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r19`, `EW status=` | Check device.load revision=19. Search for `OPER pod=`, `OPER blocked` and `ESM bridge pod_`. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
-| `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF. Goal codes 4 and 5 mean Q3 and Q4. |
+| `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF, 11 band mismatch, 12 stale track, 13 insufficient quality. Goal codes 4 and 5 mean Q3 and Q4. |
 
 Look for `ESM setup=` followed by focus IDs, TDOA IDs, plan, sector, sharing, filter, range and watch count. Compare `ESM bridge esm_focus1=` or `esm_focus2=` with the confirmed track IDs. Save the same flight's log and a screenshot of each format.
 

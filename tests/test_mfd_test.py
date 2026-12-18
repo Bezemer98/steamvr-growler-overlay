@@ -111,7 +111,7 @@ class NativeDisplayTests(unittest.TestCase):
             function addPlaceholderParam(n,p,parent,c,h)
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
+                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_OPER_CURSOR=1,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 if c[1][1]=="move_left_right_using_parameter" then
                     assert(c[1][3]==GetScale() and c[2][3]==GetScale())
                     assert(c[2][1]=="move_up_down_using_parameter")
@@ -142,7 +142,7 @@ class NativeDisplayTests(unittest.TestCase):
                     position=i%8>=4
                     code=math.floor(i/8)%8
                     full=math.floor(i/64)%2
-                    emit=math.floor(i/128)%3; rightOpen=math.floor(i/256)
+                    emit=math.floor(i/128)%4; rightOpen=math.floor(i/256)
                     visible={TDC_Root=priority and position and full==0, TopLevelPBs_6_10_Root=full==0}
                     draw(); radar()
                     local left=display=='MDI_left' and enabled
@@ -155,6 +155,9 @@ class NativeDisplayTests(unittest.TestCase):
                     assert((not not visible.GRW_MAP_HEADER)==map)
                     assert((not not visible.GRW_MAP_BAR1)==(map and priority))
                     assert((not not visible.GRW_EMIT_TEXT0)==(left and full==1 and not map))
+                    local oper=left and full==1 and emit==3
+                    assert((not not visible.GRW_OPER_TITLE)==oper)
+                    assert((not not visible.GRW_OPER_BAR1_1)==(oper and priority))
                     local slots=left and full==1 and emit==2
                     assert((not not visible.GRW_SLOTS_TITLE)==slots)
                     assert((not not visible.GRW_SLOT_BAR1_1)==(slots and priority))
@@ -446,7 +449,7 @@ class NativeDisplayTests(unittest.TestCase):
             assert(hsd.emitterRange==80 and params.GRW_EMIT_LINE7=="NO CONTACTS")
         """)
 
-    def test_patched_native_hook_requests_and_expires_hidden_map(self):
+    def installed_panel(self):
         from tests.test_native_panel_lua import NativePanelLuaTests
 
         class InstalledPanel(NativePanelLuaTests):
@@ -464,6 +467,89 @@ class NativeDisplayTests(unittest.TestCase):
 
         panel = InstalledPanel()
         panel.setUp()
+        return panel
+
+    def test_operate_native_hook_uses_panel_commands(self):
+        panel = self.installed_panel()
+        status = panel.jamming_status(unit="Growler", commandContext="pilot", **panel.esm_status())
+        target = dict(name="Radar", band="X", jamSupported=True,
+                      track=dict(id="T11",quality=4,age=1,state="FRESH"))
+        ticket = 0
+
+        def send(field, pick):
+            nonlocal ticket
+            g = panel.lua.globals()
+            g.now += .25
+            g.message = f"{'b'*64} {round(g.now*1000)} {ticket} {field} {pick} 0"
+            g.displayReply = None
+            panel.update(status=status, targets=[target])
+            parts = g.displayReply.split()
+            ticket = int(parts[4])
+            return int(parts[5])
+
+        self.assertEqual(send(0,0), 0)
+        self.assertIn("!P3,ALQ249_MID",panel.lua.globals().displayReply)
+        self.assertEqual(send(6,1), 0)
+        self.assertEqual(send(36,1), 1)
+        self.assertEqual(panel.requests[-1]["action"],"pod_target")
+        self.assertEqual(panel.requests[-1]["value"],"P3:1:T11")
+        status["jammingPods"][0]["channels"]=[["T11","Radar","JAMMED",4]]
+        self.assertEqual(send(0,0), 4)
+        self.assertEqual(send(37,1), 9)
+        self.assertEqual(send(36,2), 11)
+        self.assertEqual(send(32,3), 2)
+        status["lockoutSeconds"]=5
+        self.assertEqual(send(35,1), 2)
+        status["lockoutSeconds"]=0
+        self.assertEqual(send(35,1), 1)
+        self.assertEqual(panel.requests[-1]["action"],"xmit")
+        self.assertEqual(panel.requests[-1]["value"],"ON")
+
+    def test_operate_bezel_tdc_selection_confirmation_and_stale(self):
+        self.setup_slots()
+        self.lua.execute("""
+            local a={id="P3",type="ALQ99_HIGH",mode="BARRAGE",role="ATTACK",band="C",
+                     power="LOW",heat=33,capacity=2,channels={}}
+            local b={id="P6",type="ALQ99_LOW",mode="DECEPTION",role="PROTECT",band="L_S",
+                     power="HIGH",heat=0,capacity=1,channels={}}
+            state.jammingVersion=1; state.jammingTransportVersion=1
+            state.podAssignmentVersion=1; state.podAssignmentTransportVersion=1
+            state.jammingPods={a,b}
+            jamming={bands={ALQ99_HIGH={"C","X","KU"}},editable=function() return true end,
+                     allowed=function() return true end,reason=function() end,identity=function(p) return p.id end,
+                     pod=function(id) return id=="P3" and a or b end}
+            pollStatus(); tap(3305)
+            indications[1]="GRW_HSD_READY GRW_OPER_TITLE GRW_HSD_PRIORITY"
+            assert(params.GRW_EMIT_OPEN==3 and params.GRW_OPER_LINE1=="P3 1/2")
+            indications[2]="GRW_R_READY"
+            tap(3206)
+            indications[1]="GRW_HSD_READY GRW_OPER_TITLE"
+            indications[2]="GRW_R_READY GRW_R_PRIORITY GRW_MAP_HEADER"
+            tap(3103); tap(3106)
+            assert(params.GRW_MAP_CX==48 and params.GRW_OPER_CURSOR==1 and #commands==0)
+            indications[1]=indications[1].." GRW_HSD_PRIORITY"
+            indications[2]="GRW_R_READY GRW_MAP_HEADER"
+            tap(3106); assert(params.GRW_OPER_LINE1=="P6 2/2" and params.GRW_OPER_LINE5=="FIXED")
+            tap(3216); tap(3102); assert(params.GRW_EMIT_OPEN==3)
+            tap(3207); tap(3105); tap(3106); frame()
+            assert(commands[1]=="pod_band=P3:X" and params.GRW_OPER_LINE4=="C")
+            a.band="X"; pollStatus(); assert(params.GRW_OPER_LINE4=="X" and params.GRW_ESM_FEEDBACK==4)
+            tap(3217); frame(); assert(commands[2]=="pod_target=P3:2:T11")
+            a.channels[2]={"T11","Radar","JAMMED"}; jamming.pending=nil; pollStatus()
+            assert(params.GRW_OPER_LINE9=="T11 JAMMED")
+            tap(3219); tap(3217); frame(); assert(commands[3]=="pod_target=P3:2:NONE")
+            a.channels[2]={""}; jamming.pending=nil; pollStatus()
+            state.jammingPods={b,a}; tap(3210); frame()
+            assert(#commands==3 and params.GRW_OPER_LINE1=="P3 2/2")
+            tap(3210); frame(); assert(commands[4]=="pod_power=P3:NORM")
+            now=now+7; pollStatus(); pollStatus(); assert(#commands==4)
+            tap(3205); assert(params.GRW_EMIT_OPEN==0)
+            tap(3102); tap(3102); tap(3102); assert(params.GRW_EMIT_OPEN==3)
+            now=now+2; advance(1); assert(params.GRW_OPER_LINE1=="NO POD")
+        """)
+
+    def test_patched_native_hook_requests_and_expires_hidden_map(self):
+        panel = self.installed_panel()
         self.assertFalse(panel.requests[-1]["map_visible"])
         panel.lua.execute("""
             now=now+.25

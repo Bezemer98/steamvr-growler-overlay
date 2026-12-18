@@ -38,7 +38,7 @@ local function dynamic(index,y,parent,x)
         {{"text_using_parameter",0,0}},{"GRW_EMIT_LINE"..index},{"%s"})
 end
 local formats="GRW_EW_FORMATS"
-addPlaceholderParam(formats,{0,0},host,{{"parameter_in_range",0,-0.5,2.5}},{"GRW_EMIT_OPEN"})
+addPlaceholderParam(formats,{0,0},host,{{"parameter_in_range",0,-0.5,3.5}},{"GRW_EMIT_OPEN"})
 dynamic(0,339,formats)
 text("MAP_TAB","R HSD",PB_positions[6][1]+10,478,formats)
 box("R_ACTIVE",112,42,PB_positions[6][1]+10,478,gate("GRW_R_ACTIVE_PH",formats,"GRW_R_MAP_OPEN",1))
@@ -53,6 +53,34 @@ text("SLOTS_BACK","MAIN",444,-343,slots)
 text("SLOTS_EMIT","EMIT",PB_positions[16][1],-478,slots)
 text("SLOTS_HINT","SCS LEFT FOR TDC",0,-271,gate("GRW_SLOTS_NEED",slots,"GRW_ESM_PRIORITY",0))
 text("SLOTS_HELP","UP MAIN   RIGHT EMIT",0,-271,activeSlots)
+local operate=gate("GRW_OPER",host,"GRW_EMIT_OPEN",3)
+local activeOper=gate("GRW_OPER_SOI",priority,"GRW_EMIT_OPEN",3)
+addPlaceholderParam("GRW_OPER_MENU",{0,0},host,{{"parameter_in_range",0,-0.5,2.5}},{"GRW_EMIT_OPEN"})
+text("OPER_ENTRY","OPER",-444,307,"GRW_OPER_MENU")
+text("OPER_TITLE","OPERATE",0,386,operate,large)
+text("OPER_BACK","ESM",-444,307,operate)
+text("OPER_ASGN","ASGN",444,-343,operate)
+text("OPER_EMIT","EMIT",PB_positions[16][1],-478,operate)
+local function operLine(n,x,y)
+    addStrokeTextParam("GRW_OPER_TEXT"..n,nil,STROKE_FNT_DFLT_100,"CenterCenter",{x,y},operate,
+        {{"text_using_parameter",0,0}},{"GRW_OPER_LINE"..n},{"%s"})
+end
+operLine(10,0,282)
+for i,f in ipairs({{"POD",7},{"ROLE",8},{"MODE",9},{"BAND",3},{"POWER",10},{"TX",13},
+                     {"CH1",20},{"CLR",19},{"CH2",17}}) do
+    local x,y=((i-1)%3-1)*266,172-math.floor((i-1)/3)*162
+    local pb=f[2]
+    local px,py=PB_positions[pb][1],pb<=10 and 478 or -478
+    if pb==3 or pb==13 then px,py=pb==3 and -449 or 449,-27 end
+    text("OPER_PB"..pb,f[1],px,py,operate)
+    text("OPER_NAME"..i,f[1],x,y+25,operate)
+    operLine(i,x,y-22)
+    box("OPER_FRAME"..i,248,112,x,y,operate)
+    local hover=gate("GRW_OPER_HOVER"..i,activeOper,"GRW_OPER_CURSOR",i)
+    for side=-1,1,2 do
+        addStrokeLine("GRW_OPER_BAR"..i.."_"..side,78,{x+side*129,y-39},0,hover,{{"MPD_SA_SetYellowColor"}})
+    end
+end
 local controls={
     {"FOCUS 1",8,7,"F1"},{"FOCUS 2",9,8,"F2"},{"RELEASE",18,9,"CLR"},
     {"TDOA 1",10,3,"T1"},{"WATCH",17,10,"WATCH"},{"TDOA 2",11,13,"T2"},
@@ -98,7 +126,8 @@ end
 text("EMIT_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_EMIT_NO_SOI",emit,"GRW_ESM_PRIORITY",0))
 text("EMIT_HELP","TDC SELECT   LEFT ESM",0,-274,focus)
 text("ESM_TITLE","ESM   /   SETUP",0,386,page,large)
-for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK","ENABLE FLIGHT","SELECT TRACK","DUPLICATE","OFF CLEARS TDOA  CONFIRM"}) do
+for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK","ENABLE FLIGHT","SELECT TRACK","DUPLICATE","OFF CLEARS TDOA  CONFIRM","BAND MISMATCH","STALE TRACK","QUALITY REQUIRED"}) do
+    text("OPER_RESULT"..i,label,0,-268,gate("GRW_OPER_FEEDBACK_"..i,operate,"GRW_ESM_FEEDBACK",i-1))
     text("SLOT_RESULT"..i,label,0,283,gate("GRW_SLOT_FEEDBACK_"..i,slots,"GRW_ESM_FEEDBACK",i-1))
     text("ESM_RESULT"..i,label,0,292,gate("GRW_ESM_FEEDBACK_"..i,page,"GRW_ESM_FEEDBACK",i-1))
 end
@@ -141,4 +170,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=18 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=19 left=SA") end

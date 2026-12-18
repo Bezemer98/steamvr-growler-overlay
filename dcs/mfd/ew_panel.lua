@@ -203,7 +203,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r16 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r19 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -228,8 +228,31 @@ do
         table.sort(ids)
         return table.concat(ids,",")
     end
+    -- One list and one ticket for both DDIs. Bind pod order and assignments,
+    -- but let temperature and live channel reports change between clicks.
+    local function podData(identity)
+        if not jamming or state.jammingVersion~=1 or state.jammingTransportVersion~=1 then return "-" end
+        local cards={}
+        for i,p in ipairs(state.jammingPods or {}) do
+            if i>3 then break end
+            local fields={p.id,p.type,p.role,p.mode,p.band,p.power,tostring(p.capacity)}
+            if not identity then fields[7]=string.format("%.0f",tonumber(p.heat) or 0) end
+            for n=1,2 do
+                local ch=(p.channels or {})[n] or {}
+                local id=ch[1] or ""
+                local text=id~="" and id or p.role=="PROTECT" and "AUTO" or "EMPTY"
+                if not identity and ch[3] then text=text.." "..clean(ch[3],12) end
+                fields[7+n]=n>p.capacity and "N/A" or text
+            end
+            fields[10]=identity and tostring(state.xmit) or
+                ((tonumber(state.lockoutSeconds) or 0)>0 and "LOCK "..math.ceil(state.lockoutSeconds) or clean(p.state or "READY",16))
+            cards[i]=table.concat(fields,",")
+        end
+        return #cards>0 and table.concat(cards,";") or "-"
+    end
     local function signature(e,settings,mode,goal)
         return settings.."/"..tostring(mode).."/"..goal.."/"..watchKey(e).."/"..tostring(inspected())
+            .."/"..podData(true).."/"..tostring(e.eventEpoch)
     end
     local function current(e,field)
         if field<=3 then return e.task end
@@ -244,7 +267,61 @@ do
         pending=job
         return 1
     end
-    -- The relay accepts track IDs on the current four-option page only.
+    local function operate(job,index,now)
+        if not jamming or not jamming.editable() or index<1 or index>3 then return 2 end
+        if (jamming.pending or jamming.popup) and not (job.field==35 and state.xmit) then return 2 end
+        local pod=(state.jammingPods or {})[index]
+        if not pod then return 2 end
+        job.pod=pod.id
+        local f=job.field
+        if f==35 then return dispatch(job,"xmit",state.xmit and "OFF" or "ON",now) end
+        if f<=34 then
+            local key=({"role","mode","band","power"})[f-30]
+            local choices=({{"ATTACK","PROTECT"},{"BARRAGE","DECEPTION"},
+                            jamming.bands[pod.type],{"LOW","NORM","HIGH"}})[f-30]
+            if not choices or (f==31 and pod.mode~="DECEPTION") then return 2 end
+            local v=cycle(choices,pod[key])
+            if not jamming.allowed(pod,"pod_"..key,v) then return 2 end
+            job.key=key
+            return dispatch(job,"pod_"..key,pod.id..":"..v,now)
+        end
+        local slot=(f-36)%2+1
+        if state.podAssignmentVersion~=1 or state.podAssignmentTransportVersion~=1
+            or pod.role~="ATTACK" or slot>pod.capacity then return 2 end
+        local id="NONE"
+        if f<38 then
+            id=inspected()
+            if not id then return 8 end
+            local target
+            for _,t in ipairs(targets) do if t.name==hsd.emitter then target=t; break end end
+            if not target then return 8 end
+            local reason=jamming.reason(pod,target,slot)
+            if reason then
+                report("OPER blocked "..reason)
+                return reason:match("^IN ") and 9 or reason:match("^BAND") and 11
+                    or reason=="STALE" and 12 or reason=="QUALITY REQUIRED" and 13 or 2
+            end
+        end
+        job.slot=slot
+        local ch=(pod.channels or {})[slot] or {}
+        if (ch[1] or "")==(id=="NONE" and "" or id) then return 4 end
+        local result=dispatch(job,"pod_target",pod.id..":"..slot..":"..id,now)
+        if result==1 then
+            jamming.pending={pod=pod.id,slot=slot,track=id,time=now,identity=jamming.identity(pod)}
+        end
+        return result
+    end
+    local function confirmed(job,e)
+        if not job.pod then return current(e,job.field)==job.want end
+        if job.action=="xmit" then return (state.xmit and "ON" or "OFF")==job.want end
+        local p=jamming.pod(job.pod)
+        if not p then return false end
+        if job.slot then
+            local id=((p.channels or {})[job.slot] or {})[1] or ""
+            return p.id..":"..job.slot..":"..(id=="" and "NONE" or id)==job.want
+        end
+        return p.id..":"..p[job.key]==job.want
+    end
     -- Advance once per acknowledged page, never resend a timed-out SET.
     local function locate(job,e,now)
         if inspected()~=job.track or hsd.jetMode then return 2 end
@@ -347,7 +424,7 @@ do
                 elseif lastAccepted>pending.after and tostring(actual)==pending.want then
                     result=locate(pending,esm,now)
                 else result=1 end
-            elseif lastAccepted>pending.after and current(esm,pending.field)==pending.want then result=4
+            elseif lastAccepted>pending.after and confirmed(pending,esm) then result=4
             else result=1 end
             if result~=1 then
                 report("field="..pending.field.." result="..result.." live="..settings)
@@ -358,7 +435,7 @@ do
         if onMap~=(hsd.mfdUntil~=nil) then report("HSD feed="..tostring(onMap)) end
         hsd.mfdUntil=onMap and now+1.25 or nil
         local inspect
-        if field>=21 then
+        if field>=21 and field<=30 then
             if onMap and writable and not pending and proof~=0 and proof==ticket and id>high then
                 high,ticket=id,0
                 mapControl(field,pick)
@@ -376,7 +453,8 @@ do
                 report("blocked field="..field.." stale, busy or unavailable")
             else
                 ticket,high=0,id
-                result=request(esm,field,pick,now)
+                if field>=31 then result=operate({field=field},pick,now)
+                else result=request(esm,field,pick,now) end
                 report("field="..field.." result="..result.." live="..settings)
             end
         end
@@ -390,6 +468,8 @@ do
             settings=table.concat(values(esm),",")
             snapshot=signature(esm,settings,mode,goal)
         end
+        local cards=code>1 and podData(false) or "-"
+        list=list.."!"..cards
         if onMap then
             local ok,data=pcall(function()
                 if code==1 or hsd.jetBusy then return "WAIT" end
@@ -420,7 +500,7 @@ do
             local raw,ip,port=server:receivefrom(120)
             if not raw then break end
             local token,id,proof,field,pick,onMap=raw:match("^([a-f0-9]+) (%d+) (%d+) (%d%d?) (%d+) ([01])$")
-            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=30
+            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=39
                and math.abs(now-tonumber(id)/1000)<1 then
                 handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick),onMap=="1")
             end
@@ -431,7 +511,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r16 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r19 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)
