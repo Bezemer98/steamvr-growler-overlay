@@ -26,6 +26,9 @@ RADAR = {
     RDR + "RDR_AG_MAIN_PBs.lua": "f9a3f6ad50f5bf4f21bb369ff958910f040c5eb65c0f2a0282aa43c0a7808785",
     RDR + "RDR_AG.lua": "9ba40f5a1381e004550e66387930e7637212d45bdaab26b0eddfcf7ea50cd2a2",
 }
+R20_SA = "d2290e2debca5aa0086c0769942efb55a2bbaf0379806062e986616f80c4c351"
+R20_DEVICE = "2c7acee604c93f6f4796a2f7222a5b318b17035f2b9ed1c338e205d578591504"
+R20_ADAPTER = "dd8c9b465f4f0e67cfa39b423b5c220c1a8a159ccd278b46b12885dfb272fcdc"
 R19_SA = "0c0247916438365b6d0e9a90a24129e8d9e6050be9f6feeefc60d92542f7ad6a"
 R19_DEVICE = "fe07e382664ef84108d2c7831d5ae21a35d1455d6ccb87ac3496645fdb8c5724"
 R19_ADAPTER = "6c07d29cf4f5da0a072fff853b111512a0e887ec0583b14fad431032678c5224"
@@ -205,7 +208,7 @@ def patch_panel(data, previous=None, old_config=None, adapter_hash=R11_ADAPTER):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
-    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER):
+    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER, R20_ADAPTER):
         # A short cockpit lease requests the existing map feed without opening the GUI.
         feed = b"map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy"
         if data.count(feed) != 1 or b"tactical.scene(" not in data:
@@ -385,7 +388,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
         # Older fullscreen builds used only left DDI input and stock gates.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy else None
-        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19}.get(installed_sa)
+        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19, R20_SA: 20}.get(installed_sa)
         if prior_sa or previous:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
@@ -399,10 +402,11 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     if hashlib.sha256(current[name]).hexdigest() != digest:
                         raise ValueError("Changed legacy cockpit file. Preserve the backup.")
                     changes[name] = current[name]
-            if previous in (18, 19):
+            if previous in (18, 19, 20):
                 if not dual:
                     raise ValueError(f"Missing revision {previous} radar backups.")
-                device_hash, sa_hash = (R19_DEVICE, R19_SA) if previous == 19 else (R18_DEVICE, R18_SA)
+                device_hash, sa_hash = {18: (R18_DEVICE, R18_SA), 19: (R19_DEVICE, R19_SA),
+                                        20: (R20_DEVICE, R20_SA)}[previous]
             elif previous == 17:
                 device_hash, sa_hash = R17_DEVICE, R17_SA
             elif previous == 16:
@@ -448,7 +452,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
             if not prior_sa and not previous:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = b"EW panel r20" if not previous else b"EW panel r19" if previous == 19 else b"EW panel r16"
+            marker = {None: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
             # r16 through r18 have the same native panel patch.
             if prior_sa or (previous and previous < 16):
                 marker = {13: b"EW panel r13", 14: b"EW panel r14", 15: b"EW panel r15"}.get(previous, b"EW panel r11")
@@ -461,7 +465,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
                 elif previous and previous >= 16:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
-                                                 R19_ADAPTER if previous == 19 else R16_ADAPTER)
+                                                 {19: R19_ADAPTER, 20: R20_ADAPTER}.get(previous, R16_ADAPTER))
                 elif prior_sa or (previous and previous < 16):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
                                                  {13: R13_ADAPTER, 14: R14_ADAPTER, 15: R15_ADAPTER}.get(previous, R11_ADAPTER))

@@ -106,6 +106,17 @@ for i=1,2 do
     dynamic(i+14,-478,emit,x)
     box("FILTER"..i,145,44,x,-478,gate("GRW_FILTER_HOVER"..i,focus,"GRW_FILTER_CURSOR",i))
 end
+local function jetLine(name,x,y)
+    addStrokeTextParam("GRW_JET_TEXT_"..name,nil,STROKE_FNT_DFLT_100,"CenterCenter",{x,y},emit,
+        {{"text_using_parameter",0,0}},{"GRW_JET_"..name},{"%s"})
+end
+jetLine("LABEL",431,140)
+jetLine("BUTTON",431,-27)
+text("JET_CANCEL","CANCEL",431,-194,emit,STROKE_FNT_DFLT_100)
+jetLine("INFO",0,-304)
+for i=3,5 do
+    box("JET_HOVER"..i,130,44,431,140-(i-3)*167,gate("GRW_JET_FOCUS"..i,focus,"GRW_FILTER_CURSOR",i))
+end
 text("EMIT_TITLE","EMIT   /   INSPECT",0,386,emit,large)
 text("EMIT_PREV","PREV",PB_positions[7][1],478,emit)
 text("EMIT_NEXT","NEXT",PB_positions[9][1],478,emit)
@@ -118,13 +129,16 @@ for i=1,3 do
     dynamic(2*i-1,y+24,emit)
     dynamic(2*i,y-24,emit)
     box("EMIT_BOX"..i,680,116,0,y,gate("GRW_EMIT_PICK"..i,emit,"GRW_EMIT_SELECTED",i))
-    local hover=gate("GRW_EMIT_HOVER"..i,focus,"GRW_EMIT_ROW",i)
+    local rowFocus=gate("GRW_EMIT_ROW_FOCUS"..i,focus,"GRW_FILTER_CURSOR",0)
+    local hover=gate("GRW_EMIT_HOVER"..i,rowFocus,"GRW_EMIT_ROW",i)
     for side=-1,1,2 do
         addStrokeLine("GRW_EMIT_BAR"..i.."_"..side,80,{side*358,y-40},0,hover,{{"MPD_SA_SetYellowColor"}})
     end
 end
-text("EMIT_NEED","SCS LEFT FOR TDC",0,-274,gate("GRW_EMIT_NO_SOI",emit,"GRW_ESM_PRIORITY",0))
-text("EMIT_HELP","TDC SELECT   LEFT ESM",0,-274,focus)
+local idle=gate("GRW_JET_IDLE",emit,"GRW_JET_BUSY",0)
+text("EMIT_NEED","SCS LEFT FOR TDC",0,-255,gate("GRW_EMIT_NO_SOI",idle,"GRW_ESM_PRIORITY",0))
+text("EMIT_HELP","TDC SELECT   LEFT RTN",0,-255,gate("GRW_EMIT_HELP_SOI",focus,"GRW_JET_BUSY",0))
+text("JET_WARN","DATA TRANSFER IN PROGRESS",0,-255,gate("GRW_JET_WARN_PH",emit,"GRW_JET_BUSY",1))
 text("ESM_TITLE","ESM   /   SETUP",0,386,page,large)
 for i,label in ipairs({"LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK","ENABLE FLIGHT","SELECT TRACK","DUPLICATE","OFF CLEARS TDOA  CONFIRM","BAND MISMATCH","STALE TRACK","QUALITY REQUIRED"}) do
     text("OPER_RESULT"..i,label,0,-268,gate("GRW_OPER_FEEDBACK_"..i,operate,"GRW_ESM_FEEDBACK",i-1))
@@ -170,4 +184,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=20 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=21 left=SA") end

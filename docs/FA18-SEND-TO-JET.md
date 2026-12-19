@@ -7,7 +7,11 @@ specific radar unit within a battery. The destination contains that radar's curr
 position (adapter 1.17). Bearing-only or stale tracks cannot be transferred. The one-waypoint limit, slots 51–58, reserved slot 59, cancellation
 and transfer warning are unchanged. See [radar jamming](RADAR-JAMMING.md).
 
-## Workflow
+## EA-18G EMIT page
+
+The [optional MFD test](MFD-TEST.md#revision-21-waypoint-transfer) uses the same native relay and Hornet uploader. On the left EMIT page, verify SEL, choose WPT 51–58 with PB12 and press PB13 twice to confirm the overwrite. PB14 cancels. The right HSD closes for entry. The transfer does not designate a target.
+
+## Native panel workflow
 
 1. On **EMITTERS**, press **SEND TO JET**, directly below Clear selection.
 2. Choose the destination with **WPT 51** before selecting rows. It cycles

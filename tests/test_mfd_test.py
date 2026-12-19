@@ -111,7 +111,7 @@ class NativeDisplayTests(unittest.TestCase):
             function addPlaceholderParam(n,p,parent,c,h)
                 local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_OPER_CURSOR=1,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
+                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_OPER_CURSOR=1,GRW_JET_BUSY=0,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 if c[1][1]=="move_left_right_using_parameter" then
                     assert(c[1][3]==GetScale() and c[2][3]==GetScale())
                     assert(c[2][1]=="move_up_down_using_parameter")
@@ -468,6 +468,92 @@ class NativeDisplayTests(unittest.TestCase):
         panel = InstalledPanel()
         panel.setUp()
         return panel
+
+    def test_emit_waypoint_native_hook_rechecks_track_slot_and_cancels(self):
+        panel = self.installed_panel()
+        status = panel.jamming_status(unit="Growler", commandContext="pilot", waypointExport=True,
+                                       waypointEstimateVersion=1, **panel.esm_status())
+        track = dict(id="T11",quality=4,age=1,state="FRESH",northM=100,eastM=200,latitude=35,longitude=40)
+        target = dict(name="Radar A",displayName="Radar",rangeNm=42,track=track)
+        jet = dict(available=True,busy=False)
+        g = panel.lua.globals()
+        ticket = 0
+
+        def send(field, pick=0, repeat=None):
+            nonlocal ticket
+            g.now += .25
+            g.message = repeat or f"{'b'*64} {round(g.now*1000)} {ticket} {field} {pick} 0"
+            raw = g.message
+            g.displayReply = None
+            panel.update(status=status, targets=[target], jet=jet)
+            ticket = int(g.displayReply.split()[4])
+            return raw
+
+        def transfers():
+            return [r for r in panel.requests if r.get('kind') in ('jet_send','jet_cancel')]
+
+        send(0)
+        send(6,1)
+        self.assertIn("~READY",g.displayReply)
+        for key,bad in (("quality",1),("age",16),("latitude",None)):
+            original=track[key]
+            track[key]=bad
+            send(40,1)
+            self.assertNotIn("~READY",g.displayReply)
+            track[key]=original
+        send(40,2)
+        jet["available"]=False
+        send(40,1)
+        jet["available"]=True
+        self.assertFalse(transfers())
+        packet=send(47,1)
+        self.assertEqual(len(transfers()),1)
+        self.assertEqual(transfers()[0]["waypoint_start"],58)
+        self.assertEqual(list(transfers()[0]["value"].values()),["Radar A"])
+        self.assertIn("~BUSY",g.displayReply)
+        jet["busy"]=True
+        send(47,1,packet)
+        send(40,1)
+        send(48)
+        self.assertIn("~STOPPING",g.displayReply)
+        send(48)
+        self.assertEqual([r["kind"] for r in transfers()],["jet_send","jet_cancel"])
+        jet.update(busy=False,message="Transfer stopped")
+        send(0)
+        self.assertIn("~STOPPED / CHECK JET",g.displayReply)
+
+    def test_emit_waypoint_confirm_handoff_and_hotas(self):
+        self.setup_slots()
+        self.lua.execute("""
+            state.waypointExport=true; state.waypointEstimateVersion=1
+            targets[1].track={id="T11",quality=3,age=2,northM=100,latitude=35,longitude=40}
+            hsd.jetAvailable=true
+            sequence=0
+            function send(kind,action,names)
+                sequence=sequence+1
+                assert(kind=="jet_send" and #names==1 and names[1]=="a" and hsd.jetStart==51)
+            end
+            function render() end
+            tap(3216); indications[1]="GRW_HSD_READY GRW_EMIT_TITLE GRW_HSD_PRIORITY"
+            indications[2]="GRW_R_READY"
+            tap(3206); pollStatus()
+            for i=1,8 do tap(3212) end
+            assert(params.GRW_JET_LABEL=="WPT 51")
+            tap(3313); assert(params.GRW_JET_BUTTON=="CONFIRM" and sequence==0)
+            tap(3214); assert(params.GRW_JET_BUTTON=="SEND F18")
+            tap(3213); targets[1].track.id="T22"; pollStatus()
+            assert(params.GRW_JET_BUTTON=="SEND F18" and sequence==0)
+            tap(3103); tap(3103)
+            assert(params.GRW_FILTER_CURSOR==4)
+            tap(3106); assert(params.GRW_JET_BUTTON=="CONFIRM")
+            tap(3106); frame()
+            assert(params.GRW_R_MAP_OPEN==0 and sequence==1 and hsd.jetBusy)
+            assert(params.GRW_JET_INFO:find("HANDS OFF"))
+            tap(3213); pollStatus(); assert(sequence==1)
+            hsd.jetBusy=false; hsd.jetMessage="ENTERED (not read-back verified): WPT 51"
+            pollStatus()
+            assert(params.GRW_JET_INFO=="ENTERED / VERIFY IN JET" and #commands==0)
+        """)
 
     def test_operate_native_hook_uses_panel_commands(self):
         panel = self.installed_panel()

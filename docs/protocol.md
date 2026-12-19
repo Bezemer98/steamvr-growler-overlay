@@ -342,7 +342,7 @@ live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
 
-## Optional dual DDI test r20
+## Optional dual DDI test r21
 
 Right RDR ATTK hosts HSD and supplies the visibility flag independently of left SA, ESM, EMIT, ASSIGN or OPERATE. Both displays use a single cockpit connection and share selection and request state.
 
@@ -354,9 +354,11 @@ Fields 21–30 inspect a plotted contact, zoom in/out, fit, expand, change orien
 
 Fields 31–35 cycle role, mode, band, power or toggle aircraft TX. Fields 36–37 assign the inspected track to channel 1 or 2 and 38–39 clear the respective channel. The request supplies a pod index from 1 to 3. The ticket also covers the ordered pod configuration, channel IDs, TX and ESM epoch. The hook resolves station and track locally, uses native eligibility checks and waits for a new matching status before confirming.
 
+Fields 40–47 request the inspected emitter for WPT 51–58, using its current opaque contact ID. Field 48 requests cancellation during a transfer. After local confirmation the hook checks the fresh ticket, pilot context, selection, estimate eligibility and export availability, then uses the existing jet_send path. While busy only cancellation is permitted. The cockpit never supplies coordinates or a raw mission name. Uploads are never retried. The relay and mission revalidate the single target and range.
+
 An exclamation mark after the contact rows introduces up to three semicolon-separated pod records or a dash. Each record contains ten comma-separated fields for station, type, role, mode, band, power, heat, two channel summaries and state or lockout. Result codes 11–13 indicate band mismatch, stale track or inadequate quality.
 
-While HSD is open, the pod block has a # suffix containing WAIT or a pipe-separated header, detail, markers, labels and strokes. The existing tactical plugin projects positions before transmission. The cockpit accepts up to 12 plotted contacts, 10 map labels and 170 segments, rendered with at most 220 short moving strokes plus static rings. Contact IDs are local to the plot. A click is checked against the current map and session. The map clears on unavailable data, stale link or an oversized combined payload.
+The pod block is followed by a tilde and a bounded waypoint availability or transfer status string. While HSD is open, that string has a # suffix containing WAIT or a pipe-separated header, detail, markers, labels and strokes. The existing tactical plugin projects positions before transmission. The cockpit accepts up to 12 plotted contacts, 10 map labels and 170 segments, rendered with at most 220 short moving strokes plus static rings. Contact IDs are local to the plot. A click is checked against the current map and session. The map clears on unavailable data, stale link or an oversized combined payload.
 
 Replies carry token, matching ID, mode code, goal, ticket, result, a comma-separated settings block and a contact list. The block contains two focus IDs, two TDOA IDs, plan, sector, sharing, category, range and watch count. NONE means empty and a dash indicates unavailable data. The list starts with the selected ID or zero and a pipe. Up to 100 pipe-separated rows carry a contact ID, sanitized label and track summary separated by colons. The cockpit reads up to 8192 bytes. The panel assigns IDs by contact name and discards mappings on contact loss or identity changes. Mode 1 means waiting. WIDE, BALANCED and FOCUS use 2, 4 and 6 plus one for TX on. Cockpit code 0 means unavailable. Goal is 0 for unknown or 4/5 for Q3/Q4. See [diagnostics](MFD-TEST.md#diagnostics) for result codes. Data expires after 1.5 seconds.
 

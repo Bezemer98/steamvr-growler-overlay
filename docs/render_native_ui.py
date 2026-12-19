@@ -680,15 +680,28 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT SA   +   RIGHT RDR ATTK   /   REV 19',524,34,25,'#eef6fa')
+    label('EA-18G   /   LEFT SA   +   RIGHT RDR ATTK   /   REV 21',524,34,25,'#eef6fa')
     frames = list(mfd_hsd_frames())
     for display, title in enumerate(['ESM  /  SETUP', 'HSD  /  NORTH UP', 'EMIT  /  INSPECT',
                                      'HSD  /  DCNTR', 'ESM  /  ASSIGN', 'HSD  /  EXPAND',
-                                     'OPERATE  /  CHANNELS', 'HSD  /  INSPECTED TRACK']):
+                                     'OPERATE  /  CHANNELS', 'HSD  /  INSPECTED TRACK',
+                                     '01   SELECT DESTINATION', '02   CONFIRM OVERWRITE', '03   ENTER WAYPOINT']):
         i = display//2
         right = display%2 == 1
         cx = 268+512*(display%2)
         cy = 360+574*(display//2)
+        if display==8:
+            label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
+                  524,2372,15,'#9bbed0')
+            painter.end()
+            assert image.save(str(output/'mfd-test.png'))
+            image = QImage(1560, 660, QImage.Format_RGB32)
+            image.fill(QColor('#111c25'))
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.Antialiasing)
+            label('EA-18G   /   EMIT   /   SEND TO F-18   /   REV 21',780,34,25,'#eef6fa')
+        if display>=8:
+            i,right,cx,cy=1,False,268+512*(display-8),360
         label(title,cx,cy-277,21,'#cff3e1')
         painter.fillRect(cx-250,cy-248,500,500,QColor('#030b08'))
 
@@ -728,6 +741,14 @@ def render_mfd_probe(output):
                              GRW_EMIT_LINE11='NONE',GRW_EMIT_LINE12='SHORAD',GRW_EMIT_LINE13='SELECTED',
                              GRW_EMIT_LINE14='FLIGHT',GRW_EMIT_LINE15='ALL',GRW_EMIT_LINE16='100 NM',
                              GRW_EMIT_LINE17='2 / 8',GRW_EMIT_LINE18='CLEAR')
+        g.params.GRW_JET_LABEL='WPT 51'
+        g.params.GRW_JET_BUTTON={9:'CONFIRM',10:'WAIT'}.get(display,'SEND F18')
+        g.params.GRW_JET_INFO={9:'OVERWRITE WPT 51  PRESS CONFIRM',
+                               10:'TRANSFER / HANDS OFF DDI UFC'}.get(display,'SEND SEL TO WPT 51')
+        g.params.GRW_JET_BUSY=int(display==10)
+        if display>=8:
+            g.params.GRW_FILTER_CURSOR=display-5
+            g.params.GRW_R_MAP_OPEN=int(display!=10)
         g.offsets=lua.table()
         if right or i==3:
             g.params=lua.table_from(frames[i])
@@ -735,10 +756,10 @@ def render_mfd_probe(output):
                 g.params.GRW_ESM_PRIORITY=1
                 g.params.GRW_OPER_CURSOR=7
         lua.execute(radar if right else page)
-    label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
-          524,2372,15,'#9bbed0')
+    label('Generated preview   /   One inspected track   /   Verify the entered waypoint on the right DDI.',
+          780,635,16,'#9bbed0')
     painter.end()
-    assert image.save(str(output/'mfd-test.png'))
+    assert image.save(str(output/'emit-waypoint.png'))
 
 
 def render_hsd_demo(output):

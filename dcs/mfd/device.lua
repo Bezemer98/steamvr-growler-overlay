@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=20 host=SA/RDR input=ESM/OPER/HSD period=0.1")
+trace("device.load revision=21 host=SA/RDR input=ESM/OPER/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -59,7 +59,41 @@ function oper.draw()
     end
     for i,line in ipairs(v) do oper.lines[i]:set(line) end
 end
+local jet={slot=51,status="NO LINK",warning=get_param_handle("GRW_JET_BUSY"),
+           label=get_param_handle("GRW_JET_LABEL"),
+           button=get_param_handle("GRW_JET_BUTTON"),info=get_param_handle("GRW_JET_INFO")}
+function jet.display()
+    jet.label:set("WPT "..jet.slot)
+    jet.warning:set((jet.busy or jet.wait) and 1 or 0)
+    jet.button:set((jet.busy or jet.wait) and "WAIT" or jet.arm and "CONFIRM" or "SEND F18")
+    local msg=jet.status
+    if jet.arm then msg="OVERWRITE WPT "..jet.slot.."  PRESS CONFIRM"
+    elseif jet.wait then msg="REQUESTED / HANDS OFF DDI UFC"
+    elseif msg=="BUSY" then msg="TRANSFER / HANDS OFF DDI UFC"
+    elseif msg=="STOPPING" then msg="CANCELLING / WAIT"
+    elseif msg=="READY" then msg="SEND SEL TO WPT "..jet.slot end
+    jet.info:set(msg)
+end
+function jet.update(status)
+    if jet.status~=status then trace("EMIT jet="..status) end
+    jet.status=status
+    local busy=status=="BUSY" or status=="STOPPING"
+    if emit:get()==1 then
+        if busy then filterCursor:set(5)
+        elseif jet.busy then filterCursor:set(0) end
+    end
+    jet.busy=busy
+    if jet.arm and (status~="READY" or jet.arm.pick~=selected or jet.arm.ticket~=ticket) then
+        jet.arm=nil
+    end
+    if jet.wait and status~="BUSY" and status~="STOPPING" and status~="NO LINK" then
+        if status=="READY" then jet.status="NOT CONFIRMED / CHECK JET" end
+    end
+    jet.wait=nil
+    jet.display()
+end
 local function disarm()
+    if jet.arm then jet.arm=nil; jet.display() end
     if shareUntil>0 and feedback:get()==10 then message(0); untilTime=0 end
     clearUntil,shareUntil=0,0
     lines[18]:set("CLEAR")
@@ -279,6 +313,7 @@ local function close()
     listUpdate("0|")
     resetPlot()
     resetSetup()
+    jet.update("NO LINK")
     feedback:set(6)
 end
 local function connect()
@@ -309,6 +344,7 @@ local function poll()
     if not udp then return end
     local now=clock()
     if (clearUntil>0 and now>clearUntil) or (shareUntil>0 and now>shareUntil) then disarm() end
+    if jet.arm and now>=jet.arm.expires then disarm() end
     for _=1,4 do
         local packet=udp:receive(8192)
         if not packet then break end
@@ -317,9 +353,11 @@ local function poll()
             last,ticket,result=now,tonumber(proof),tonumber(result)
             display(tonumber(code),tonumber(objective))
             local contacts,geometry=list:match("^([^#]+)#(.+)$")
-            local rows,pods=(contacts or list):match("^([^!]+)!(.+)$")
+            local payload,jetState=(contacts or list):match("^([^~]+)~([A-Z0-9 /]+)$")
+            local rows,pods=(payload or contacts or list):match("^([^!]+)!(.+)$")
             listUpdate(rows or contacts or list)
             oper.update(pods)
+            jet.update(jetState or "NO LINK")
             if rightOpen then renderPlot(geometry) end
             if pending and result==1 then pending.deadline=now+6 end
             if pending and result==0 then
@@ -346,6 +384,7 @@ local function poll()
         oper.update()
         resetPlot()
         resetSetup()
+        jet.update("NO LINK")
         message(6)
     end
     if refresh or ticks%4==1 or (rightOpen and ticks%4==3) then
@@ -497,6 +536,38 @@ local function closeRight(reason)
     trace("HSD exit reason="..reason.." restore=RDR")
 end
 
+function jet.press(pb)
+    if pb==14 and not jet.busy then disarm(); return end
+    if jet.wait or jet.status=="STOPPING" or (jet.busy and pb~=14) then return end
+    if pb==12 then
+        disarm()
+        jet.slot=jet.slot==58 and 51 or jet.slot+1
+        jet.display()
+        return
+    end
+    if not udp or not last or pending or ticket==0 then refresh=true; disarm(); return end
+    local now=clock()
+    if now<last or now-last>=1 then refresh=true; disarm(); return end
+    if pb==13 then
+        if selected=="0" or jet.status~="READY" then refresh=true; disarm(); return end
+        local arm=jet.arm
+        if not arm or now>=arm.expires or arm.pick~=selected or arm.ticket~=ticket then
+            jet.arm={pick=selected,ticket=ticket,expires=now+5}
+            trace("EMIT jet confirm required slot="..jet.slot.." id="..selected)
+            jet.display()
+            return
+        end
+        disarm()
+        if rightOpen then closeRight("waypoint upload") end
+    end
+    local action=pb==14 and 48 or 40+(jet.slot-51)
+    local ok,sent=pcall(send,now,action,tonumber(selected))
+    ticket=0
+    jet.wait=ok and sent~=nil
+    trace("EMIT jet field="..action.." sent="..tostring(jet.wait))
+    jet.display()
+end
+
 local function leave(reason)
     disarm()
     filterCursor:set(0)
@@ -588,12 +659,15 @@ local function move(dx,dy,source)
         return
     end
     if emit:get()==1 then
+        if jet.busy or jet.wait then return end
+        disarm()
         local f=filterCursor:get()
         if f>0 then
             if dy>0 then filterCursor:set(0)
             elseif dx<0 and f==1 then switch(false)
-            else filterCursor:set(math.max(1,math.min(2,f+dx))) end
+            else filterCursor:set(math.max(1,math.min(5,f+dx))) end
         elseif dy<0 and position==1 then filterCursor:set(1)
+        elseif dx>0 and math.ceil(position/3)*3>=#rows then filterCursor:set(3)
         elseif dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
         return
     end
@@ -763,6 +837,18 @@ local function press(code)
         return true
     end
     if pb and not onSA then return false end
+    if open and onSA and emit:get()==1 then
+        if pb and pb>=12 and pb<=14 then
+            if not jet.busy then filterCursor:set(0) end
+            jet.press(pb)
+            return true
+        end
+        if jet.busy or jet.wait then
+            if assigned and not rightAssigned and code==3106 and filterCursor:get()==5 then jet.press(14) end
+            return pb or (assigned and not rightAssigned and code>=3102 and code<=3106)
+        end
+        if pb then disarm() end
+    end
     if pb==18 then leave("PB18"); return true end
     if pb then
         if pb==5 then oper.toggle()
@@ -792,6 +878,7 @@ local function press(code)
     elseif code==3105 then move(0,1,"down")
     elseif code==3106 and emit:get()==3 then oper.press(oper.cursor:get(),"TDC")
     elseif code==3106 and emit:get()==2 then setupPress(setupCursor:get(),"TDC")
+    elseif code==3106 and emit:get()==1 and filterCursor:get()>=3 then jet.press(9+filterCursor:get())
     elseif code==3106 and emit:get()==1 and filterCursor:get()>0 then choose(17+filterCursor:get(),"TDC")
     elseif code==3106 and emit:get()==1 then inspectRow((position-1)%3+1,"TDC")
     elseif code==3106 then choose(field,"TDC")
@@ -897,5 +984,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=20")
+    trace("release revision=21")
 end

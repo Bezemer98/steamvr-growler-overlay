@@ -7,7 +7,7 @@ do
     local choices = {"WIDE","BALANCED","FOCUS","Q3","Q4"}
     local ticket, generation, high = 0, 0, 0
     local owner, context, unit, snapshot, pending
-    local outcome, receiverStatus
+    local outcome, receiverStatus, jetRequest, jetResult, jetUntil, jetStarted
     local function report(message)
         log.write("GrowlerMFD",log.INFO,"ESM bridge "..message)
     end
@@ -186,6 +186,7 @@ do
     end
     local function shutdown()
         outcome,receiverStatus=nil,nil
+        jetRequest,jetResult,jetUntil=nil,nil,nil
         hsd.mfdUntil=nil
         mapIds,previousPlot={},nil
         ids={}
@@ -205,7 +206,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r20 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r21 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -223,6 +224,65 @@ do
             end
         end
         return nil
+    end
+    -- Only the native hook sees the emitter name. The relay and mission
+    -- independently resolve and validate one fresh estimate at dispatch.
+    local function jetReady()
+        if hsd.jetBusy then return hsd.jetCancelPending and "STOPPING" or "BUSY" end
+        if hsd.jetMode then return "EXIT PANEL JET MODE" end
+        if not state.waypointExport or state.waypointEstimateVersion~=1 or hsd.jetAvailable~=true then
+            return "JET EXPORT OFFLINE"
+        end
+        local track=inspected()
+        if not track then return "SELECT TRACK" end
+        for i,t in ipairs(targets) do
+            if i>100 then break end
+            if t.name==hsd.emitter then
+                local tr=t.track
+                if not tr.northM or not tr.latitude or not tr.longitude or (tr.quality or 0)<2 then
+                    return "NEED Q2 LOCATION"
+                end
+                if (tr.age or 999)>15 then return "STALE TRACK" end
+                return "READY"
+            end
+        end
+        return "SELECT TRACK"
+    end
+    local function jetControl(field,pick)
+        if field==48 then
+            if not hsd.jetBusy or hsd.jetCancelPending then return end
+            send("jet_cancel")
+            hsd.jetCancelPending=true
+            report("JET cancel requested")
+        else
+            local why=jetReady()
+            if why~="READY" or pick==0 or ids[hsd.emitter]~=pick then
+                report("JET rejected eligibility="..why)
+                return
+            end
+            hsd.jetStart=51+field-40
+            send("jet_send","",{hsd.emitter})
+            hsd.jetBusy,hsd.jetRequest=true,sequence
+            hsd.jetCancelPending,hsd.jetMessage=false,"Preparing waypoint transfer..."
+            jetRequest,jetStarted=sequence,false
+            report("JET dispatch track="..inspected().." slot="..hsd.jetStart)
+        end
+        render()
+    end
+    local function jetStatus(now)
+        if hsd.jetBusy then
+            -- Do not mistake an old completion message for a dropped send.
+            if jetRequest and lastAccepted>=jetRequest then jetStarted=true end
+            return jetReady()
+        end
+        if jetRequest then
+            local msg=hsd.jetMessage or ""
+            jetResult=jetStarted and msg:match("^ENTERED") and "ENTERED / VERIFY IN JET" or "STOPPED / CHECK JET"
+            report("JET result="..jetResult.." slot="..hsd.jetStart)
+            jetUntil,jetRequest=now+6,nil
+        end
+        if jetUntil and now<jetUntil then return jetResult end
+        return jetReady()
     end
     local function watchKey(e)
         local ids={}
@@ -414,12 +474,14 @@ do
         if rebound and context then hsd.emitter=nil end
         local identity=signature(esm,settings,mode,goal)
         local changed=rebound or owner~=port
+        if changed then jetRequest,jetResult,jetUntil=nil,nil,nil end
+        local cancelable=hsd.jetBusy and not hsd.jetCancelPending and code>1
         if changed or code==1 then outcome=nil end
         local sim=esm.testReceiver
         local status=code==1 and "offline" or string.format("partners=%s sharing=%s sim=%s slots=%s",
             tostring(esm.available),tostring(esm.sharing),sim and tostring(sim.live) or "absent",tostring(esm.tdoaUsed))
         if changed or status~=receiverStatus then report("TDOA "..status); receiverStatus=status end
-        if changed or snapshot~=identity or not writable then ticket=0 end
+        if changed or snapshot~=identity or not (writable or cancelable) then ticket=0 end
         context,unit,owner,snapshot=state.commandContext,state.unit,port,identity
         local result=writable and 0 or 5
         if pending then
@@ -450,6 +512,14 @@ do
                 result=outcome.result
                 report("recovered request="..string.format("%.0f",proof).." result="..result)
             end
+        elseif field>=40 then
+            local allowed=field==48 and cancelable or field<48 and writable
+            if allowed and not pending and proof~=0 and proof==ticket and id>high then
+                high,ticket=id,0
+                jetControl(field,pick)
+            else
+                report("JET blocked stale or unavailable field="..field)
+            end
         elseif field>=21 and field<=30 then
             if onMap and writable and not pending and proof~=0 and proof==ticket and id>high then
                 high,ticket=id,0
@@ -475,7 +545,7 @@ do
             end
             if remember then outcome={id=id,result=result,at=now} end
         end
-        if writable and not pending and ticket==0 then
+        if (writable or cancelable) and not pending and ticket==0 then
             generation=math.max(generation+1,math.floor(now*1000))
             ticket=generation
         end
@@ -486,7 +556,7 @@ do
             snapshot=signature(esm,settings,mode,goal)
         end
         local cards=code>1 and podData(false) or "-"
-        list=list.."!"..cards
+        list=list.."!"..cards.."~"..(code>1 and jetStatus(now) or "NO LINK")
         if onMap then
             local ok,data=pcall(function()
                 if code==1 or hsd.jetBusy then return "WAIT" end
@@ -517,7 +587,7 @@ do
             local raw,ip,port=server:receivefrom(120)
             if not raw then break end
             local token,id,proof,field,pick,onMap=raw:match("^([a-f0-9]+) (%d+) (%d+) (%d%d?) (%d+) ([01])$")
-            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=39
+            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=48
                and math.abs(now-tonumber(id)/1000)<1 then
                 handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick),onMap=="1")
             end
@@ -528,7 +598,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r20 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r21 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)
