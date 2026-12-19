@@ -108,6 +108,36 @@ class SoloReceiverTests(unittest.TestCase):
 
 
 class SoloMissionTests(unittest.TestCase):
+    def test_existing_wingman_preserves_routes_and_rejects_second_client(self):
+        source=Path('missions/Marianas Growler HSD Test.miz')
+        lua=LuaRuntime()
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ZipFile(source) as original:
+            template=Path(temp)/'carrier.miz'
+            output=Path(temp)/'ai.miz'
+            lua.execute(original.read('mission'))
+            mission=builder.base.read_table(lua.globals().mission)
+            with self.assertRaises(ValueError):
+                builder.existing_pair(mission)
+            mission['theatre']='Syria'
+            for country in mission['coalition']['blue']['country'].values():
+                for group in country.get('plane',{}).get('group',{}).values():
+                    for unit in group['units'].values():
+                        if unit['name']=='[EA-18G]1-2': unit['skill']='High'
+                        if unit['name']=='[EA-18G]1-1': unit['skill']='Player'
+            with ZipFile(template,'x') as fixture:
+                for name in original.namelist():
+                    fixture.writestr(name,'mission = '+builder.base.as_lua(mission)
+                                     if name=='mission' else original.read(name))
+            config=builder.build(template,output,existing_wingman=True)
+            self.assertEqual(config['unitName'],'[EA-18G]1-2')
+            with ZipFile(output) as archive:
+                lua.execute(archive.read('mission'))
+                result=builder.base.read_table(lua.globals().mission)
+                self.assertEqual(result['coalition'],mission['coalition'])
+                self.assertEqual(result['start_time'],mission['start_time'])
+                self.assertEqual(result['trigrules'][1]['actions'][1]['file'],'ResKey_GrowlerSoloESMTest')
+                self.assertIn(b'[EA-18G]1-2',archive.read('l10n/DEFAULT/Growler_ESM_Test.lua'))
+
     def test_generated_archive_geometry_resources_and_adapter(self):
         template=Path('missions/Marianas Growler HSD Test.miz')
         original=template.read_bytes()

@@ -64,7 +64,26 @@ def configure(mission):
     return dict(version=1,enabled=True,busy=False,unitName='[EA-18G]1-4',ownerName='[EA-18G]1-1')
 
 
-def build(template,output):
+def existing_pair(mission):
+    """Use a named AI wingman without changing flight plans or loadouts."""
+    owner, peer = '[EA-18G]1-1', '[EA-18G]1-2'
+    units = {}
+    for country in mission['coalition']['blue']['country'].values():
+        for group in country.get('plane', {}).get('group', {}).values():
+            for unit in group['units'].values():
+                name = unit.get('name')
+                if name in (owner, peer):
+                    if name in units or unit.get('type') != 'EA-18G':
+                        raise ValueError(f'Expected a unique EA-18G named {name}')
+                    units[name] = unit
+    if units.get(owner, {}).get('skill') not in ('Client', 'Player'):
+        raise ValueError(f'Expected a player slot named {owner}')
+    if units.get(peer, {}).get('skill') not in ('Average', 'Good', 'High', 'Excellent', 'Random'):
+        raise ValueError(f'Expected an AI wingman named {peer}')
+    return dict(version=1, enabled=True, busy=False, unitName=peer, ownerName=owner)
+
+
+def build(template,output,*,existing_wingman=False):
     if template.resolve()==output.resolve() or output.exists():
         raise ValueError('Use a new, separate mission output filename')
     lua=LuaRuntime()
@@ -74,30 +93,45 @@ def build(template,output):
         script=[n for n in archive.namelist() if n.endswith('/Growler_AEA_Script.lua')]
         if len(script)!=1: raise ValueError('Expected one integrated adapter')
         mission=base.read_table(load(archive.read('mission').decode('utf-8-sig'),'mission'))
-        config=configure(mission)
+        config=existing_pair(mission) if existing_wingman else configure(mission)
         resource=base.read_table(load(archive.read('l10n/DEFAULT/mapResource').decode('utf-8-sig'),'mapResource'))
         key='ResKey_GrowlerSoloESMTest'
-        if key in resource: raise ValueError('Template already contains the solo ESM helper')
+        if (key in resource or 'Growler_ESM_Test.lua' in resource.values()
+                or 'l10n/DEFAULT/Growler_ESM_Test.lua' in archive.namelist()):
+            raise ValueError('Template already contains the solo ESM helper')
         resource[key]='Growler_ESM_Test.lua'
         action='a_do_script_file(getValueResourceByKey("'+key+'")); '
-        loader=next((i for i,v in mission['trig']['actions'].items() if 'a_do_script_file' in v),None)
-        if loader is None: raise ValueError('Template has no adapter startup action')
-        mission['trig']['actions'][loader]=action+mission['trig']['actions'][loader]
+        loaders=[(i,k) for k,v in resource.items() if v=='Growler_AEA_Script.lua'
+                 for i,text in mission['trig']['actions'].items()
+                 if f'a_do_script_file(getValueResourceByKey("{k}"))' in text]
+        if len(loaders)!=1: raise ValueError('Expected one adapter startup action')
+        loader,adapter_key=loaders[0]
         rule=mission['trigrules'][loader]
+        if not any(a.get('file')==adapter_key for a in rule['actions'].values()):
+            raise ValueError('Adapter trigger and editor rule differ')
+        mission['trig']['actions'][loader]=action+mission['trig']['actions'][loader]
         actions=rule['actions']
         rule['actions']={1:dict(predicate='a_do_script_file',file=key),**{i+1:v for i,v in actions.items()}}
         dictionary=base.read_table(load(archive.read('l10n/DEFAULT/dictionary').decode('utf-8-sig'),'dictionary'))
-        dictionary[mission['sortie']]='Marianas Growler SOLO TDOA TEST'
-        dictionary[mission['descriptionText']]=(
-            'ONE-CLIENT TEST. Use [EA-18G]1-1. AI [EA-18G]1-4 is a SIMULATED receiver, not a client. '
-            'Start airborne at 32800 ft, 428 KTAS, northbound. Maintain the 35 km route leg for the first 150 seconds. '
-            'Partner starts 40 km (21.6 NM) to your right, at equal altitude and speed. '
-            'Keep jammer TX OFF. ESM SETUP: BALANCED, ALL THREATS, ALL ROUND, FLIGHT. '
-            'Without manual TDOA, expect cooperative AoA only. Select Big Bird in TDOA SLOT 1, '
-            'then Clam Shell or Flap Lid in SLOT 2. STATUS should show TDOA ACTIVE when geometry permits. '
-            'F10 ESM TEST provides partner slot usage, BUSY/FREE and ENABLED/DISABLED. '
-            'No spare slot means no acceptance. Disabled receiver must stop contributing. '
-            'This tests mission-side cooperation, not a second client network or VR headset.')
+        if existing_wingman:
+            dictionary[mission['sortie']]=mission['theatre']+' Growler AI TDOA test'
+            description=mission['descriptionText']
+            dictionary[description]=(
+                'AI TDOA TEST. Fly [EA-18G]1-1. AI [EA-18G]1-2 is a simulated receiver. '
+                'Check F10 > ESM TEST for partner status. Use FLIGHT sharing and select '
+                'a TDOA slot. Timing fixes depend on geometry.\n'+dictionary.get(description,''))
+        else:
+            dictionary[mission['sortie']]='Marianas Growler SOLO TDOA TEST'
+            dictionary[mission['descriptionText']]=(
+                'ONE-CLIENT TEST. Use [EA-18G]1-1. AI [EA-18G]1-4 is a SIMULATED receiver, not a client. '
+                'Start airborne at 32800 ft, 428 KTAS, northbound. Maintain the 35 km route leg for the first 150 seconds. '
+                'Partner starts 40 km (21.6 NM) to your right, at equal altitude and speed. '
+                'Keep jammer TX OFF. ESM SETUP: BALANCED, ALL THREATS, ALL ROUND, FLIGHT. '
+                'Without manual TDOA, expect cooperative AoA only. Select Big Bird in TDOA SLOT 1, '
+                'then Clam Shell or Flap Lid in SLOT 2. STATUS should show TDOA ACTIVE when geometry permits. '
+                'F10 ESM TEST provides partner slot usage, BUSY/FREE and ENABLED/DISABLED. '
+                'No spare slot means no acceptance. Disabled receiver must stop contributing. '
+                'This tests mission-side cooperation, not a second client network or VR headset.')
         adapter=(ROOT/'dcs/Growler_AEA_Script.lua').read_bytes()
         helper=('GROWLER_ESM_TEST = '+base.as_lua(config)+'\n').encode()+ (ROOT/'dcs/Growler_ESM_Test.lua').read_bytes()
         replacements={'mission':('mission = '+base.as_lua(mission)).encode(),
@@ -119,4 +153,8 @@ def build(template,output):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('template',type=Path); parser.add_argument('output',type=Path)
-    args=parser.parse_args(); build(args.template,args.output); print(args.output.resolve())
+    parser.add_argument('--existing-wingman', action='store_true',
+                        help='Use existing EA-18G player 1-1 and AI 1-2 on the original route')
+    args=parser.parse_args()
+    build(args.template,args.output,existing_wingman=args.existing_wingman)
+    print(args.output.resolve())

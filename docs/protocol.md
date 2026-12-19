@@ -342,11 +342,11 @@ live, used, pending, bounded lastAction and optional lastResult. These describe
 requested/applied test state, not geolocation success. Capability 4 and protocol
 v1 remain unchanged. The non-player AI still cannot authenticate commands.
 
-## Optional dual DDI test r19
+## Optional dual DDI test r20
 
 Right RDR ATTK hosts HSD and supplies the visibility flag independently of left SA, ESM, EMIT, ASSIGN or OPERATE. Both displays use a single cockpit connection and share selection and request state.
 
-The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket, field, numeric contact ID or one-based pod index (zero on polls) and a final 0/1 cockpit HSD visibility flag. The ID must be within one second. Field 0 polls every 400 ms or on SYNC. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4. Field 6 inspects a live contact through the existing panel hsd.emitter selection. This is a local UI action.
+The installer places an independent random high port and 64-character hex token in both installed Lua files. Keep those files and their backups private. The native panel accepts at most four loopback datagrams per 100 ms, reading up to 120 bytes each. Space-separated requests contain the token, 13-digit millisecond ID, ticket, field, numeric contact ID or one-based pod index (zero on polls) and a final 0/1 cockpit HSD visibility flag. The ID must be within one second. Field 0 polls every 400 ms or on SYNC. During a pending command the poll uses its ticket field to identify the original 13-digit request. Otherwise the cockpit sends zero there. This is only a result lookup. The panel retains one result for up to six seconds after completion, scoped to the current port, unit and command context. A matching poll can return the result with a fresh snapshot and current ticket. A changed binding or lost live state clears the saved result. A poll cannot dispatch the original write again. Fields 1–5 select WIDE, BALANCED, FOCUS, Q3 and Q4. Field 6 inspects a live contact through the existing panel hsd.emitter selection. This is a local UI action.
 
 Fields 7–10 assign focus 1/2 and TDOA 1/2. Fields 11–13 cycle threat plan, sector and sharing. Fields 14–17 clear the four slots in the same order. Fields 18 and 19 control native list filtering and range. Field 20 toggles the inspected track family in the custom watchlist. The hook resolves the opaque contact ID against the inspected live track, never a row number. It checks slot conflicts and native choices before dispatch.
 

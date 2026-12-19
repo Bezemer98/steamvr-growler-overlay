@@ -7,6 +7,7 @@ do
     local choices = {"WIDE","BALANCED","FOCUS","Q3","Q4"}
     local ticket, generation, high = 0, 0, 0
     local owner, context, unit, snapshot, pending
+    local outcome, receiverStatus
     local function report(message)
         log.write("GrowlerMFD",log.INFO,"ESM bridge "..message)
     end
@@ -184,6 +185,7 @@ do
             table.concat(labels,";").."|"..table.concat(segments)
     end
     local function shutdown()
+        outcome,receiverStatus=nil,nil
         hsd.mfdUntil=nil
         mapIds,previousPlot={},nil
         ids={}
@@ -203,7 +205,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r19 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r20 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -412,6 +414,11 @@ do
         if rebound and context then hsd.emitter=nil end
         local identity=signature(esm,settings,mode,goal)
         local changed=rebound or owner~=port
+        if changed or code==1 then outcome=nil end
+        local sim=esm.testReceiver
+        local status=code==1 and "offline" or string.format("partners=%s sharing=%s sim=%s slots=%s",
+            tostring(esm.available),tostring(esm.sharing),sim and tostring(sim.live) or "absent",tostring(esm.tdoaUsed))
+        if changed or status~=receiverStatus then report("TDOA "..status); receiverStatus=status end
         if changed or snapshot~=identity or not writable then ticket=0 end
         context,unit,owner,snapshot=state.commandContext,state.unit,port,identity
         local result=writable and 0 or 5
@@ -428,6 +435,7 @@ do
             else result=1 end
             if result~=1 then
                 report("field="..pending.field.." result="..result.." live="..settings)
+                if outcome then outcome.result,outcome.at=result,now end
                 pending=nil
             end
         end
@@ -435,7 +443,14 @@ do
         if onMap~=(hsd.mfdUntil~=nil) then report("HSD feed="..tostring(onMap)) end
         hsd.mfdUntil=onMap and now+1.25 or nil
         local inspect
-        if field>=21 and field<=30 then
+        -- A scheduled poll can overtake a command reply in the cockpit.
+        -- Recover its result with fresh state, never replay a SET or ticket.
+        if field==0 then
+            if result==0 and outcome and proof==outcome.id and now>=outcome.at and now-outcome.at<6 then
+                result=outcome.result
+                report("recovered request="..string.format("%.0f",proof).." result="..result)
+            end
+        elseif field>=21 and field<=30 then
             if onMap and writable and not pending and proof~=0 and proof==ticket and id>high then
                 high,ticket=id,0
                 mapControl(field,pick)
@@ -447,7 +462,8 @@ do
             else
                 report("inspection blocked")
             end
-        elseif field>0 then
+        else
+            local remember=not changed and code>1 and not pending and (not outcome or id>outcome.id)
             if not writable or pending or proof==0 or proof~=ticket or id<=high then
                 result=pending and 1 or 2
                 report("blocked field="..field.." stale, busy or unavailable")
@@ -457,6 +473,7 @@ do
                 else result=request(esm,field,pick,now) end
                 report("field="..field.." result="..result.." live="..settings)
             end
+            if remember then outcome={id=id,result=result,at=now} end
         end
         if writable and not pending and ticket==0 then
             generation=math.max(generation+1,math.floor(now*1000))
@@ -490,7 +507,7 @@ do
         stage="receive"
     end
     local function respond()
-        if not running then ticket,pending=0,nil; return end
+        if not running then ticket,pending,outcome=0,nil,nil; return end
         local now=socket.gettime()
         if now<nextPoll then return end
         nextPoll=now+0.1
@@ -511,7 +528,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r19 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r20 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)

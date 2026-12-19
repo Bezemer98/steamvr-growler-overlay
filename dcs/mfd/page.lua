@@ -170,4 +170,4 @@ for i, text in ipairs(labels) do
     statusLine("GRW_EW_LABEL_"..i,-300,0)
     statusLine("GRW_ESM_REPORT_"..i,-350,1)
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=19 left=SA") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=20 left=SA") end

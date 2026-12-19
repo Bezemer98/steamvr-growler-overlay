@@ -460,7 +460,7 @@ class NativeDisplayTests(unittest.TestCase):
                 self.lua.execute("""
                     package.loaded.socket.udp=function() return {
                         settimeout=function()return true end, setsockname=function()return true end,
-                        receivefrom=function()local v=message; message=nil; return v,"127.0.0.1",43210 end,
+                        receivefrom=function()local v=message; message=nil; return v,"127.0.0.1",sourcePort or 43210 end,
                         sendto=function(_,v)displayReply=v; return #v end}
                     end
                 """)
@@ -504,6 +504,66 @@ class NativeDisplayTests(unittest.TestCase):
         self.assertEqual(send(35,1), 1)
         self.assertEqual(panel.requests[-1]["action"],"xmit")
         self.assertEqual(panel.requests[-1]["value"],"ON")
+
+    def test_operate_poll_overtakes_duplicate_and_confirmed_replies(self):
+        self.setup_slots()
+        self.lua.execute("""
+            local pod={id="P6",type="ALQ99_LOW",mode="BARRAGE",role="ATTACK",band="L_S",
+                       power="LOW",heat=33,capacity=2,channels={}}
+            state.jammingVersion=1; state.jammingTransportVersion=1
+            state.podAssignmentVersion=1; state.podAssignmentTransportVersion=1
+            state.jammingPods={pod}
+            jamming={bands={},editable=function() return true end, allowed=function() return true end,
+                     reason=function() return "IN P3 / CH1" end, pod=function() return pod end}
+            state.esm.available=1; state.esm.testReceiver={live=true}; state.esm.tdoaUsed=0
+            pollStatus(); tap(3205)
+            indications[1]="GRW_HSD_READY GRW_OPER_TITLE GRW_HSD_PRIORITY"
+            tap(3220)
+            local write=request
+            -- A scheduled status request is already in flight before the
+            -- panel's immediate DUPLICATE reply reaches the indicator.
+            update()
+            local poll=request
+            assert(write~=poll)
+            request=write; now=now+.2; hook.onSimulationFrame()
+            assert(reply:find(" 9 NONE,"))
+            request=poll; update()
+            assert(params.GRW_ESM_FEEDBACK==1)
+            frame()
+            assert(params.GRW_ESM_FEEDBACK==9 and #commands==0)
+            tap(3210); frame()
+            assert(commands[1]=="pod_power=P6:NORM")
+            pod.power="NORM"; lastAccepted=lastAccepted+1; lastReply=now
+            advance(4); now=now+.2; hook.onSimulationFrame()
+            assert(reply:find(" 4 NONE,"))
+            reply=nil
+            advance(4); frame()
+            assert(params.GRW_ESM_FEEDBACK==4 and params.GRW_OPER_LINE5=="NORM" and #commands==1)
+            assert(table.concat(events,"|"):find("TDOA partners=1 sharing=FLIGHT sim=true slots=0",1,true))
+            -- Another selection must not inherit the cached success.
+            tap(3220); frame(); assert(params.GRW_ESM_FEEDBACK==9)
+            assert(#commands==1)
+        """)
+
+    def test_operate_cached_result_is_bound_to_sender_and_pilot(self):
+        panel = self.installed_panel()
+        status = panel.jamming_status(unit="Growler", commandContext="pilot", **panel.esm_status())
+        g = panel.lua.globals()
+        def send(field, proof):
+            g.now += .25
+            g.message = f"{'b'*64} {round(g.now*1000)} {proof} {field} 3 0"
+            panel.update(status=status)
+            return list(map(int, g.displayReply.split()[1:6]))
+        ticket = send(0,0)[3]
+        blocked = send(32,ticket)
+        self.assertEqual(blocked[4],2)
+        self.assertEqual(send(0,blocked[0]+1)[4],0)
+        self.assertEqual(send(0,blocked[0])[4],2)
+        status['commandContext']='other'
+        self.assertEqual(send(0,blocked[0])[4],0)
+        blocked = send(32,send(0,0)[3])
+        g.sourcePort=43211
+        self.assertEqual(send(0,blocked[0])[4],0)
 
     def test_operate_bezel_tdc_selection_confirmation_and_stale(self):
         self.setup_slots()

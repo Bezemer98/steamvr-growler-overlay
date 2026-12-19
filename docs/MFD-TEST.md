@@ -1,4 +1,4 @@
-# EA-18G · OPERATE and HSD · revision 19
+# EA-18G · OPERATE and HSD · revision 20
 
 Select **RDR ATTK main on the right** and **TAC → SA (PB13) → ESM (PB4) on the left**. Press **left PB6 R HSD** to open HSD on the right. The boxed label confirms the request. Both A/A and A/G radar main pages are supported hosts. DATA, backup and other formats do not provide the HSD entry marker.
 
@@ -13,11 +13,27 @@ The preview renders the actual page Lua with simulated priority. HSD frames use 
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 18 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–17. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 19 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–18. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r18`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and both MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
-## Revision 19 OPERATE flight check
+## Revision 20 regression flight
+
+The r19 preview still shows the current layout. Verify that left SA and the panel report r20. The radar and input components remain at r18.
+
+1. For a one-pilot Syria test, use the separate AI test copy. Fly [EA-18G]1-1 with the existing AI [EA-18G]1-2 active. Check F10 → ESM TEST → Print partner slot usage and the native ESM status. With FLIGHT sharing enabled look for `TDOA partners=1 sharing=FLIGHT sim=true` in the client log. A live partner alone does not establish a timing fix. Assign a TDOA slot and check geometry separately.
+2. With right HSD open, try assigning the same inspected contact to a second channel on a compatible pod. Expect DUPLICATE promptly. Try a mode or power change unavailable for that pod and expect BLOCKED. The next valid input should work without a six-second pause.
+3. Check that the normal panel and both DDIs stay in sync. A `recovered request=` log entry means the current status poll recovered a missed reply. There should be only one dispatch per action.
+
+To build a separate copy from an existing blue EA-18G player 1-1 and AI 1-2, use the project environment and a new filename.
+
+```powershell
+python scripts/build-solo-tdoa-mission.py "Syria Growler Pair TDOA.miz" "Syria Growler Pair TDOA - AI Test.miz" --existing-wingman
+```
+
+For two human pilots use two Client slots and the normal adapter without the simulated receiver helper.
+
+## OPERATE flight check
 
 Choose an EA-18G with at least one jammer pod and a compatible mission with per-pod controls. Inspect a contact on right HSD. Check the ID in the left SEL line, then press **left PB5 OPER**. Compare the native panel with the DDI and repeat with the panel hidden.
 
@@ -113,9 +129,9 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB4`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential SA bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `TDC owner=`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Fields 1–3 are WIDE/BAL/FOCUS, 4–6 are Q3/Q4/SYNC. |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `page.load revision=19 left=SA`, `revision=18 right=RDR`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
+| `page.load revision=20 left=SA`, `revision=18 right=RDR`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
 | `HSD feed`, `HSD scene`, `HSD display`, `HSD command`, `HSD inspect` | Compare contact and stroke counts with what is drawn. Check that the feed releases on exit. |
-| `EW panel r19`, `EW status=` | Check device.load revision=19. Search for `OPER pod=`, `OPER blocked` and `ESM bridge pod_`. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r20`, `EW status=` | Check device.load revision=20. Search for `OPER pod=`, `OPER blocked` and `ESM bridge pod_`. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
 | `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF, 11 band mismatch, 12 stale track, 13 insufficient quality. Goal codes 4 and 5 mean Q3 and Q4. |
 

@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=19 host=SA/RDR input=ESM/OPER/HSD period=0.1")
+trace("device.load revision=20 host=SA/RDR input=ESM/OPER/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -301,7 +301,9 @@ local function connect()
 end
 local function send(now,index,pick)
     seq=math.max(seq+1,math.floor(now*1000))
-    return udp:send(string.format("%s %.0f %.0f %d %d %d",key,seq,index==0 and 0 or ticket,index,pick or 0,rightOpen and 1 or 0))
+    -- Poll for the outcome of an outstanding write without dispatching it again.
+    local proof=index==0 and (pending and pending.id or 0) or ticket
+    return udp:send(string.format("%s %.0f %.0f %d %d %d",key,seq,proof,index,pick or 0,rightOpen and 1 or 0))
 end
 local function poll()
     if not udp then return end
@@ -628,9 +630,9 @@ local function choose(index,source,pick)
     local ok,sent=pcall(send,now,index,pick or tonumber(selected))
     ticket=0
     if ok and sent then
-        pending={index=index,deadline=now+6}
+        pending={index=index,id=seq,deadline=now+6}
         message(1)
-        trace("ESM requested field="..index)
+        trace("ESM requested field="..index.." request="..string.format("%.0f",seq))
     else
         message(2)
         untilTime,refresh=now+1.5,true
@@ -895,5 +897,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=19")
+    trace("release revision=20")
 end
