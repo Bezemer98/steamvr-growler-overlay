@@ -1,0 +1,65 @@
+site_name: Growler EW
+site_description: DCS World • EA-18G pilot and integration manual
+repo_url: https://github.com/Bezemer98/steamvr-growler-overlay
+edit_uri: ''
+docs_dir: handbook
+site_dir: build/manual-site
+use_directory_urls: false
+theme:
+  name: material
+  font: false
+  icon:
+    logo: material/radar
+  palette:
+    - scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Light cockpit
+    - scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Dark cockpit
+  features:
+    - navigation.tabs
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+plugins:
+  - search
+markdown_extensions:
+  - tables
+  - fenced_code
+  - toc:
+      permalink: true
+extra_css: [style.css]
+nav:
+  - Welcome: index.md
+  - Start here:
+      - Pilot installation: install.md
+      - First flight: flight.md
+      - Troubleshooting: faults.md
+  - Pilot manual:
+      - DDI and HOTAS: cockpit.md
+      - Cockpit walkthrough: walkthrough.md
+      - HSD and datalink: map.md
+      - ESM and track quality: collection.md
+      - Events and alerts: events.md
+      - Cooperative fixes: timing.md
+      - Pods and channels: attack.md
+      - Monitoring and recovery: monitor.md
+      - Waypoint transfer: transfer.md
+      - Practice flights: training.md
+      - Terminology: glossary.md
+  - Mission and server:
+      - Mission Editor: mission.md
+      - Server installation: server.md
+      - Multiplayer checks: checks.md
+  - Developers:
+      - Architecture: architecture.md
+      - API and transport: protocol.md
+      - Cockpit and rendering: rendering.md
+      - Development and tests: development.md
+      - Publishing and releases: publishing.md
+  - Downloads: downloads.md
+  - Revision notes: revisions.md

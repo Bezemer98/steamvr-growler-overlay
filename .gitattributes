@@ -4,6 +4,7 @@
 *.json text eol=lf
 *.lua text eol=lf
 *.png binary
+handbook/downloads/*.pdf binary
 
 # Preserve the supplied gameplay baseline and its byte-identical adapter prefix.
 Growler_AEA_Script_v2_0_jam_rework.lua -text

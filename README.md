@@ -1,46 +1,33 @@
-# Growler EW SteamVR
+# EA-18G Growler EW for DCS World
 
-The native DCS panel controls Growler electronic warfare through the current
-DCS multiplayer session. Each pilot controls the aircraft they occupy. The
-panel uses the DCS cursor and opens with **Ctrl+Shift+J**.
+A multiplayer electronic warfare simulation for DCS World. Inspect individual radar tracks, share observations with your flight and manage simulated pods through a native DCS panel. The optional CJS cockpit integration brings ESM, JAM and MON to the left DDI and HSD to the right.
 
-## Install
+[**Open the handbook**](handbook/index.md) · [Illustrated PDF](handbook/downloads/growler-manual.pdf) · [Kneeboard cards](handbook/downloads.md) · [Revision notes](handbook/revisions.md)
 
-The optional EA-18G cockpit test changes the CJS Player Module and the
-shared DCS client input loader. Close DCS, remove any earlier test with
-**uninstall-mfd.bat**, then run **autoinstall-mfd.bat**.
-See [MFD testing and rollback](docs/MFD-TEST.md).
+![ESM, JAM and MON workflow](handbook/images/sortie.png)
 
-- On the dedicated server, close DCS and run **autoinstall-server.bat**. It
-  backs up the Growler hook and the selected mission before updating them.
-- On each pilot PC, close DCS and run **autoinstall.bat**. It finds the DCS
-  executable and Saved Games profile, installs the native panel, and
-  registers a local relay that starts when you launch DCS normally.
-- Join the server and enter an eligible `[EA-18G]` slot. Open the panel and
-  check for **READY**.
+## Start here
 
-The server runs EW inside DCS. The pilot relay listens only on loopback.
-See [installation and migration](docs/DCS-SESSION.md) and the
-[live test evidence](docs/evidence/dcs-session-2026-11-09.md).
+| Role | First steps |
+| --- | --- |
+| Pilot | Close DCS and run `autoinstall.bat`. Join a configured slot, press **Ctrl+Shift+J** and check **READY**. [Installation](handbook/install.md) · [First flight](handbook/flight.md) |
+| Mission designer | Name client units like `[EA-18G]1-1` and embed the integrated script once. [Mission Editor](handbook/mission.md) |
+| Server admin | Close DCS Server. Confirm the mission and profile, then run `autoinstall-server.bat`. [Server guide](handbook/server.md) · [Multiplayer checks](handbook/checks.md) |
+| Developer | [Architecture](handbook/architecture.md) · [Session API](handbook/protocol.md) · [Development and testing](handbook/development.md) · [Build the site](handbook/publishing.md) |
 
-## Controls and gameplay
+## Pilot manual
 
-The [HSD](docs/TACTICAL-MAP.md) supports emitter selection, coordinate pages
-and EW datalink. The native installer bundles the cockpit component for
-[SEND TO JET](docs/FA18-SEND-TO-JET.md). Existing F10 controls remain available.
-The separate [ESM tab](docs/ESM-SETTINGS.md) controls passive collection priorities,
-focus objectives, cooperative fixes and track retention.
-The `new-jamming` branch adds [per-pod barrage and deception](docs/NEW-JAMMING.md),
-using the existing ESM tracks and native EW panel. Live DCS calibration is pending.
-For testing with one connected pilot, use the [solo TDOA mission](docs/SOLO-TDOA-TEST.md).
-On the radar jamming branch, select individual radars within a battery;
-each offensive channel affects one radar unit. See [radar jamming](docs/RADAR-JAMMING.md)
-for the behaviour, update requirements and test procedure.
+- [DDI and HOTAS](handbook/cockpit.md) · [Cockpit walkthrough](handbook/walkthrough.md) · [HSD and datalink](handbook/map.md)
+- [ESM](handbook/collection.md) · [Events and alerts](handbook/events.md) · [Cooperative fixes](handbook/timing.md)
+- [Pods and channels](handbook/attack.md) · [Monitoring](handbook/monitor.md) · [Waypoint transfer](handbook/transfer.md)
+- [Training exercises](handbook/training.md) · [Terminology](handbook/glossary.md) · [Troubleshooting](handbook/faults.md)
 
-The supplied `Growler_AEA_Script_v2_0_jam_rework.lua` is the gameplay
-baseline. The integrated `dcs/Growler_AEA_Script.lua` exposes the mission
-API and includes the changes described in
-[mission script versions](docs/MISSION-SCRIPT-VERSIONS.md).
+![Generated preview of the native OPERATE panel with three pods](handbook/images/02-three-pods.png)
 
-See the [architecture](docs/architecture.md), [protocol](docs/protocol.md)
-and [Git workflow](docs/git-workflow.md).
+The **experimental r24 cockpit** modifies the CJS Player Module and shared DCS input loader. Read the [installation and rollback instructions](docs/MFD-TEST.md) before using it. The images are generated previews. Live r24 DCS and VR checks remain pending. The HSD shows friendly Growler peers. Native SA retains Link 16 and MSI.
+
+## Technical references
+
+The mission runs [Growler_AEA_Script.lua](dcs/Growler_AEA_Script.lua). Preserve the supplied v2.0 gameplay reference. The adapter and transport have independent [versions](docs/MISSION-SCRIPT-VERSIONS.md). The local relay uses loopback and carries EW operations through the existing DCS session.
+
+[Rendering](handbook/rendering.md) · [Protocol history](docs/protocol.md) · [Git workflow](docs/git-workflow.md) · [Test evidence](docs/evidence/) · [Documentation builds](https://github.com/Bezemer98/steamvr-growler-overlay/actions/workflows/handbook.yml)

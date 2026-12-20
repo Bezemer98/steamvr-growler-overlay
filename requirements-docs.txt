@@ -1,0 +1,6 @@
+mkdocs==1.6.1
+mkdocs-material==9.7.6
+reportlab>=4.2,<5
+beautifulsoup4>=4.12,<5
+pypdfium2>=4.30,<6
+pillow>=10,<14
