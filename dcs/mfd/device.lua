@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=23 host=HSI/RDR input=ESM/JAM/MON/HSD period=0.1")
+trace("device.load revision=24 host=HSI/RDR input=ESM/JAM/MON/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -282,6 +282,9 @@ local function renderPlot(raw)
             x,y=(radius-23)*math.cos(angle),cy+(radius-23)*math.sin(angle)
         end
         count=count+1
+        local friend=label:sub(1,2)=="F/"
+        if friend then x=math.max(-315,math.min(315,x)); y=math.max(-350,math.min(350,y)) end
+        put("FRIEND"..count,friend and 1 or 0)
         put("TX"..count,x); put("TY"..count,y); put("TAG"..count,label)
     end
     put("TAGS",count)
@@ -445,6 +448,7 @@ function post_initialize()
     rightOpen,rightMisses,rightAssigned=false,0,false
     rightPage:set(0)
     oper.first=1
+    left.hold=nil
     owners,axes,warnings={},{},{}
     emit:set(ESM)
     page:set(0)
@@ -493,6 +497,7 @@ local function inspect(name)
             show("HSI_UPDATE",update and 1 or 0)
             local entry=not acl and has("GRW_ESM_ENTRY") and 1
                 or acl and not update and has("GRW_EW_ALT") and 7
+                or acl and update and has("GRW_EW_HOLD") and "hold"
             if has("GRW_LEFT_TITLE") then
                 state=state.."+fullscreen"
                 if entry or has("aircraft_Track_UP") or has("HSI_Main_Root_PB_1_5") then
@@ -917,12 +922,12 @@ local function activate(pb,source)
         if action then choose(action,source) end
     end
 end
-local mapButtons={[3]=22,[13]=23,[7]=24,[8]=25,[9]=26,[10]=27,[20]=28,[19]=29,[4]=30}
+local mapButtons={[3]=22,[2]=23,[7]=24,[8]=25,[9]=26,[10]=27,[20]=28,[19]=29,[4]=30}
 local function mapPress(pb)
     if pb==17 then refresh=true; return end
     local action=mapButtons[pb]
     local pick
-    if pb==2 or pb==12 or not pb then
+    if pb==13 or pb==12 or not pb then
         local best=55*55
         local index
         for i,m in ipairs(plot.markers) do
@@ -932,7 +937,7 @@ local function mapPress(pb)
             if distance<best then best=distance; pick=m.id end
         end
         if pb and #plot.markers>0 then
-            local nextIndex=((index or (pb==2 and 1 or 0))-1+(pb==2 and -1 or 1))%#plot.markers+1
+            local nextIndex=((index or (pb==13 and 1 or 0))-1+(pb==13 and -1 or 1))%#plot.markers+1
             pick=plot.markers[nextIndex].id
         end
         if not pick then trace("HSD no contact under cursor"); return end
@@ -959,6 +964,12 @@ local function toggleMap()
     local _,onHSI,selected=inspect("LMDI")
     observe(onHSI,selected)
 end
+local function enterEW(selected)
+    open,misses=true,0
+    left.switch(transmitting() and MON or ESM)
+    page:set(1)
+    observe(true,selected)
+end
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
     local rp=code>=3401 and code<=3420 and code-3400
@@ -967,11 +978,9 @@ local function press(code)
     local state,onHSI,selected,entry=inspect("LMDI")
     if not open and pb then
         trace("ESM PB"..pb.." host="..state.." entry="..tostring(entry))
+        if entry=="hold" and pb==7 then left.hold=ticks; return true end
         if entry~=pb then return false end
-        open,misses=true,0
-        left.switch(transmitting() and MON or ESM)
-        page:set(1)
-        observe(onHSI,selected)
+        enterEW(selected)
         trace("ESM enter PB"..pb.." live="..tostring(value).." field="..field)
         return true
     end
@@ -1059,6 +1068,11 @@ function SetCommand(code,v)
         trace("down code="..code.." owner="..owners[code].." source="..source)
         if owners[code]=="native" then native(code,v) end
     elseif owners[code] then
+        if code==3207 and left.hold then
+            left.hold=nil
+            local _,_,_,entry=inspect("LMDI")
+            if not open and entry=="hold" then native(code,1); native(code,0) end
+        end
         trace("up code="..code.." owner="..owners[code])
         if owners[code]=="native" then native(code,0) end
         owners[code]=nil
@@ -1068,6 +1082,11 @@ end
 function update()
     if not active then return end
     ticks = ticks + 1
+    if left.hold then
+        local _,_,selected,entry=inspect("LMDI")
+        if open or entry~="hold" then left.hold=nil
+        elseif ticks-left.hold>=8 then left.hold=nil; enterEW(selected) end
+    end
     if not pcall(poll) then close(); trace("EW poll failed") end
     if open then left.draw() end
     if ticks == 1 then
@@ -1113,5 +1132,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=23")
+    trace("release revision=24")
 end

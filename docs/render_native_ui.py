@@ -604,6 +604,8 @@ def mfd_frames():
         end
         function render() end
         post_initialize(); tap(3201); tap(3206)
+        hsd.dlink={available=true,scope="FLIGHT",targets={},associations={},wingmen={
+            {id="wing",label="1-2",northM=17*1852,eastM=-13*1852,headingDeg=70,tx=true}}}
         hsd.focus="b"; hsd.emitter="b"; pod=state.jammingPods[1]
         function snapshot()
             now=now+.25; lastReply=now
@@ -716,7 +718,7 @@ def render_mfd_probe(output):
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
         try:
-            label('EA-18G   /   '+title+'   /   REV 23',width/2,34,25,'#eef6fa')
+            label('EA-18G   /   '+title+'   /   REV 24',width/2,34,25,'#eef6fa')
             for n,(index,right,caption) in enumerate(views):
                 frame(frames[index],right,caption,268+512*(n%columns),360+574*(n//columns))
             label('Generated preview   /   Simulated aircraft and emitter data   /   CJS rendering and VR checks pending',
@@ -762,13 +764,16 @@ def render_mfd_probe(output):
             if params['GRW_HSI_ACL']:
                 text_at('ACL',-462,-361,20)
                 box(-462,-361,72,42,False)
+        if main and params['GRW_HSI_UPDATE']:
+            text_at('UPDT',-167,475,20)
         g.params = lua.table_from(params)
         g.offsets = lua.table()
         lua.execute(radar if right else page)
-    for acl in (0,1):
-        frames.append(dict(frames[0], GRW_ESM_OPEN=0, GRW_HSI_ACL=acl))
-    sheet('hsi-entry.png', 'HSI ENTRY MARKERS', 2, [
-        (-2,False,'PB1   /   ACL ABSENT'), (-1,False,'PB7   /   ACL VISIBLE')])
+    for acl,updt in ((0,0),(1,0),(1,1)):
+        frames.append(dict(frames[0], GRW_ESM_OPEN=0, GRW_HSI_ACL=acl, GRW_HSI_UPDATE=updt))
+    sheet('hsi-entry.png', 'HSI ENTRY MARKERS', 3, [
+        (-3,False,'PB1   /   ACL ABSENT'), (-2,False,'PB7   /   ACL VISIBLE'),
+        (-1,False,'HOLD PB7   /   ACL AND UPDT')])
     sheet('mfd-test.png', 'LEFT HSI   +   RIGHT RDR ATTK', 2, [
         (0,False,'01   BUILD THE TRACK'), (0,True,'HSD   /   INSPECT'),
         (1,False,'02   ASSIGN A CHANNEL'), (1,True,'HSD   /   HEADING UP'),

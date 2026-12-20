@@ -36,7 +36,7 @@ caption("VIEW",PB_positions[9][1],478)
 caption("DCL",PB_positions[10][1],478)
 caption("DL",PB_positions[20][1],-478)
 caption("GUIDE",PB_positions[19][1],-478)
-for _,f in ipairs({{"RDR",6},{"INFO",4},{"FIT",7},{"IN",3},{"OUT",13},{"PREV",2},{"NEXT",12},
+for _,f in ipairs({{"RDR",6},{"INFO",4},{"FIT",7},{"IN",3},{"OUT",2},{"PREV",13},{"NEXT",12},
                     {"SYNC",17}}) do
     local pb=f[2]
     local x,y=PB_positions[pb][1],PB_positions[pb][2]
@@ -89,10 +89,12 @@ end
 for i=1,10 do
     local ph=moving("GRW_MAP_LABEL"..i,live,"TX"..i,"TY"..i,"TAGS",i)
     caption("TAG"..i,0,0,ph,STROKE_FNT_DFLT_100)
+    local friend=gate("GRW_MAP_FRIEND_PH"..i,ph,"GRW_MAP_FRIEND"..i,1)
+    addStrokeLine("GRW_MAP_FRIEND_BAR"..i,62,{-31,-15},-90,friend,{{"MPD_RDR_EADI_SetYellowColor"}})
 end
 local assignedMap=gate("GRW_MAP_SOI","GRW_R_SOI","GRW_R_MAP_OPEN",1)
 local cross=moving("GRW_MAP_CURSOR",assignedMap,"CX","CY")
 for side=-1,1,2 do
     addStrokeLine("GRW_MAP_BAR"..side,40,{side*39,-20},0,cross,{{"MPD_RDR_EADI_SetYellowColor"}})
 end
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=18 right=RDR motion_scale="..tostring(motionScale)) end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=24 right=RDR motion_scale="..tostring(motionScale)) end

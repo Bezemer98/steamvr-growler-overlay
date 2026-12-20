@@ -17,7 +17,7 @@ local function box(id,w,h,x,y,parent)
 end
 local function bars(id,w,x,y,parent)
     for side=-1,1,2 do
-        addStrokeLine("GRW_BAR"..id.."_"..side,40,{x+side*w,y-20},0,parent)
+        addStrokeLine("GRW_BAR"..id.."_"..side,40,{x+side*w,y-20},0,parent,{{"MPD_HSI_GRID_SetYellowColor"}})
     end
 end
 
@@ -30,9 +30,9 @@ local entry=gate("GRW_HSI_MENU","HSI_Main_Root_PB_1_5","GRW_L_TEST_ENABLED",1)
 text("ESM_ENTRY","EW",-462,PB_positions[1][2],gate("GRW_HSI_FREE",entry,"GRW_HSI_ACL",0))
 -- Keep ACL and the native top-row submenus available.
 local alternate=gate("GRW_ALT_ACL",entry,"GRW_HSI_ACL",1)
-local free=gate("GRW_ALT_FREE",alternate,"GRW_HSI_UPDATE",0)
-addPlaceholder("GRW_ALT_MAIN",{0,0},free,{{"MPD_HSI_PB_Label_Main_PB_6_10",0}})
-text("EW_ALT","EW",PB_positions[7][1],475,"GRW_ALT_MAIN")
+addPlaceholder("GRW_ALT_MAIN",{0,0},alternate,{{"MPD_HSI_PB_Label_Main_PB_6_10",0}})
+text("EW_ALT","EW",PB_positions[7][1],475,gate("GRW_ALT_FREE","GRW_ALT_MAIN","GRW_HSI_UPDATE",0))
+text("EW_HOLD","HOLD EW",PB_positions[7][1],424,gate("GRW_ALT_BUSY","GRW_ALT_MAIN","GRW_HSI_UPDATE",1),small)
 local host=gate("GRW_ESM_PAGE",root,"GRW_ESM_OPEN",1)
 local priority=gate("GRW_LEFT_SOI",host,"GRW_ESM_PRIORITY",1)
 local esm=gate("GRW_BUILD",host,"GRW_EMIT_OPEN",0)
@@ -97,7 +97,9 @@ for i=1,3 do
     local y=PB_positions[5-i][2]
     readout("MON_LINE"..i,0,y+26,mon)
     readout("MON_DETAIL"..i,0,y-26,mon)
-    box("ALERT"..i,676,122,0,y,gate("GRW_ALERT_PH"..i,mon,"GRW_MON_ALERT"..i,1))
+    local alert=gate("GRW_ALERT_PH"..i,mon,"GRW_MON_ALERT"..i,1)
+    box("ALERT"..i,676,122,0,y,alert)
+    addStrokeLine("GRW_CAUTION"..i,122,{-331,y-61},0,alert,{{"MPD_HSI_GRID_SetYellowColor"}})
 end
 readout("MON_HINT",0,-302,mon,small)
 
@@ -119,4 +121,4 @@ for i=1,3 do
     bars("ROW"..i,330,0,y,gate("GRW_EMIT_HOVER"..i,rows,"GRW_EMIT_ROW",i))
 end
 readout("JET_INFO",0,-294,emit,small)
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=23 left=HSI") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=24 left=HSI") end

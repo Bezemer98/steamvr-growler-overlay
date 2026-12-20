@@ -132,7 +132,7 @@ do
         if not tactical or not mapData or not mapData.available then mapIds={}; return "WAIT" end
         local view,picks=snapshotMap()
         local dl=hsd.dlink or {}
-        if dl.scope~=hsd.dlinkScope or hsd.dlinkScope=="OFF" then dl={} end
+        if not dl.available or dl.scope~=hsd.dlinkScope or hsd.dlinkScope=="OFF" then dl={} end
         -- A hidden native window clears map focus when its feed goes idle.
         if not hsd.focus then hsd.focus=hsd.emitter end
         local scene=tactical.scene(view,tactical.ranges[hsd.rangeIndex],hsd.focus,hsd.expandName,
@@ -177,10 +177,30 @@ do
             scene.ownOutside and 1 or 0)
         local status=meta:match("^(.-),%d+,%d$").." contacts="..#markers
         if status~=previousPlot then report("HSD scene "..status.." lines="..#segments); previousPlot=status end
-        local labels={}
+        -- DDI callsigns use the tactical projection even at MIN declutter.
+        -- Keep them out of the emitter ID pool and never transmit world coordinates.
+        local labels,peerNames={},{}
+        local p=scene.projection
+        for i,peer in ipairs(dl.wingmen or {}) do
+            if i>4 then break end
+            peerNames[peer.label]=true
+            if p and peer.northM and peer.eastM then
+                local a=math.rad(p.heading)
+                local n=(peer.northM-scene.center.northM)/p.metresPerPixel
+                local e=(peer.eastM-scene.center.eastM)/p.metresPerPixel
+                local x=p.x+e*math.cos(a)-n*math.sin(a)
+                local y=p.y-n*math.cos(a)-e*math.sin(a)
+                local forward=scene.decentered and not scene.expanded
+                local inside=x>=16 and x<=604 and y>=(forward and 49 or 18) and y<=(forward and 438 or 444)
+                if scene.expanded then inside=n*n+e*e<=213*213 end
+                if inside then
+                    labels[#labels+1]=string.format("%d,%d,F/%s",pixel(x),pixel(y-32),clean(peer.label,8))
+                end
+            end
+        end
         for _,l in ipairs(scene.labels) do
             local cardinal=l.text:match("^[NESW]$")
-            if #labels<10 and (cardinal or (l.role=="own" and l.text~="YOU" and l.text~="OWN AIRCRAFT OUTSIDE EXPAND")) then
+            if #labels<10 and l.text~=scene.dlinkSummary and not peerNames[l.text] and (cardinal or (l.role=="own" and l.text~="YOU" and l.text~="OWN AIRCRAFT OUTSIDE EXPAND")) then
                 local x=l.x+(cardinal and 5 or (l.width or 0)/2)
                 if cardinal or (x>=45 and x<=575 and l.y>0 and l.y<432) then
                     labels[#labels+1]=string.format("%d,%d,%s",pixel(x),pixel(l.y+9),clean(l.text,10))
@@ -222,7 +242,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r22 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r24 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -643,7 +663,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r22 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r24 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)

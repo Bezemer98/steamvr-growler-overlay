@@ -32,6 +32,13 @@ RADAR = {
     RDR + "RDR_AG_MAIN_PBs.lua": "f9a3f6ad50f5bf4f21bb369ff958910f040c5eb65c0f2a0282aa43c0a7808785",
     RDR + "RDR_AG.lua": "9ba40f5a1381e004550e66387930e7637212d45bdaab26b0eddfcf7ea50cd2a2",
 }
+R23_HSI = "d8b394dcff89e5b97cfab386b0625f22694a3a4e5e7f3839bd1da7cae3e6e400"
+R23_DEVICE = "ba0e37d4a94db01ec0501c0f2c449890e76383219d057b26fbaabbc64add8965"
+R22_ADAPTER = "ad169428c0187c08f3d5c59d705b6b8885bd4f994ce1d049b52116bc1e8b0fd4"
+OLD_RADAR = {
+    RDR + "RDR_AA_MAIN_PBs.lua": "f62aaaf74f60891664034f86dc4c74731db89cdbbe601248adcdb5e838f37aaa",
+    RDR + "RDR_AG_MAIN_PBs.lua": "d3142b8d160e8b2358d9545844545606625c6d1275044275f9d754d489d70107",
+}
 R22_HSI = "523d7794cc4ceecfc2a5870206df7c185761ef1333fefe83b9e90252d8d54b2e"
 R22_DEVICE = "d1b1d2ad753f780588ac7fb6bb73d1de13b72b2619c0af75edee4a26482149d9"
 R21_SA = "6d58d07eb7f78da36ecc82fa49249bebff9cab1a7cd464d9269f8911da0a2f1d"
@@ -224,7 +231,7 @@ def patch_panel(data, previous=None, old_config=None, adapter_hash=R11_ADAPTER):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
-    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER, R20_ADAPTER, R21_ADAPTER):
+    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER, R20_ADAPTER, R21_ADAPTER, R22_ADAPTER):
         # A short cockpit lease requests the existing map feed without opening the GUI.
         feed = b"map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy"
         if data.count(feed) != 1 or b"tactical.scene(" not in data:
@@ -410,15 +417,22 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         # Older fullscreen builds used only left DDI input and stock gates.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy and SA in original else None
         previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19, R20_SA: 20, R21_SA: 21}.get(installed_sa)
-        r22 = installed and HSI in original and hashlib.sha256(current[HSI]).hexdigest() == R22_HSI
-        if r22:
+        old_hsi = installed and HSI in original and {
+            R22_HSI: R22_DEVICE, R23_HSI: R23_DEVICE,
+        }.get(hashlib.sha256(current[HSI]).hexdigest())
+        if dual and (old_hsi or previous):
+            for name, digest in OLD_RADAR.items():
+                if hashlib.sha256(current[name]).hexdigest() != digest:
+                    raise ValueError("Modified legacy radar page. Preserve the backup.")
+                changes[name] = current[name]
+        if old_hsi:
             device = current[DEVICE]
             if "panel_sha256" in info:
                 device = device.replace(configured(CONFIG, info.get("ew_config")), CONFIG, 1)
-            if hashlib.sha256(device).hexdigest() != R22_DEVICE:
-                raise ValueError("Modified revision 22 device. Preserve the backup.")
+            if hashlib.sha256(device).hexdigest() != old_hsi:
+                raise ValueError("Modified legacy HSI device. Preserve the backup.")
             if not restoring:
-                raise ValueError("Revision 22 detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
+                raise ValueError("Older HSI revision detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
             changes[HSI], changes[DEVICE] = current[HSI], current[DEVICE]
         if installed_sa and not prior_sa and not previous:
             raise ValueError("Unrecognized SA installation. Preserve the backup.")
@@ -483,9 +497,9 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 if hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256"):
                     raise ValueError("Revision 10 link changed. Preserve the backup.")
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
-            if not prior_sa and not previous and not r22:
+            if not prior_sa and not previous and not old_hsi:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = {None: b"EW panel r22", 21: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
+            marker = {None: b"EW panel r22" if old_hsi else b"EW panel r24", 21: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
             # r16 through r18 have the same native panel patch.
             if prior_sa or (previous and previous < 16):
                 marker = {13: b"EW panel r13", 14: b"EW panel r14", 15: b"EW panel r15"}.get(previous, b"EW panel r11")
@@ -496,6 +510,8 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
             else:
                 if r10:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
+                elif old_hsi:
+                    changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"], R22_ADAPTER)
                 elif previous and previous >= 16:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
                                                  {19: R19_ADAPTER, 20: R20_ADAPTER, 21: R21_ADAPTER}.get(previous, R16_ADAPTER))

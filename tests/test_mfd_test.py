@@ -275,6 +275,17 @@ class NativeDisplayTests(unittest.TestCase):
             tap(3201); assert(params.GRW_ESM_OPEN==1)
         """)
 
+    def test_hsi_both_buttons_occupied_short_and_long_press(self):
+        self.setup_esm()
+        self.lua.execute("""
+            indications[1]="GRW_HSI_READY ACL_1_ UPDT_1_ GRW_EW_HOLD"
+            tap(3207); assert(#forwarded==2 and forwarded[1][2]==3017)
+            down(3307); advance(8); up(3307)
+            assert(params.GRW_ESM_OPEN==1 and #forwarded==2)
+            tap(3218); down(3207); indications[1]="SA"; advance(8); up(3207)
+            assert(params.GRW_ESM_OPEN==0 and #forwarded==2)
+        """)
+
     def test_conflicting_menu_nws_and_undesignate(self):
         self.setup_esm()
         self.lua.execute("""
@@ -870,6 +881,21 @@ class NativeDisplayTests(unittest.TestCase):
             assert(params.GRW_MAP_COUNT==12 and params.GRW_EMIT_LINE7:find("100 CONTACTS"))
         """)
 
+    def test_friend_tags_on_min_are_separate_from_emitter_stepping(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            hsd.dlink={available=true,scope="FLIGHT",targets={},associations={},wingmen={
+              {id="wing",label="1-2",northM=1852,eastM=3704,headingDeg=70,tx=true}}}
+            confirm()
+            assert(params.GRW_MAP_FRIEND1==1 and params.GRW_MAP_TAG1=="F/1-2")
+            assert(params.GRW_MAP_COUNT==2)
+            tap(3413); frame(); assert(hsd.emitter=="b")
+            tap(3412); frame(); assert(hsd.emitter=="a")
+            tap(3404); frame(); assert(params.GRW_MAP_DETAIL:find("DL 1%-2"))
+            tap(3420); frame(); assert(params.GRW_MAP_FRIEND1==0)
+            assert(#commands==0)
+        """)
+
     def test_stale_recall_and_stop_are_not_retargeted(self):
         self.setup_engagement()
         self.lua.execute("""
@@ -977,7 +1003,7 @@ class NativeDisplayTests(unittest.TestCase):
             tap(3106); frame()
             assert(hsd.focus=="a" and hsd.emitter=="a" and params.GRW_MAP_FLAG1==2)
             tap(3403); frame(); assert(hsd.rangeIndex==3)
-            tap(3413); frame(); assert(hsd.rangeIndex==4)
+            tap(3402); frame(); assert(hsd.rangeIndex==4)
             tap(3409); frame(); assert(params.GRW_MAP_OFFSET==1)
             tap(3408); frame(); assert(hsd.expandName=="a" and params.GRW_MAP_OFFSET==0)
             tap(3408); frame()
