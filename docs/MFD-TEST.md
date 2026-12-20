@@ -1,6 +1,10 @@
-# EA-18G cockpit workflow · V2 DDI · revision 22
+# EA-18G cockpit workflow · V2 DDI · revision 23
 
-On the **left DDI**, select **SUPT → HSI (PB2) → EW (PB1)**. Use the HSI main menu. When ACL is visible it retains PB1. On the **right DDI**, select **RDR ATTK main** (A/A or A/G), then press **left PB6 HSD**. The box around HSD confirms the request. Radar DATA and backup pages cannot host HSD.
+On the **left DDI**, select **SUPT → HSI (PB2) → EW (PB1)**. Use the HSI main menu. When ACL occupies PB1, use **PB7 EW** between POS/INS and SCL. Native UPDT retains PB7 when displayed. If both are occupied, neither button opens EW. The small EW marker above TCN indicates the host is loaded.
+
+![Generated HSI entry examples](../screenshots/mfd/hsi-entry.png)
+
+On the **right DDI**, select **RDR ATTK main** (A/A or A/G), then press **left PB6 HSD**. The box around HSD confirms the request. Radar DATA and backup pages cannot host HSD.
 
 The native SA page stays available for Link 16 and MSI. The AMPCD retains its normal navigation formats. PB18 exits EW to left HSI without closing HSD. Right PB6 or PB18 restores radar independently.
 
@@ -33,13 +37,13 @@ On ESM or JAM, **PB19 CLR** arms a six-second release. Press the intended slot o
 ## Install on the pilot PC
 
 1. Close DCS. Extract the entire ZIP into a writable directory. Use Python 3.10+ and run both MFD launchers as administrator if DCS is protected.
-2. Run **uninstall-mfd.bat** first if revision 21 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–20. For JAM revision 7 use its own uninstaller.
+2. Run **uninstall-mfd.bat** first if revision 22 is installed. Wait for `MFD test remove OK`. This package also recognizes revisions 1–6 and 8–21. For JAM revision 7 use its own uninstaller.
 3. Run **autoinstall-mfd.bat**. Confirm the active CJS Player Module and DCS client if prompted. Look for `resolved input hook r18`, `ESM sync using existing client hook` and `MFD test install OK`. Keep the backup inside the Player Module.
 4. Start with a local EA-18G desktop flight. Use A/G and your existing HOTAS and both MFD bindings. No new actions need binding. The panel and relay must be running with a compatible Growler mission for live values. Offline you can navigate, but changes are blocked.
 
 ## Waypoint transfer
 
-Verify left HSI and the panel report r22. The radar and input components remain at r18. This test needs the existing native panel, relay and GrowlerJetExport installed. If EMIT reports JET EXPORT OFFLINE, check the export component and client relay before testing.
+Verify left HSI reports r23 and the unchanged panel reports r22. The radar and input components remain at r18. This test needs the existing native panel, relay and GrowlerJetExport installed. If EMIT reports JET EXPORT OFFLINE, check the export component and client relay before testing.
 
 ![EMIT waypoint buttons and confirmation](../screenshots/mfd/emit-waypoint.png)
 
@@ -105,9 +109,9 @@ Save `build/mfd-install.log`, `Logs/dcs.log` from the same flight and a screensh
 | `ESM PB1`, `ESM enter`, `+fullscreen`, `+stock_visible` | Check the entry marker and potential HSI bleed-through. Symbol exports can be incomplete. Verify visually. |
 | `TDC owner=`, `axis`, `ESM slew`, `ESM select`, `ESM blocked` | Input ownership, field movement, confirmed mode/goal and suppressed PBs. Slew logs use button numbers. Request logs use [bridge fields](protocol.md#optional-dual-ddi-test-r22). |
 | `down`, `up`, `forward`, `ESM exit` | Binding codes 3201–3220 correspond to PB1–20. A forward request records the Lua call. Confirm actual response in DCS. |
-| `page.load revision=22 left=HSI`, `revision=18 right=RDR`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
+| `page.load revision=23 left=HSI`, `revision=18 right=RDR`, `motion_scale=`, `HSD marker=`, `ESM heartbeat` | Check the active indicator scale and plotted DDI positions. The RMDI markers can include +tracks, +labels and +strokes when DCS exports their names. Check visually even if names are present. |
 | `HSD feed`, `HSD scene`, `HSD display`, `HSD command`, `HSD inspect` | Compare contact and stroke counts with what is drawn. Check that the feed releases on exit. |
-| `EW panel r22`, `EW status=` | Check device.load revision=22. Search for `JAM pod=`, `OPER blocked` and `ESM bridge pod_`. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
+| `EW panel r22`, `EW status=` | Check device.load revision=23. Search for `JAM pod=`, `OPER blocked` and `ESM bridge pod_`. Loader and clickable routes report r18. NO LINK means no recent reply. WAIT means no usable state. Mode codes 2/3 are WIDE, 4/5 BALANCED and 6/7 FOCUS, with odd mode codes indicating TX on. |
 | `EMIT jet`, `JET dispatch`, `JET result` | Check eligibility, track ID, destination, stop request and completion. |
 | `format=`, `EMIT count`, `EMIT scroll`, `EMIT inspect`, `ESM bridge inspect` | Compare the requested ID with the panel inspection and subsequent selected ID. IDs are local to the link. |
 | `ESM requested`, `ESM bridge`, `ESM feedback` | 0 linked, 1 pending, 2 blocked, 3 timeout, 4 confirmed, 5 read only, 6 no link, 7 enable FLIGHT, 8 select a tracked contact, 9 duplicate, 10 confirm sharing OFF, 11 band mismatch, 12 stale track, 13 insufficient quality. Goal codes 4 and 5 mean Q3 and Q4. |

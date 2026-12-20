@@ -678,6 +678,7 @@ def render_mfd_probe(output):
             return {o[1]+p[1]*math.cos(rad)-p[2]*math.sin(rad),o[2]+p[1]*math.sin(rad)+p[2]*math.cos(rad)},o[3]
         end
         function addPlaceholder(n,p,parent,c)
+            if c[1][1]=="MPD_HSI_PB_Label_Main_PB_6_10" then shown[n]=shown[parent]; return end
             assert(c[1][1]=="TDC_assignedDisplay")
             shown[n]=shown[parent] and priority
         end
@@ -715,7 +716,7 @@ def render_mfd_probe(output):
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
         try:
-            label('EA-18G   /   '+title+'   /   REV 22',width/2,34,25,'#eef6fa')
+            label('EA-18G   /   '+title+'   /   REV 23',width/2,34,25,'#eef6fa')
             for n,(index,right,caption) in enumerate(views):
                 frame(frames[index],right,caption,268+512*(n%columns),360+574*(n//columns))
             label('Generated preview   /   Simulated aircraft and emitter data   /   CJS rendering and VR checks pending',
@@ -752,10 +753,22 @@ def render_mfd_probe(output):
             box(448,455,18,18,True)
         text_at('1248',2,-481,24)
         g.MDG_init_specifics = "MDI_right_specifics.lua" if right else "MDI_left_specifics.lua"
-        g.shown = lua.table(HSI_Main_Root_PB_1_5=False)
+        main = not params['GRW_ESM_OPEN']
+        g.shown = lua.table(HSI_Main_Root_PB_1_5=main)
+        if main:
+            text_at('POS/INS',-336,475,20)
+            text_at('SCL/40',2,475,20)
+            text_at('HSI MAIN',0,0,24)
+            if params['GRW_HSI_ACL']:
+                text_at('ACL',-462,-361,20)
+                box(-462,-361,72,42,False)
         g.params = lua.table_from(params)
         g.offsets = lua.table()
         lua.execute(radar if right else page)
+    for acl in (0,1):
+        frames.append(dict(frames[0], GRW_ESM_OPEN=0, GRW_HSI_ACL=acl))
+    sheet('hsi-entry.png', 'HSI ENTRY MARKERS', 2, [
+        (-2,False,'PB1   /   ACL ABSENT'), (-1,False,'PB7   /   ACL VISIBLE')])
     sheet('mfd-test.png', 'LEFT HSI   +   RIGHT RDR ATTK', 2, [
         (0,False,'01   BUILD THE TRACK'), (0,True,'HSD   /   INSPECT'),
         (1,False,'02   ASSIGN A CHANNEL'), (1,True,'HSD   /   HEADING UP'),

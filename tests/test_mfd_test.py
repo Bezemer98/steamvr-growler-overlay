@@ -109,7 +109,7 @@ class NativeDisplayTests(unittest.TestCase):
             PB_positions={}
             for i=1,20 do PB_positions[i]={i,0} end
             function addPlaceholderParam(n,p,parent,c,h)
-                local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_HSI_ACL=acl and 1 or 0,GRW_TRANSFER_LOCK=0,
+                local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_HSI_UPDATE=0,GRW_HSI_ACL=acl and 1 or 0,GRW_TRANSFER_LOCK=0,
                               GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_LEFT_CURSOR=4,
                               GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_QUALITY_LEVEL=3,GRW_GOAL_LEVEL=4,
                               GRW_MON_ALERT1=1,GRW_MON_ALERT2=0,GRW_MON_ALERT3=0,
@@ -125,6 +125,7 @@ class NativeDisplayTests(unittest.TestCase):
                 visible[n]=(not parent or visible[parent]) and v>c[1][3] and v<c[1][4]
             end
             function addPlaceholder(n,p,parent,c)
+                if c[1][1]=="MPD_HSI_PB_Label_Main_PB_6_10" then visible[n]=visible[parent]; return end
                 assert(c[1][1]=="TDC_assignedDisplay")
                 visible[n]=visible[parent] and priority
             end
@@ -149,6 +150,7 @@ class NativeDisplayTests(unittest.TestCase):
                     visible={HSI_Main_Root_PB_1_5=main}
                     draw(); radar()
                     local left=display=='MDI_left' and enabled
+                    assert((not not visible.GRW_EW_ALT)==(left and main and acl))
                     local open=left and full==1
                     local map=display=="MDI_right" and enabled and rightOpen==1
                     assert((not not visible.GRW_HSI_READY)==left)
@@ -253,6 +255,24 @@ class NativeDisplayTests(unittest.TestCase):
                 assert(params.GRW_ESM_OPEN==0 and #forwarded==before+8)
                 assert(forwarded[before+1][2]==3011 and forwarded[before+3][2]==3014)
             end
+        """)
+
+    def test_boxed_acl_moves_entry_to_free_pb7_only(self):
+        self.setup_esm()
+        self.lua.execute("""
+            indications[1]="GRW_HSI_READY ACL_1_123"
+            advance(5)
+            assert(params.GRW_HSI_ACL==1 and params.GRW_HSI_UPDATE==0)
+            indications[1]=indications[1].." GRW_EW_ALT"
+            tap(3201); assert(#forwarded==2)
+            tap(3307); assert(params.GRW_ESM_OPEN==1 and #forwarded==2)
+            tap(3218)
+            indications[1]=indications[1].." UPDT_1_456"
+            tap(3207); assert(params.GRW_ESM_OPEN==0 and #forwarded==4 and params.GRW_HSI_UPDATE==1)
+            indications[1]="GRW_HSI_READY ACL_1_123 INS GPS"
+            tap(3207); assert(#forwarded==6)
+            indications[1]=entry
+            tap(3201); assert(params.GRW_ESM_OPEN==1)
         """)
 
     def test_conflicting_menu_nws_and_undesignate(self):

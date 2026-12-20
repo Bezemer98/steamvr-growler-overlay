@@ -32,6 +32,8 @@ RADAR = {
     RDR + "RDR_AG_MAIN_PBs.lua": "f9a3f6ad50f5bf4f21bb369ff958910f040c5eb65c0f2a0282aa43c0a7808785",
     RDR + "RDR_AG.lua": "9ba40f5a1381e004550e66387930e7637212d45bdaab26b0eddfcf7ea50cd2a2",
 }
+R22_HSI = "523d7794cc4ceecfc2a5870206df7c185761ef1333fefe83b9e90252d8d54b2e"
+R22_DEVICE = "d1b1d2ad753f780588ac7fb6bb73d1de13b72b2619c0af75edee4a26482149d9"
 R21_SA = "6d58d07eb7f78da36ecc82fa49249bebff9cab1a7cd464d9269f8911da0a2f1d"
 R21_DEVICE = "6a41f9e4e70c7814ba3fa609a5610c722f86be4a846454632b092aad6594e4c0"
 R21_ADAPTER = "3440ee64abdeb8c1780b5a4180d4da545fc79f49f8b47c81829ff910c69b1ff2"
@@ -408,6 +410,16 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
         # Older fullscreen builds used only left DDI input and stock gates.
         installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy and SA in original else None
         previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19, R20_SA: 20, R21_SA: 21}.get(installed_sa)
+        r22 = installed and HSI in original and hashlib.sha256(current[HSI]).hexdigest() == R22_HSI
+        if r22:
+            device = current[DEVICE]
+            if "panel_sha256" in info:
+                device = device.replace(configured(CONFIG, info.get("ew_config")), CONFIG, 1)
+            if hashlib.sha256(device).hexdigest() != R22_DEVICE:
+                raise ValueError("Modified revision 22 device. Preserve the backup.")
+            if not restoring:
+                raise ValueError("Revision 22 detected. Run uninstall-mfd.bat then autoinstall-mfd.bat.")
+            changes[HSI], changes[DEVICE] = current[HSI], current[DEVICE]
         if installed_sa and not prior_sa and not previous:
             raise ValueError("Unrecognized SA installation. Preserve the backup.")
         if prior_sa or previous:
@@ -471,7 +483,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 if hashlib.sha256(current[LINK]).hexdigest() != info.get("link_sha256"):
                     raise ValueError("Revision 10 link changed. Preserve the backup.")
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
-            if not prior_sa and not previous:
+            if not prior_sa and not previous and not r22:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
             marker = {None: b"EW panel r22", 21: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
             # r16 through r18 have the same native panel patch.

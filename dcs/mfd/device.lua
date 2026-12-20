@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=22 host=HSI/RDR input=ESM/JAM/MON/HSD period=0.1")
+trace("device.load revision=23 host=HSI/RDR input=ESM/JAM/MON/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -451,10 +451,11 @@ function post_initialize()
     priority:set(0)
     focus(4)
     show("HSI_ACL",0)
+    show("HSI_UPDATE",0)
     left.draw()
     enabled:set(active and 1 or 0)
     trace("routes dispatch="..type(dispatch_action).." GetDevice="..type(GetDevice)..
-          " entry=PB1 exit=PB18 SCS=native sync=panel")
+          " entry=PB1/PB7 exit=PB18 SCS=native sync=panel")
     trace("post_initialize aircraft=" .. (ok and tostring(model) or "unknown") ..
           " enabled=" .. tostring(active) .. " indication_api=" .. type(list_indication) ..
           " argument_api=" .. type(get_cockpit_draw_argument_value))
@@ -488,7 +489,10 @@ local function inspect(name)
             if has("TDC_diamond_box") then state=state.."+diamond" end
             local acl=has("ACL_1_")
             show("HSI_ACL",acl and 1 or 0)
-            local entry=has("GRW_ESM_ENTRY") and not acl
+            local update=has("UPDT_1_")
+            show("HSI_UPDATE",update and 1 or 0)
+            local entry=not acl and has("GRW_ESM_ENTRY") and 1
+                or acl and not update and has("GRW_EW_ALT") and 7
             if has("GRW_LEFT_TITLE") then
                 state=state.."+fullscreen"
                 if entry or has("aircraft_Track_UP") or has("HSI_Main_Root_PB_1_5") then
@@ -958,17 +962,17 @@ end
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
     local rp=code>=3401 and code<=3420 and code-3400
-    if not active or (rp and not rightOpen) or (pb and not open and pb~=1) then return false end
+    if not active or (rp and not rightOpen) or (pb and not open and pb~=1 and pb~=7) then return false end
     if not open and not rightOpen and not pb then return false end
     local state,onHSI,selected,entry=inspect("LMDI")
-    if not open and pb==1 then
-        trace("ESM PB1 host="..state.." entry="..tostring(entry))
-        if not entry then return false end
+    if not open and pb then
+        trace("ESM PB"..pb.." host="..state.." entry="..tostring(entry))
+        if entry~=pb then return false end
         open,misses=true,0
         left.switch(transmitting() and MON or ESM)
         page:set(1)
         observe(onHSI,selected)
-        trace("ESM enter PB1 live="..tostring(value).." field="..field)
+        trace("ESM enter PB"..pb.." live="..tostring(value).." field="..field)
         return true
     end
     local radar=observe(onHSI,selected)
@@ -1109,5 +1113,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=22")
+    trace("release revision=23")
 end

@@ -28,6 +28,11 @@ text("HSI_PRIORITY","+",-412,438,"GRW_HSI_SOI")
 -- Inherit the stock main-menu visibility. MODE, VEC and ACL own their PB1.
 local entry=gate("GRW_HSI_MENU","HSI_Main_Root_PB_1_5","GRW_L_TEST_ENABLED",1)
 text("ESM_ENTRY","EW",-462,PB_positions[1][2],gate("GRW_HSI_FREE",entry,"GRW_HSI_ACL",0))
+-- Keep ACL and the native top-row submenus available.
+local alternate=gate("GRW_ALT_ACL",entry,"GRW_HSI_ACL",1)
+local free=gate("GRW_ALT_FREE",alternate,"GRW_HSI_UPDATE",0)
+addPlaceholder("GRW_ALT_MAIN",{0,0},free,{{"MPD_HSI_PB_Label_Main_PB_6_10",0}})
+text("EW_ALT","EW",PB_positions[7][1],475,"GRW_ALT_MAIN")
 local host=gate("GRW_ESM_PAGE",root,"GRW_ESM_OPEN",1)
 local priority=gate("GRW_LEFT_SOI",host,"GRW_ESM_PRIORITY",1)
 local esm=gate("GRW_BUILD",host,"GRW_EMIT_OPEN",0)
@@ -114,4 +119,4 @@ for i=1,3 do
     bars("ROW"..i,330,0,y,gate("GRW_EMIT_HOVER"..i,rows,"GRW_EMIT_ROW",i))
 end
 readout("JET_INFO",0,-294,emit,small)
-if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=22 left=HSI") end
+if type(log)=="table" then pcall(log.write,"GrowlerMFD",log.INFO,"page.load revision=23 left=HSI") end
