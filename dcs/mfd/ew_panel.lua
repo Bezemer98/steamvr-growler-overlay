@@ -24,43 +24,54 @@ do
         return (not hsd.filter or hsd.filter=="ALL" or (t.category or "OTHER")==hsd.filter)
             and (not tonumber(t.rangeNm) or tonumber(t.rangeNm)<=(hsd.emitterRange or 100))
     end
+    local function clean(text,n)
+        return tostring(text or "-"):upper():gsub("[^A-Z0-9 /%.%-]"," "):sub(1,n)
+    end
+    -- The HSD and MON can inspect a track outside the EMIT filters.
+    -- Keep its summary separate so list paging and waypoint rules stay intact.
     local function contacts(live,changed,pick)
         local rows,nextIds,selected={}, {}, 0
+        local summary="-,-,-,-"
         if changed then ids={} end
         if live then
             for i,t in ipairs(targets or {}) do
                 if i>100 then break end
                 local name=t.name
-                if visible(t) and type(name)=="string" and name~="" and not nextIds[name] then
+                if type(name)=="string" and name~="" and not nextIds[name] then
                     if not ids[name] then serial=serial+1 end
                     local id=ids[name] or serial
                     nextIds[name]=id
-                    if pick==id and not hsd.jetMode and not hsd.jetBusy then
-                        hsd.emitter,hsd.focus=name,name
+                    local listed=visible(t)
+                    if listed and pick==id and not hsd.jetMode and not hsd.jetBusy then
+                        hsd.emitter,hsd.focus,hsd.dlinkInspect=name,name,nil
                         report("inspect id="..id)
                     end
-                    if hsd.emitter==name then selected=id end
                     local track=type(t.track)=="table" and t.track or {}
-                    local label=tostring(t.displayName or name):upper():gsub("[^A-Z0-9 /%-]"," "):sub(1,16)
-                    local trackId=tostring(track.id or "---"):upper():gsub("[^A-Z0-9%-]",""):sub(1,6)
+                    local label=clean(t.displayName or name,16):gsub("%."," ")
+                    if label=="" then label="-" end
+                    local trackId=tostring(track.id or "---"):upper():gsub("[^A-Z0-9%-]",""):sub(1,9)
                     local quality=tostring(track.quality or "-"):match("^[0-5]$") or "-"
-                    local bearing=type(track.bearing)=="table" and tonumber(track.bearing.deg)
-                    local range=track.latitude and track.longitude and tonumber(track.rangeNm)
-                    local brg=bearing and string.format("%03d",math.floor(bearing+0.5)%360) or "---"
-                    local nm=range and range>=0 and range<1000 and string.format("%.1f",range) or "---"
-                    rows[#rows+1]=id..":"..label..":"..trackId.." Q"..quality.."  "..brg.."  "..nm
+                    if hsd.emitter==name then
+                        selected=id
+                        summary=table.concat({label,trackId,quality,clean(t.band and t.band:gsub("_","/"),8)},",")
+                    end
+                    if listed then
+                        local bearing=type(track.bearing)=="table" and tonumber(track.bearing.deg)
+                        local range=track.latitude and track.longitude and tonumber(track.rangeNm)
+                        local brg=bearing and string.format("%03d",math.floor(bearing+0.5)%360) or "---"
+                        local nm=range and range>=0 and range<1000 and string.format("%.1f",range) or "---"
+                        rows[#rows+1]=id..":"..label..":"..trackId.." Q"..quality.."  "..brg.."  "..nm
+                    end
                 end
             end
         end
         ids=nextIds
-        return selected.."|"..table.concat(rows,"|")
+        local peers=live and tonumber((state.esm or {}).available) or "-"
+        return selected.."|"..table.concat(rows,"|").."&"..summary..","..peers..","..(state.barrageMinQuality or 3)
     end
     -- Project with the installed native tactical plugin. Send only clipped display
     -- geometry and opaque IDs to the cockpit, never mission coordinates.
     local mapIds,previousPlot={},nil
-    local function clean(text,n)
-        return tostring(text or "-"):upper():gsub("[^A-Z0-9 /%.%-]"," "):sub(1,n)
-    end
     local function pixel(v)
         return math.max(0,math.min(999,math.floor(v+0.5)))
     end
@@ -117,7 +128,7 @@ do
             hsd.dlinkInspect=peers[index] and peers[index].id
         end
     end
-    local function plot(now)
+    local function plot(now,budget)
         if not tactical or not mapData or not mapData.available then mapIds={}; return "WAIT" end
         local view,picks=snapshotMap()
         local dl=hsd.dlink or {}
@@ -181,8 +192,13 @@ do
                 detail="DL "..clean(peer.label,18)..(peer.tx and "  TX ON" or "  STBY")
             end
         end
-        return meta.."|"..clean(detail,49).."|"..table.concat(markers,";").."|"..
-            table.concat(labels,";").."|"..table.concat(segments)
+        local header=meta.."|"..clean(detail,49).."|"..table.concat(markers,";").."|"..
+            table.concat(labels,";").."|"
+        -- Keep the HSD selectable on a dense EMIT feed. Drop only whole,
+        -- lower-priority strokes at the end of the bounded display packet.
+        local limit=math.floor((budget-#header)/12)
+        if limit<0 then return "WAIT" end
+        return header..table.concat(segments,"",1,math.min(limit,#segments))
     end
     local function shutdown()
         outcome,receiverStatus=nil,nil
@@ -206,7 +222,7 @@ do
         stage="bind"
         assert(server:setsockname("127.0.0.1",port))
         stage="receive"
-        log.write("GrowlerMFD",log.INFO,"EW panel r21 ESM sync ready")
+        log.write("GrowlerMFD",log.INFO,"EW panel r22 ESM sync ready")
     end
     local actions={"esm_focus1","esm_focus2","esm_tdoa1","esm_tdoa2","esm_plan","esm_sector","esm_share"}
     local function values(e)
@@ -218,7 +234,7 @@ do
     local function inspected()
         for i,t in ipairs(targets or {}) do
             if i>100 then break end
-            if t.name==hsd.emitter and visible(t) and type(t.track)=="table" then
+            if t.name==hsd.emitter and type(t.track)=="table" then
                 local id=t.track.id
                 if type(id)=="string" and id:match("^T%d+$") then return id end
             end
@@ -238,6 +254,7 @@ do
         for i,t in ipairs(targets) do
             if i>100 then break end
             if t.name==hsd.emitter then
+                if not visible(t) then return "CHECK EMIT FILTERS" end
                 local tr=t.track
                 if not tr.northM or not tr.latitude or not tr.longitude or (tr.quality or 0)<2 then
                     return "NEED Q2 LOCATION"
@@ -303,7 +320,10 @@ do
                 local ch=(p.channels or {})[n] or {}
                 local id=ch[1] or ""
                 local text=id~="" and id or p.role=="PROTECT" and "AUTO" or "EMPTY"
-                if not identity and ch[3] then text=text.." "..clean(ch[3],12) end
+                if not identity then
+                    text=text.." "..clean(ch[3] or "STANDBY",16)
+                    fields[10+n]=clean(ch[4],1)
+                end
                 fields[7+n]=n>p.capacity and "N/A" or text
             end
             fields[10]=identity and tostring(state.xmit) or
@@ -311,6 +331,24 @@ do
             cards[i]=table.concat(fields,",")
         end
         return #cards>0 and table.concat(cards,";") or "-"
+    end
+    -- Recall is inspection only. The ticket binds pod order, capacity and IDs.
+    local function recall(index)
+        if index<1 or index>6 or hsd.jetMode then return 2 end
+        local pod=(state.jammingPods or {})[math.ceil(index/2)]
+        local slot=(index-1)%2+1
+        if not pod or pod.role~="ATTACK" or slot>pod.capacity then return 2 end
+        local id=((pod.channels or {})[slot] or {})[1]
+        if not id or not id:match("^T%d+$") then return 8 end
+        for i,t in ipairs(targets or {}) do
+            if i>100 then break end
+            if t.track and t.track.id==id then
+                hsd.emitter,hsd.focus,hsd.dlinkInspect=t.name,t.name,nil
+                report("MON recall "..pod.id.." CH"..slot.." "..id)
+                return 4
+            end
+        end
+        return 12
     end
     local function signature(e,settings,mode,goal)
         return settings.."/"..tostring(mode).."/"..goal.."/"..watchKey(e).."/"..tostring(inspected())
@@ -331,12 +369,15 @@ do
     end
     local function operate(job,index,now)
         if not jamming or not jamming.editable() or index<1 or index>3 then return 2 end
-        if (jamming.pending or jamming.popup) and not (job.field==35 and state.xmit) then return 2 end
+        if jamming.pending or jamming.popup then return 2 end
         local pod=(state.jammingPods or {})[index]
         if not pod then return 2 end
         job.pod=pod.id
         local f=job.field
-        if f==35 then return dispatch(job,"xmit",state.xmit and "OFF" or "ON",now) end
+        if f==35 then
+            if state.xmit then return 2 end
+            return dispatch(job,"xmit","ON",now)
+        end
         if f<=34 then
             local key=({"role","mode","band","power"})[f-30]
             local choices=({{"ATTACK","PROTECT"},{"BARRAGE","DECEPTION"},
@@ -374,8 +415,8 @@ do
         return result
     end
     local function confirmed(job,e)
-        if not job.pod then return current(e,job.field)==job.want end
         if job.action=="xmit" then return (state.xmit and "ON" or "OFF")==job.want end
+        if not job.pod then return current(e,job.field)==job.want end
         local p=jamming.pod(job.pod)
         if not p then return false end
         if job.slot then
@@ -471,7 +512,7 @@ do
             and state.esmSettingsVersion==4 and state.esmSettingsTransportVersion==4 and not esm.detailOmitted
         local settings=code>1 and table.concat(values(esm),",") or "-,-,-,-,-,-,-,-,-,0"
         local rebound=context~=state.commandContext or unit~=state.unit
-        if rebound and context then hsd.emitter=nil end
+        if rebound and context then hsd.emitter,hsd.focus=nil,nil end
         local identity=signature(esm,settings,mode,goal)
         local changed=rebound or owner~=port
         if changed then jetRequest,jetResult,jetUntil=nil,nil,nil end
@@ -512,7 +553,7 @@ do
                 result=outcome.result
                 report("recovered request="..string.format("%.0f",proof).." result="..result)
             end
-        elseif field>=40 then
+        elseif field>=40 and field<=48 then
             local allowed=field==48 and cancelable or field<48 and writable
             if allowed and not pending and proof~=0 and proof==ticket and id>high then
                 high,ticket=id,0
@@ -539,7 +580,11 @@ do
                 report("blocked field="..field.." stale, busy or unavailable")
             else
                 ticket,high=0,id
-                if field>=31 then result=operate({field=field},pick,now)
+                if field==50 then result=recall(pick)
+                elseif field==49 then
+                    -- A STOP request can never start transmission.
+                    result=state.xmit and dispatch({field=field},"xmit","OFF",now) or 2
+                elseif field>=31 then result=operate({field=field},pick,now)
                 else result=request(esm,field,pick,now) end
                 report("field="..field.." result="..result.." live="..settings)
             end
@@ -551,7 +596,7 @@ do
         end
         stage="reply"
         local list=contacts(code>1,changed,inspect)
-        if inspect or field==18 or field==19 or field==21 then
+        if inspect or field==18 or field==19 or field==21 or field==50 then
             settings=table.concat(values(esm),",")
             snapshot=signature(esm,settings,mode,goal)
         end
@@ -560,7 +605,7 @@ do
         if onMap then
             local ok,data=pcall(function()
                 if code==1 or hsd.jetBusy then return "WAIT" end
-                return plot(now)
+                return plot(now,7899-#list)
             end)
             if not ok then
                 if previousPlot~="ERROR" then report("HSD scene failed"); previousPlot="ERROR" end
@@ -587,7 +632,7 @@ do
             local raw,ip,port=server:receivefrom(120)
             if not raw then break end
             local token,id,proof,field,pick,onMap=raw:match("^([a-f0-9]+) (%d+) (%d+) (%d%d?) (%d+) ([01])$")
-            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=48
+            if ip=="127.0.0.1" and token==secret and #id==13 and #proof<=13 and #pick<=9 and tonumber(field)<=50
                and math.abs(now-tonumber(id)/1000)<1 then
                 handle(now,ip,port,tonumber(id),tonumber(proof),tonumber(field),tonumber(pick),onMap=="1")
             end
@@ -598,7 +643,7 @@ do
         frame(...)
         if not pcall(respond) then
             shutdown()
-            log.write("GrowlerMFD",log.INFO,"EW panel r21 link unavailable stage="..stage)
+            log.write("GrowlerMFD",log.INFO,"EW panel r22 link unavailable stage="..stage)
         end
     end
     function hook.onSimulationStop(...)

@@ -542,7 +542,7 @@ def render_pod_card_views(fixture, status, output):
     print('PASS: production pod and inspection views rendered with bounds/overlap assertions.')
 
 
-def mfd_hsd_frames():
+def mfd_frames():
     """Exercise the actual panel projection, local datagram and device with a synthetic flight."""
     from lupa.lua51 import LuaRuntime
 
@@ -551,15 +551,17 @@ def mfd_hsd_frames():
     lua.globals().tactical = lua.execute((source/'Growler_TacticalMap.lua').read_bytes())
     lua.execute("""
         now=1800000000; ready=true; running=true; uiReady=true; lastReply=now
-        state={esm={task="FOCUS",goal="Q4"},xmit=true,unit="EA-18G",commandContext="preview",
+        state={esm={task="FOCUS",goal="Q4",available=1,sharing="FLIGHT",plan="SAM",sector="FORWARD",
+            focusSlots={"T11","NONE"},tdoaSlots={{id="NONE"},{id="NONE"}},watchIds={"T11","T12"}},
+            xmit=false,unit="EA-18G",commandContext="preview",waypointExport=true,waypointEstimateVersion=1,
             esmSettingsVersion=4,esmSettingsTransportVersion=4,jammedSams={"b 047° 43nm JAMMED 6s"}}
         jamming={}
         state.jammingVersion=1; state.jammingTransportVersion=1
         state.jammingPods={{id="P3",type="ALQ249_MID",mode="BARRAGE",role="ATTACK",band="X",
-            power="NORM",heat=42,capacity=2,channels={{"T11","Radar","JAMMED"}}},
+            power="NORM",heat=12,capacity=2,state="IDLE",channels={}},
             {id="P6",type="ALQ99_LOW",mode="DECEPTION",role="PROTECT",band="L_S",
-            power="HIGH",heat=18,capacity=1,channels={}}}
-        hsd={rangeIndex=4,declutter="NORMAL",dlinkScope="FLIGHT"}
+            power="HIGH",heat=18,capacity=1,state="READY",channels={{"","","READY"}}}}
+        hsd={rangeIndex=4,declutter="MIN",dlinkScope="FLIGHT",jetAvailable=true}
         hook={onSimulationFrame=function()end,onSimulationStop=function()end}
         log={write=function()end}
         socket={gettime=function()return now end,udp=function()
@@ -578,13 +580,15 @@ def mfd_hsd_frames():
         function make_default_activity() end
         function get_aircraft_type()return "EA-18G" end
         function list_indication(id)
-            if id==2 then return "GRW_R_READY GRW_R_PRIORITY GRW_MAP_HEADER" end
-            return "GRW_HSD_READY GRW_ESM_ENTRY"
+            if id==2 then return "GRW_R_READY GRW_MAP_HEADER"..(right and " GRW_R_PRIORITY" or "") end
+            return "GRW_HSI_READY GRW_ESM_ENTRY"..(right and "" or " GRW_HSI_PRIORITY")
         end
         function tap(n) SetCommand(n,1); SetCommand(n,0) end
         targets={{name="a",displayName="Big Bird",track={id="T08",quality=1,state="FRESH",
             bearing={deg=312,northM=0,eastM=0}}},
-            {name="b",displayName="Clam Shell",northM=29*1852,eastM=31*1852,track={id="T11",quality=4}},
+            {name="b",displayName="Clam Shell",band="X",northM=29*1852,eastM=31*1852,
+                track={id="T11",quality=3,state="FRESH",bearing={deg=47},age=1,northM=29*1852,
+                       latitude=35,longitude=40,rangeNm=42.4}},
             {name="c",displayName="Flap Lid",northM=21*1852,eastM=24*1852,track={id="T12",quality=3}},
             {name="d",northM=3*1852,eastM=-24*1852,track={id="T14",quality=2}},
             {name="e",northM=-28*1852,eastM=7*1852,track={id="T16",quality=3}}}
@@ -592,22 +596,47 @@ def mfd_hsd_frames():
     """)
     for name in ('device.lua','ew_panel.lua'):
         lua.execute((source/'mfd'/name).read_text().replace('0, "GRW_EW_CONFIG"', '55555, "'+'a'*64+'"'))
-    lua.execute('post_initialize(); tap(3204); tap(3206); hsd.focus="b"; hsd.emitter="b"')
-    # Reproduce the reported close pair at 25 NM with synthetic positions.
     lua.execute("""
-        fullMap=mapData
-        mapData={available=true,version=2,trackVersion=1,ownship={northM=0,eastM=0,headingDeg=11},
-            contacts={{name="b",displayName="Clam Shell",northM=14.6*1852,eastM=9.5*1852,track={id="T15",quality=4}},
-                      {name="c",displayName="Big Bird",northM=14.6*1852,eastM=9.5*1852,track={id="T16",quality=3}}}}
-        state.xmit=false; hsd.rangeIndex=3; hsd.declutter="MIN"
+        sequence=0; lastAccepted=0
+        function send(kind,_,names)
+            assert(kind=="jet_send" and names[1]=="b")
+            sequence=sequence+1
+        end
+        function render() end
+        post_initialize(); tap(3201); tap(3206)
+        hsd.focus="b"; hsd.emitter="b"; pod=state.jammingPods[1]
+        function snapshot()
+            now=now+.25; lastReply=now
+            for i=1,4 do update() end
+            hook.onSimulationFrame(); update()
+            assert(params.GRW_MAP_LIVE==1 or (hsd.jetBusy and params.GRW_R_MAP_OPEN==0))
+        end
     """)
-    for change in ('hsd.decentered=false', 'mapData=fullMap; hsd.rangeIndex=4; state.xmit=true; hsd.declutter="NORMAL"; hsd.decentered=true', 'hsd.expandName="b"', 'hsd.expandName=nil; hsd.decentered=false; tap(3205)'):
-        lua.execute(change+'; now=now+.25; update(); update(); hook.onSimulationFrame(); update(); assert(params.GRW_MAP_LIVE==1)')
+    # Capture both DDIs from the same panel reply. Only the test fixture
+    # supplies state transitions, without dispatching a mission command.
+    for change in (
+        'right=true',
+        'right=false; targets[2].track.quality=4; tap(3208); tap(3105); tap(3105); '
+        'pod.channels={{"T11","Radar","STANDBY",4}}; hsd.decentered=true',
+        'state.xmit=true; pod.state="ACTIVE"; pod.heat=42; pod.channels[1][3]="JAMMED"; '
+        'pod.channels[2]={"T12","Radar","REACQ",3}; tap(3209); hsd.decentered=false; hsd.expandName="b"',
+        'pod.channels[1][3]="Q3 REQUIRED"; pod.channels[1][4]=2; targets[2].track.quality=2; hsd.expandName=nil',
+        'tap(3207)',
+        'tap(3208); tap(3204)',
+        'tap(3210)',
+        'state.xmit=false; tap(3216); tap(3216); tap(3105); tap(3105)',
+        'tap(3215)',
+    ):
+        lua.execute(change+'; snapshot()')
         yield dict(lua.globals().params.items())
+    # Consume the confirmation request before another cockpit poll can replace it.
+    lua.execute('tap(3215); now=now+.25; hook.onSimulationFrame(); update()')
+    lua.execute('assert(sequence==1 and hsd.jetBusy and params.GRW_R_MAP_OPEN==0)')
+    yield dict(lua.globals().params.items())
 
 
 def render_mfd_probe(output):
-    """Render the installed ESM page Lua with simulated panel and priority states."""
+    """Draw the DDI Lua using the simulated device snapshots from mfd_frames."""
     import math
     from lupa.lua51 import LuaRuntime
     from PySide6.QtGui import QPen
@@ -619,6 +648,7 @@ def render_mfd_probe(output):
     lua.execute("""
         MDG_init_specifics='MDI_left_specifics.lua'
         STROKE_FNT_DFLT_120=24; STROKE_FNT_DFLT_100=20; STROKE_FNT_DFLT_150=30
+        STROKE_FNT_DFLT_200=40
         PB_positions={}
         for i=0,4 do
             PB_positions[5-i]={-500,307-i*167}
@@ -648,8 +678,8 @@ def render_mfd_probe(output):
             return {o[1]+p[1]*math.cos(rad)-p[2]*math.sin(rad),o[2]+p[1]*math.sin(rad)+p[2]*math.cos(rad)},o[3]
         end
         function addPlaceholder(n,p,parent,c)
-            local on={TDC_assignedDisplay=priority, MPD_SA_TDCPosition=position}
-            shown[n]=shown[parent] and on[c[1][1]]
+            assert(c[1][1]=="TDC_assignedDisplay")
+            shown[n]=shown[parent] and priority
         end
         function addStrokeText(n,v,s,a,p,parent)
             if shown[parent] then textAt(v,p[1],p[2],s) end
@@ -667,11 +697,6 @@ def render_mfd_probe(output):
     """)
     page = (Path(__file__).resolve().parents[1]/'dcs/mfd/page.lua').read_text()
     radar = (Path(__file__).resolve().parents[1]/'dcs/mfd/radar.lua').read_text()
-    image = QImage(1048, 2408, QImage.Format_RGB32)
-    image.fill(QColor('#111c25'))
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.Antialiasing)
-
     def label(value, x, y, size, color):
         font = QFont('Consolas')
         font.setPixelSize(round(size))
@@ -680,28 +705,27 @@ def render_mfd_probe(output):
         painter.drawText(QPointF(x-painter.fontMetrics().horizontalAdvance(value)/2,y+size*.32),value)
 
     green = '#95ffb9'
-    label('EA-18G   /   LEFT SA   +   RIGHT RDR ATTK   /   REV 21',524,34,25,'#eef6fa')
-    frames = list(mfd_hsd_frames())
-    for display, title in enumerate(['ESM  /  SETUP', 'HSD  /  NORTH UP', 'EMIT  /  INSPECT',
-                                     'HSD  /  DCNTR', 'ESM  /  ASSIGN', 'HSD  /  EXPAND',
-                                     'OPERATE  /  CHANNELS', 'HSD  /  INSPECTED TRACK',
-                                     '01   SELECT DESTINATION', '02   CONFIRM OVERWRITE', '03   ENTER WAYPOINT']):
-        i = display//2
-        right = display%2 == 1
-        cx = 268+512*(display%2)
-        cy = 360+574*(display//2)
-        if display==8:
-            label('Generated preview   /   Simulated contacts   /   Yellow bars show cursor focus. SEL follows the inspected emitter.',
-                  524,2372,15,'#9bbed0')
+    frames = list(mfd_frames())
+    def sheet(filename, title, columns, views):
+        nonlocal image, painter
+        rows = len(views)//columns
+        width,height = 24+512*columns, 100+574*rows
+        image = QImage(width, height, QImage.Format_RGB32)
+        image.fill(QColor('#111c25'))
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing)
+        try:
+            label('EA-18G   /   '+title+'   /   REV 22',width/2,34,25,'#eef6fa')
+            for n,(index,right,caption) in enumerate(views):
+                frame(frames[index],right,caption,268+512*(n%columns),360+574*(n//columns))
+            label('Generated preview   /   Simulated aircraft and emitter data   /   CJS rendering and VR checks pending',
+                  width/2,height-22,15,'#9bbed0')
+        finally:
             painter.end()
-            assert image.save(str(output/'mfd-test.png'))
-            image = QImage(1560, 660, QImage.Format_RGB32)
-            image.fill(QColor('#111c25'))
-            painter = QPainter(image)
-            painter.setRenderHint(QPainter.Antialiasing)
-            label('EA-18G   /   EMIT   /   SEND TO F-18   /   REV 21',780,34,25,'#eef6fa')
-        if display>=8:
-            i,right,cx,cy=1,False,268+512*(display-8),360
+        assert image.save(str(output/filename))
+
+    image = painter = None
+    def frame(params,right,title,cx,cy):
         label(title,cx,cy-277,21,'#cff3e1')
         painter.fillRect(cx-250,cy-248,500,500,QColor('#030b08'))
 
@@ -721,45 +745,27 @@ def render_mfd_probe(output):
             x,y = cx+u*.48,cy-v*.48
             painter.drawLine(QPointF(x,y),QPointF(x-math.sin(math.radians(rotation))*length*.48,y-math.cos(math.radians(rotation))*length*.48))
 
-        if right == (i==0):
-            box(448,455,18,18,True)
-        text_at('1248',2,-481,24)
         g = lua.globals()
         g.textAt, g.boxAt, g.lineAt = text_at, box, line
-        g.priority = right == (i==0)
+        g.priority = not params["GRW_ESM_PRIORITY"] if right else bool(params["GRW_ESM_PRIORITY"])
+        if g.priority:
+            box(448,455,18,18,True)
+        text_at('1248',2,-481,24)
         g.MDG_init_specifics = "MDI_right_specifics.lua" if right else "MDI_left_specifics.lua"
-        g.shown = lua.table(TDC_Root=False, TopLevelPBs_6_10_Root=False)
-        g.params = lua.table(GRW_L_TEST_ENABLED=1, GRW_R_MAP_OPEN=1, GRW_EW_STATUS=6 if i==0 else 7, GRW_ESM_OPEN=1,
-                             GRW_ESM_PRIORITY=int(g.priority), GRW_ESM_MODE=3, GRW_ESM_FEEDBACK=4 if i==2 else 0,
-                             GRW_ESM_GOAL=5, GRW_ESM_CURSOR=5, GRW_EMIT_OPEN=i,
-                             GRW_EMIT_ROW=3, GRW_EMIT_SELECTED=2, GRW_EMIT_LINE0='SEL  CLAM SHELL  T15' if i==0 else 'SEL  CLAM SHELL  T11',
-                             GRW_EMIT_LINE1='BIG BIRD', GRW_EMIT_LINE2='T08 Q2  013  ---',
-                             GRW_EMIT_LINE3='CLAM SHELL', GRW_EMIT_LINE4='T11 Q4  047  42.4',
-                             GRW_EMIT_LINE5='FLAP LID', GRW_EMIT_LINE6='T12 Q3  056  37.2',
-                             GRW_EMIT_LINE7='1 / 3    9 CONTACTS', GRW_SETUP_CURSOR=1, GRW_FILTER_CURSOR=0,
-                             GRW_EMIT_LINE8='T11',GRW_EMIT_LINE9='T12',GRW_EMIT_LINE10='T11',
-                             GRW_EMIT_LINE11='NONE',GRW_EMIT_LINE12='SHORAD',GRW_EMIT_LINE13='SELECTED',
-                             GRW_EMIT_LINE14='FLIGHT',GRW_EMIT_LINE15='ALL',GRW_EMIT_LINE16='100 NM',
-                             GRW_EMIT_LINE17='2 / 8',GRW_EMIT_LINE18='CLEAR')
-        g.params.GRW_JET_LABEL='WPT 51'
-        g.params.GRW_JET_BUTTON={9:'CONFIRM',10:'WAIT'}.get(display,'SEND F18')
-        g.params.GRW_JET_INFO={9:'OVERWRITE WPT 51  PRESS CONFIRM',
-                               10:'TRANSFER / HANDS OFF DDI UFC'}.get(display,'SEND SEL TO WPT 51')
-        g.params.GRW_JET_BUSY=int(display==10)
-        if display>=8:
-            g.params.GRW_FILTER_CURSOR=display-5
-            g.params.GRW_R_MAP_OPEN=int(display!=10)
-        g.offsets=lua.table()
-        if right or i==3:
-            g.params=lua.table_from(frames[i])
-            if not right:
-                g.params.GRW_ESM_PRIORITY=1
-                g.params.GRW_OPER_CURSOR=7
+        g.shown = lua.table(HSI_Main_Root_PB_1_5=False)
+        g.params = lua.table_from(params)
+        g.offsets = lua.table()
         lua.execute(radar if right else page)
-    label('Generated preview   /   One inspected track   /   Verify the entered waypoint on the right DDI.',
-          780,635,16,'#9bbed0')
-    painter.end()
-    assert image.save(str(output/'emit-waypoint.png'))
+    sheet('mfd-test.png', 'LEFT HSI   +   RIGHT RDR ATTK', 2, [
+        (0,False,'01   BUILD THE TRACK'), (0,True,'HSD   /   INSPECT'),
+        (1,False,'02   ASSIGN A CHANNEL'), (1,True,'HSD   /   HEADING UP'),
+        (2,False,'03   MONITOR TRANSMISSION'), (2,True,'HSD   /   EXPAND')])
+    sheet('mfd-detail.png', 'CHANNELS AND COLLECTION', 2, [
+        (3,False,'01   QUALITY ALERT'), (4,False,'02   REBUILD WITH CHANNEL HELD'),
+        (5,False,'03   AUTOMATIC PROTECTION'), (6,False,'04   DATA SETTINGS')])
+    sheet('emit-waypoint.png', 'EMIT   /   SEND TO F-18', 3, [
+        (7,False,'01   SELECT DESTINATION'), (8,False,'02   CONFIRM OVERWRITE'),
+        (9,False,'03   ENTER WAYPOINT')])
 
 
 def render_hsd_demo(output):
@@ -815,7 +821,7 @@ def main():
     parser.add_argument('--output-dir',type=Path,default=Path('screenshots/current'))
     track_views=parser.add_mutually_exclusive_group()
     track_views.add_argument('--hsd-demo',action='store_true',help='Render offline HSD example pages')
-    track_views.add_argument('--mfd-test',action='store_true',help='Render SA and EW test')
+    track_views.add_argument('--mfd-test',action='store_true',help='Render HSI, ESM, JAM, MON and HSD cockpit previews')
     track_views.add_argument('--tracks',action='store_true',help='Render passive ESM track views')
     track_views.add_argument('--track-progress',action='store_true',help='Render actual timed estimator snapshots')
     track_views.add_argument('--esm-guide',action='store_true',help='Render the toggleable ESM flight guide')

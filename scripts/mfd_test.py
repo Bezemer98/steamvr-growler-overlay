@@ -15,6 +15,12 @@ MENU = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/Menu_TAC
 SA = SCRIPTS + "Multipurpose_Display_Group/Common/indicator/Pages/MPD/SA/SA.lua"
 DYNAMIC = SA.replace("/SA.lua", "/SA_Dynamic_Symbols.lua")
 RDR = SA.rsplit("SA/", 1)[0] + "RDR/"
+HSI = SA.rsplit("SA/", 1)[0] + "HSI/HSI_MAIN.lua"
+HSI_COMMON = HSI.replace("HSI_MAIN.lua", "HSI_BACKUP_COMMON.lua")
+HSI_FILES = {
+    HSI: "2a9c54606797518c36f421804fdef3b2298e54f349a3adcfabdb9e3f7e7a14da",
+    HSI_COMMON: "f97d9a76213c6affbe8dad12bcf426b212d1d6aa3fbf139be42ae958027727df",
+}
 RADAR = {
     RDR + "RDR_AA_AG_BASE.lua": "5a238bfc070c6042de3c37135dcec3212149c3e725df1126aa751b1b93c14260",
     RDR + "RDR_AA_AG.lua": "ddfccc0ed26a88c17cc1beb4cb9fc525723dbf8aaa10965f94c3275d031ecd40",
@@ -26,6 +32,9 @@ RADAR = {
     RDR + "RDR_AG_MAIN_PBs.lua": "f9a3f6ad50f5bf4f21bb369ff958910f040c5eb65c0f2a0282aa43c0a7808785",
     RDR + "RDR_AG.lua": "9ba40f5a1381e004550e66387930e7637212d45bdaab26b0eddfcf7ea50cd2a2",
 }
+R21_SA = "6d58d07eb7f78da36ecc82fa49249bebff9cab1a7cd464d9269f8911da0a2f1d"
+R21_DEVICE = "6a41f9e4e70c7814ba3fa609a5610c722f86be4a846454632b092aad6594e4c0"
+R21_ADAPTER = "3440ee64abdeb8c1780b5a4180d4da545fc79f49f8b47c81829ff910c69b1ff2"
 R20_SA = "d2290e2debca5aa0086c0769942efb55a2bbaf0379806062e986616f80c4c351"
 R20_DEVICE = "2c7acee604c93f6f4796a2f7222a5b318b17035f2b9ed1c338e205d578591504"
 R20_ADAPTER = "dd8c9b465f4f0e67cfa39b423b5c220c1a8a159ccd278b46b12885dfb272fcdc"
@@ -145,9 +154,14 @@ def patched(original, *, revision=12):
                 out[name] = stock_subset(original[name], Path(name).stem)
                 if name.endswith("_MAIN_PBs.lua"):
                     out[name] += b"\ndo\n" + (SOURCE / "radar.lua").read_bytes() + b"\nend\n"
-        out[DYNAMIC] = stock_subset(original[DYNAMIC], "DYNAMIC")
-        out[SA] = stock_subset(original[SA], "SA")
-        out[SA] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
+        if HSI in original:
+            for name in HSI_FILES:
+                out[name] = stock_subset(original[name], Path(name).stem)
+            out[HSI] += b"\ndo\n" + (SOURCE / "page.lua").read_bytes() + b"\nend\n"
+        else:
+            # Legacy fullscreen SA builds are removal-only. Verify their
+            # installed SA and device against the pinned revisions below.
+            out[DYNAMIC] = stock_subset(original[DYNAMIC], "DYNAMIC")
     out[DEVICE] = (SOURCE / "device.lua").read_bytes()
     for path in original:
         if path.startswith("Input/"):
@@ -208,7 +222,7 @@ def patch_panel(data, previous=None, old_config=None, adapter_hash=R11_ADAPTER):
         raise ValueError("Incompatible Growler panel. Preserve the existing hook.")
     nl = b"\r\n" if b"\r\n" in data else b"\n"
     adapter = (SOURCE / "ew_panel.lua").read_bytes().replace(b"\r\n", b"\n")
-    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER, R20_ADAPTER):
+    if previous is None or adapter_hash in (R16_ADAPTER, R19_ADAPTER, R20_ADAPTER, R21_ADAPTER):
         # A short cockpit lease requests the existing map feed without opening the GUI.
         feed = b"map_visible=shown,dlink_scope=shown and page=='MAP' and not hsd.jetBusy"
         if data.count(feed) != 1 or b"tactical.scene(" not in data:
@@ -297,14 +311,19 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
     restoring = mode == "remove"
     # Only open and restore the page files owned by the installed version.
     hashes = HASHES.copy()
-    if not backup.is_dir() or (backup / (SA.replace("/", "_") + ".bak")).is_file():
+    if not backup.is_dir() or (backup / (HSI.replace("/", "_") + ".bak")).is_file():
+        del hashes[MENU]
+        hashes.update(HSI_FILES)
+        hashes[CLICK] = ROUTE_DEFS[CLICK]
+        hashes.update(RADAR)
+    elif (backup / (SA.replace("/", "_") + ".bak")).is_file():
         hashes[SA] = SA_HASH
         if not (backup / (MENU.replace("/", "_") + ".bak")).is_file():
             del hashes[MENU]
-            if not backup.is_dir() or (backup / (DYNAMIC.replace("/", "_") + ".bak")).is_file():
+            if (backup / (DYNAMIC.replace("/", "_") + ".bak")).is_file():
                 hashes[DYNAMIC] = DYNAMIC_HASH
                 hashes[CLICK] = ROUTE_DEFS[CLICK]
-                if not backup.is_dir() or any((backup / (n.replace("/", "_") + ".bak")).exists() for n in RADAR):
+                if any((backup / (n.replace("/", "_") + ".bak")).exists() for n in RADAR):
                     hashes.update(RADAR)
     elif (backup / (CHECK.replace("/", "_") + ".bak")).is_file():
         del hashes[MENU]
@@ -342,7 +361,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 raise ValueError("Unknown previous installation or missing checklist backup. Preserve the backup.")
     # r10/r11 patched only static SA. Verify pinned script bytes, including
     # r11's per-install configuration, before allowing a legacy removal.
-    prior_sa = installed and not legacy and DYNAMIC not in original
+    prior_sa = installed and not legacy and SA in original and DYNAMIC not in original
     changes = patched(original, revision=legacy or (11 if prior_sa else 12))
     record = backup / "dcs-loader.json"
     if legacy:
@@ -387,8 +406,10 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
 
         r10 = prior_sa and hashlib.sha256(current[DEVICE]).hexdigest() == R10_DEVICE
         # Older fullscreen builds used only left DDI input and stock gates.
-        installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy else None
-        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19, R20_SA: 20}.get(installed_sa)
+        installed_sa = hashlib.sha256(current[SA]).hexdigest() if installed and not legacy and SA in original else None
+        previous = {R12_SA: 12, R13_SA: 13, R14_SA: 14, R15_SA: 15, R16_SA: 16, R17_SA: 17, R18_SA: 18, R19_SA: 19, R20_SA: 20, R21_SA: 21}.get(installed_sa)
+        if installed_sa and not prior_sa and not previous:
+            raise ValueError("Unrecognized SA installation. Preserve the backup.")
         if prior_sa or previous:
             old_device = current[DEVICE]
             if not r10 and "panel_sha256" in info:
@@ -402,11 +423,11 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     if hashlib.sha256(current[name]).hexdigest() != digest:
                         raise ValueError("Changed legacy cockpit file. Preserve the backup.")
                     changes[name] = current[name]
-            if previous in (18, 19, 20):
+            if previous in (18, 19, 20, 21):
                 if not dual:
                     raise ValueError(f"Missing revision {previous} radar backups.")
                 device_hash, sa_hash = {18: (R18_DEVICE, R18_SA), 19: (R19_DEVICE, R19_SA),
-                                        20: (R20_DEVICE, R20_SA)}[previous]
+                                        20: (R20_DEVICE, R20_SA), 21: (R21_DEVICE, R21_SA)}[previous]
             elif previous == 17:
                 device_hash, sa_hash = R17_DEVICE, R17_SA
             elif previous == 16:
@@ -452,7 +473,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 files[LINK], changes[LINK], original[LINK] = link, current[LINK], None
             if not prior_sa and not previous:
                 changes[DEVICE] = configured(changes[DEVICE], info.get("ew_config"))
-            marker = {None: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
+            marker = {None: b"EW panel r22", 21: b"EW panel r21", 20: b"EW panel r20", 19: b"EW panel r19"}.get(previous, b"EW panel r16")
             # r16 through r18 have the same native panel patch.
             if prior_sa or (previous and previous < 16):
                 marker = {13: b"EW panel r13", 14: b"EW panel r14", 15: b"EW panel r15"}.get(previous, b"EW panel r11")
@@ -465,7 +486,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL])
                 elif previous and previous >= 16:
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
-                                                 {19: R19_ADAPTER, 20: R20_ADAPTER}.get(previous, R16_ADAPTER))
+                                                 {19: R19_ADAPTER, 20: R20_ADAPTER, 21: R21_ADAPTER}.get(previous, R16_ADAPTER))
                 elif prior_sa or (previous and previous < 16):
                     changes[PANEL] = patch_panel(original[PANEL], current[PANEL], info["ew_config"],
                                                  {13: R13_ADAPTER, 14: R14_ADAPTER, 15: R15_ADAPTER}.get(previous, R11_ADAPTER))
@@ -474,7 +495,7 @@ def apply(root, mode, report=lambda message: None, dcs_root=None):
                 files[PANEL] = panel
                 report(f"ESM sync using existing client hook: {panel}")
         elif not legacy:
-            report("No adjacent native panel. SA will show EW NO LINK.")
+            report("No adjacent native panel. HSI EW will show NO LINK.")
         files[LOADER] = loader
         original[LOADER], changes[LOADER] = data, updated
         if installed:

@@ -53,9 +53,9 @@ class NativeDisplayTests(unittest.TestCase):
             indications[1]="TDC_Line_Right private"
             advance(10)
             assert(calls==3)
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY TDC_diamond_box GRW_HSD_TICK_L private"
+            indications[1]="GRW_HSI_READY GRW_HSI_PRIORITY TDC_diamond_box private"
             advance(10)
-            indications[1]="GRW_HSD_READY"
+            indications[1]="GRW_HSI_READY"
             indications[2]="TDC_diamond_box"
             advance(10)
             indications[2]=nil
@@ -65,7 +65,7 @@ class NativeDisplayTests(unittest.TestCase):
             indications[0]="TDC_priority_symbol"
             advance(10)
             indications[0]=nil
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY"
+            indications[1]="GRW_HSI_READY GRW_HSI_PRIORITY"
             advance(310)
             assert(#events < 15 and calls < 750)
             release()
@@ -74,8 +74,8 @@ class NativeDisplayTests(unittest.TestCase):
             assert(calls==prior and params.GRW_L_TEST_ENABLED==0 and params.GRW_HSD_FOCUS==nil)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
-        for expected in ("LMDI=no_marker", "LMDI=HSD+priority+diamond+cursor", "LMDI=HSD RMDI=diamond",
-                         "AMPCD=diamond", "HUD=dot", "LMDI=HSD+priority"):
+        for expected in ("LMDI=no_marker", "LMDI=HSI+priority+diamond", "LMDI=HSI RMDI=diamond",
+                         "AMPCD=diamond", "HUD=dot", "LMDI=HSI+priority"):
             self.assertIn(expected, trace)
         self.assertNotIn("private", trace)
 
@@ -96,22 +96,24 @@ class NativeDisplayTests(unittest.TestCase):
         for expected in ("bad_index", "read_failed", "unavailable"):
             self.assertIn(expected, trace)
         self.assertNotIn("private", trace)
-        self.assertNotIn("HSD+priority", trace)
+        self.assertNotIn("HSI+priority", trace)
 
     def test_other_airframes(self):
         for model in ("FA-18E", "FA-18F", "EA-18G-test", None):
             self.g.aircraft = model
             self.lua.execute("post_initialize(); advance(10); assert(params.GRW_L_TEST_ENABLED==0 and calls==0)")
 
-    def test_layer_uses_native_priority_and_cursor_transform(self):
+    def test_layer_uses_hsi_main_and_native_priority_on_each_format(self):
         self.lua.execute("""
             function GetScale() return .000125 end
             PB_positions={}
             for i=1,20 do PB_positions[i]={i,0} end
             function addPlaceholderParam(n,p,parent,c,h)
-                local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_EW_STATUS=code,
-                              GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_ESM_MODE=2,
-                              GRW_ESM_GOAL=5,GRW_ESM_CURSOR=3,GRW_ESM_FEEDBACK=0,GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_OPER_CURSOR=1,GRW_JET_BUSY=0,GRW_SETUP_CURSOR=1,GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
+                local values={GRW_L_TEST_ENABLED=enabled and 1 or 0,GRW_HSI_ACL=acl and 1 or 0,GRW_TRANSFER_LOCK=0,
+                              GRW_ESM_OPEN=full,GRW_ESM_PRIORITY=priority and 1 or 0,GRW_LEFT_CURSOR=4,
+                              GRW_EMIT_OPEN=emit,GRW_R_MAP_OPEN=rightOpen,GRW_QUALITY_LEVEL=3,GRW_GOAL_LEVEL=4,
+                              GRW_MON_ALERT1=1,GRW_MON_ALERT2=0,GRW_MON_ALERT3=0,
+                              GRW_FILTER_CURSOR=0,GRW_EMIT_ROW=2,GRW_EMIT_SELECTED=1}
                 if c[1][1]=="move_left_right_using_parameter" then
                     assert(c[1][3]==GetScale() and c[2][3]==GetScale())
                     assert(c[2][1]=="move_up_down_using_parameter")
@@ -136,43 +138,34 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             for _,display in ipairs({'MDI_left','MDI_right','AMPCD'}) do
                 MDG_init_specifics=display..'_specifics.lua'
-                for i=0,511 do
+                for i=0,319 do
                     enabled=i%2==1
                     priority=i%4>=2
-                    position=i%8>=4
-                    code=math.floor(i/8)%8
-                    full=math.floor(i/64)%2
-                    emit=math.floor(i/128)%4; rightOpen=math.floor(i/256)
-                    visible={TDC_Root=priority and position and full==0, TopLevelPBs_6_10_Root=full==0}
+                    acl=i%8>=4
+                    full=math.floor(i/8)%2
+                    rightOpen=math.floor(i/16)%2
+                    emit=math.floor(i/32)%5
+                    local main=i<160 and full==0
+                    visible={HSI_Main_Root_PB_1_5=main}
                     draw(); radar()
                     local left=display=='MDI_left' and enabled
-                    assert((not not visible.GRW_HSD_READY)==left)
-                    assert((not not visible.GRW_HSD_PRIORITY)==(left and priority))
-                    assert((not not visible.GRW_HSD_TICK_L)==(left and priority and position and full==0))
-                    local setup=left and full==1 and emit==0
-                    local list=left and full==1 and emit==1
+                    local open=left and full==1
                     local map=display=="MDI_right" and enabled and rightOpen==1
+                    assert((not not visible.GRW_HSI_READY)==left)
+                    assert((not not visible.GRW_HSI_PRIORITY)==(left and priority))
+                    assert((not not visible.GRW_ESM_ENTRY)==(left and main and not acl))
                     assert((not not visible.GRW_MAP_HEADER)==map)
                     assert((not not visible.GRW_MAP_BAR1)==(map and priority))
-                    assert((not not visible.GRW_EMIT_TEXT0)==(left and full==1 and not map))
-                    local oper=left and full==1 and emit==3
-                    assert((not not visible.GRW_OPER_TITLE)==oper)
-                    assert((not not visible.GRW_OPER_BAR1_1)==(oper and priority))
-                    local slots=left and full==1 and emit==2
-                    assert((not not visible.GRW_SLOTS_TITLE)==slots)
-                    assert((not not visible.GRW_SLOT_BAR1_1)==(slots and priority))
-                    assert((not not visible.GRW_EMIT_TITLE)==list)
-                    assert((not not visible.GRW_EMIT_BOX1)==list)
-                    assert((not not visible.GRW_EMIT_BAR2_1)==(list and priority))
-                    assert((not not visible.GRW_ESM_TITLE)==setup)
-                    assert((not not visible.GRW_ESM_ENTRY)==(left and full==0))
-                    assert((not not visible.GRW_ESM_BAR3_1)==(setup and priority))
-                    assert((not not visible.GRW_ESM_BOX2)==setup)
-                    assert(not visible.GRW_ESM_BOX1)
-                    for j=1,8 do
-                        assert((not not visible['GRW_EW_LABEL_'..j])==(left and code==j-1 and full==0))
-                        assert((not not visible['GRW_ESM_REPORT_'..j])==(left and code==j-1 and full==1))
-                    end
+                    assert((not not visible.GRW_LEFT_TITLE)==open)
+                    assert((not not visible.GRW_BAR4_1)==(open and priority))
+                    assert((not not visible.GRW_STEP_ON3_1)==(open and emit==0))
+                    assert(not visible.GRW_STEP_ON4_1)
+                    assert((not not visible.GRW_EMIT_BOX1)==(open and emit==1))
+                    assert((not not visible.GRW_BARROW2_1)==(open and priority and emit==1))
+                    assert((not not visible.GRW_DATA_KEY1)==(open and emit==2))
+                    assert((not not visible.GRW_POD_TITLE)==(open and emit==3))
+                    assert((not not visible.GRW_ALERT1)==(open and emit==4))
+                    assert(not visible.GRW_ALERT2)
                 end
             end
         """)
@@ -184,8 +177,8 @@ class NativeDisplayTests(unittest.TestCase):
             function tap(c) SetCommand(c,1); SetCommand(c,0) end
             function down(c) SetCommand(c,1) end
             function up(c) SetCommand(c,0) end
-            entry="GRW_HSD_READY GRW_ESM_ENTRY"
-            selected="GRW_HSD_READY GRW_HSD_PRIORITY TDC_diamond_box GRW_ESM_TITLE"
+            entry="GRW_HSI_READY GRW_ESM_ENTRY"
+            selected="GRW_HSI_READY GRW_HSI_PRIORITY TDC_diamond_box GRW_LEFT_TITLE"
             post_initialize()
             indications[1]=entry
         """)
@@ -194,19 +187,19 @@ class NativeDisplayTests(unittest.TestCase):
         self.setup_esm()
         self.lua.execute("""
             tap(3213); assert(#forwarded==2 and forwarded[1][1]==35 and forwarded[1][2]==3023)
-            tap(3204); assert(params.GRW_ESM_OPEN==1 and params.GRW_ESM_CURSOR==2)
-            indications[1]="GRW_HSD_READY GRW_ESM_TITLE"
+            tap(3201); assert(params.GRW_ESM_OPEN==1 and params.GRW_LEFT_CURSOR==4)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             tap(3106); assert(#forwarded==4 and forwarded[3][1]==13 and forwarded[3][2]==3023)
             tap(3207); tap(3220); tap(3211)
-            assert(params.GRW_ESM_CURSOR==4 and params.GRW_ESM_GOAL==0 and #forwarded==4)
+            assert(params.GRW_LEFT_CURSOR==20 and params.GRW_ESM_GOAL==0 and #forwarded==4)
             indications[1]=selected
             update(); assert(params.GRW_ESM_PRIORITY==1)
             SetCommand(3107,0.8); SetCommand(3107,0.9)
-            assert(params.GRW_ESM_CURSOR==5)
-            tap(3106); assert(params.GRW_ESM_CURSOR==5 and params.GRW_ESM_GOAL==0)
+            assert(params.GRW_LEFT_CURSOR==17)
+            tap(3106); assert(params.GRW_LEFT_CURSOR==17 and params.GRW_ESM_GOAL==0)
             SetCommand(3107,0); tap(3104); tap(3106)
-            assert(params.GRW_ESM_CURSOR==2 and #forwarded==4)
-            tap(3209); assert(params.GRW_ESM_CURSOR==3 and params.GRW_ESM_MODE==0)
+            assert(params.GRW_LEFT_CURSOR==20 and #forwarded==4)
+            tap(3209); assert(params.GRW_EMIT_OPEN==4 and params.GRW_ESM_MODE==0)
             tap(3217); assert(params.GRW_ESM_MODE==0 and params.GRW_ESM_GOAL==0)
             tap(3218); assert(params.GRW_ESM_OPEN==0 and #forwarded==4)
             tap(3218); assert(#forwarded==6 and forwarded[5][2]==3028)
@@ -215,15 +208,15 @@ class NativeDisplayTests(unittest.TestCase):
     def test_mouse_entry_keyboard_exit_and_isolation_logging(self):
         self.setup_esm()
         self.lua.execute("""
-            tap(3304)
-            indications[1]=selected.." DCNTR_1_"
+            tap(3301)
+            indications[1]=selected.." aircraft_Track_UP"
             advance(2)
             tap(3308); tap(3319)
-            assert(params.GRW_ESM_MODE==0 and params.GRW_ESM_CURSOR==5)
+            assert(params.GRW_ESM_MODE==0 and params.GRW_EMIT_OPEN==3)
             tap(3218)
             assert(#forwarded==0 and params.GRW_ESM_OPEN==0)
-            tap(3304)
-            assert(#forwarded==2 and forwarded[1][2]==3014)
+            tap(3301)
+            assert(#forwarded==2 and forwarded[1][2]==3011)
         """)
         trace = self.lua.eval("table.concat(events,'|')")
         for expected in ("stock_visible", "source=mouse", "source=binding"):
@@ -233,29 +226,42 @@ class NativeDisplayTests(unittest.TestCase):
         self.setup_esm()
         self.lua.execute("""
             down(3106); SetCommand(3108,0.7)
-            indications[1]=entry.." GRW_HSD_PRIORITY"
-            tap(3204); up(3106)
+            indications[1]=entry.." GRW_HSI_PRIORITY"
+            tap(3201); up(3106)
             assert(#forwarded==4 and forwarded[3][2]==3043 and forwarded[3][3]==0)
             assert(forwarded[4][2]==3023 and forwarded[4][3]==0)
             indications[1]=selected
             SetCommand(3108,0); SetCommand(3108,-0.8); down(3106)
-            assert(params.GRW_ESM_CURSOR==5 and params.GRW_ESM_GOAL==0)
-            indications[1]="GRW_HSD_READY GRW_ESM_TITLE"
+            assert(params.GRW_LEFT_CURSOR==2 and params.GRW_ESM_GOAL==0)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             update(); up(3106)
             assert(#forwarded==5 and forwarded[5][3]==-0.8)
             SetCommand(3108,0); assert(forwarded[6][3]==0)
             indications[1]=nil; advance(2)
             assert(params.GRW_ESM_OPEN==0 and params.GRW_ESM_PRIORITY==0)
-            tap(3204); assert(forwarded[7][2]==3014)
+            tap(3201); assert(forwarded[7][2]==3011)
+        """)
+
+    def test_native_sa_and_hsi_submenus_keep_their_buttons(self):
+        self.setup_esm()
+        self.lua.execute("""
+            for _,host in ipairs({"GRW_HSD_READY GRW_ESM_ENTRY GRW_HSD_PRIORITY", "GRW_HSI_READY MODE",
+                                  "GRW_HSI_READY ACL_1_123 GRW_ESM_ENTRY", "TDC_diamond_box"}) do
+                indications[1]=host
+                local before=#forwarded
+                tap(3201); tap(3304); tap(3213); tap(3106)
+                assert(params.GRW_ESM_OPEN==0 and #forwarded==before+8)
+                assert(forwarded[before+1][2]==3011 and forwarded[before+3][2]==3014)
+            end
         """)
 
     def test_conflicting_menu_nws_and_undesignate(self):
         self.setup_esm()
         self.lua.execute("""
-            indications[1]=entry.." FRND_1_"
-            tap(3204); assert(params.GRW_ESM_OPEN==0 and #forwarded==2)
-            indications[1]=entry.." GRW_HSD_PRIORITY"
-            tap(3204)
+            indications[1]=entry.." ACL_1_"
+            tap(3201); assert(params.GRW_ESM_OPEN==0 and #forwarded==2)
+            indications[1]=entry.." GRW_HSI_PRIORITY"
+            tap(3201)
             function get_base_data() return {getWOW_LeftMainLandingGear=function()return wow end} end
             wow=1; tap(3109); assert(params.GRW_ESM_OPEN==1 and forwarded[3][2]==3013)
             wow=0; tap(3109); assert(params.GRW_ESM_OPEN==0 and #forwarded==4)
@@ -308,7 +314,7 @@ class NativeDisplayTests(unittest.TestCase):
                 update()
             end
             function sync()
-                tap(3217); update(); frame()
+                advance(4); frame()
             end
             io=nil; LockOn_Options=nil
             hook={onSimulationFrame=function()frames=(frames or 0)+1 end,onSimulationStop=function()stopped=true end}
@@ -348,15 +354,15 @@ class NativeDisplayTests(unittest.TestCase):
                 advance(4); frame()
             end
             post_initialize()
-            indications[1]="GRW_HSD_READY GRW_ESM_ENTRY GRW_HSD_PRIORITY"
+            indications[1]="GRW_HSI_READY GRW_ESM_ENTRY GRW_HSI_PRIORITY"
             update(); hook.onSimulationFrame(); update()
-            tap(3204); tap(3216)
-            indications[1]="GRW_HSD_READY GRW_EMIT_TITLE GRW_HSD_PRIORITY"
+            tap(3201); tap(3216)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
             tap(3106); frame()
             assert(hsd.emitter=="a")
-            tap(3215)
-            indications[1]="GRW_HSD_READY GRW_SLOTS_TITLE GRW_HSD_PRIORITY"
-            assert(params.GRW_EMIT_OPEN==2)
+            tap(3216); tap(3207)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
+            assert(params.GRW_EMIT_OPEN==0)
         """)
 
     def test_focus_assign_transfer_release_and_reorder(self):
@@ -366,19 +372,19 @@ class NativeDisplayTests(unittest.TestCase):
             assert(commands[1]=="esm_focus1=T11" and params.GRW_EMIT_LINE8=="NONE")
             state.esm.focusSlots[1]="T11"; pollStatus()
             assert(params.GRW_EMIT_LINE8=="T11" and params.GRW_ESM_FEEDBACK==4)
-            tap(3208); frame()
+            tap(3202); frame()
             assert(#commands==1 and params.GRW_ESM_FEEDBACK==9)
             tap(3216); tap(3203); frame()
-            tap(3102); assert(params.GRW_EMIT_OPEN==2)
-            tap(3308); targets[1],targets[2]=targets[2],targets[1]; frame()
+            tap(3102); assert(params.GRW_EMIT_OPEN==0)
+            tap(3302); targets[1],targets[2]=targets[2],targets[1]; frame()
             assert(commands[2]=="esm_focus2=T12")
             state.esm.focusSlots[2]="T12"; pollStatus()
             assert(params.GRW_EMIT_LINE9=="T12")
-            tap(3209); tap(3207); frame()
+            tap(3219); tap(3204); frame()
             assert(commands[3]=="esm_focus1=NONE")
             state.esm.focusSlots[1]="NONE"; pollStatus()
             assert(params.GRW_EMIT_LINE8=="NONE" and params.GRW_EMIT_LINE9=="T12")
-            tap(3215); tap(3105); tap(3105)
+            tap(3210)
             assert(params.GRW_EMIT_OPEN==2)
         """)
 
@@ -387,21 +393,21 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             local e=state.esm
             e.options={}; e.choicesTotal=6
-            tap(3207); frame()
+            tap(3204); frame()
             assert(commands[1]=="esm_page=2")
             pollStatus(); assert(#commands==1)
             e.choicesPage=2; e.options={{id="T11"}}; pollStatus()
             assert(commands[2]=="esm_focus1=T11")
             now=now+5.1; pollStatus(); pollStatus()
             assert(#commands==2 and params.GRW_EMIT_LINE8=="NONE")
-            tap(3207); targets[1].track.id="T22"; frame()
+            tap(3204); targets[1].track.id="T22"; frame()
             assert(#commands==2)
             pollStatus()
-            tap(3207); frame()
+            tap(3204); frame()
             assert(commands[3]=="esm_page=1")
             state.commandContext="new"; e.choicesPage=1; e.options={{id="T22"}}
             pollStatus(); assert(#commands==3)
-            tap(3207); frame(); assert(#commands==3)
+            tap(3204); frame(); assert(#commands==3)
         """)
 
     def test_tdoa_second_slot_after_events_and_release(self):
@@ -409,19 +415,19 @@ class NativeDisplayTests(unittest.TestCase):
         self.lua.execute("""
             local e=state.esm
             e.eventPage=2; e.options={}
-            tap(3213); frame()
+            tap(3214); frame()
             assert(commands[1]=="esm_events=0")
             e.eventPage=0; e.options={{id="T11"}}; pollStatus()
             assert(commands[2]=="esm_tdoa2=T11")
             e.tdoaSlots[2].id="T11"; pollStatus()
             assert(params.GRW_EMIT_LINE11=="T11")
-            tap(3209); tap(3213); frame()
+            tap(3219); tap(3214); frame()
             assert(commands[3]=="esm_tdoa2=NONE")
             e.tdoaSlots[2].id="NONE"; pollStatus()
             assert(params.GRW_EMIT_LINE11=="NONE")
-            tap(3209); tap(3216); tap(3216)
-            assert(params.GRW_EMIT_LINE18=="CLEAR")
-            tap(3217); now=now+5; pollStatus(); tap(3217)
+            tap(3219); tap(3216); tap(3216)
+            assert(params.GRW_PB19=="CLR")
+            tap(3210); tap(3202); now=now+5; pollStatus(); tap(3202)
             assert(#commands==3 and params.GRW_ESM_FEEDBACK==10)
         """)
 
@@ -429,21 +435,21 @@ class NativeDisplayTests(unittest.TestCase):
         self.setup_slots()
         self.lua.execute("""
             local e=state.esm
-            tap(3105); tap(3106); frame()
+            tap(3105); tap(3105); tap(3106); frame()
             assert(commands[1]=="esm_tdoa1=T11")
             e.tdoaSlots[1].id="T11"; pollStatus()
-            tap(3217); assert(params.GRW_ESM_FEEDBACK==10 and #commands==1)
-            tap(3217); frame(); assert(commands[2]=="esm_share=OFF")
+            tap(3210); tap(3202); assert(params.GRW_ESM_FEEDBACK==10 and #commands==1)
+            tap(3202); frame(); assert(commands[2]=="esm_share=OFF")
             e.sharing="OFF"; e.tdoaSlots[1].id="NONE"; pollStatus()
-            tap(3213); frame(); assert(params.GRW_ESM_FEEDBACK==7 and #commands==2)
-            tap(3220); frame(); assert(commands[3]=="esm_plan=EWR")
+            tap(3207); tap(3214); frame(); assert(params.GRW_ESM_FEEDBACK==7 and #commands==2)
+            tap(3210); tap(3204); frame(); assert(commands[3]=="esm_plan=EWR")
             e.plan="EWR"; pollStatus()
-            tap(3219); frame(); assert(commands[4]=="esm_sector=FORWARD")
+            tap(3203); frame(); assert(commands[4]=="esm_sector=FORWARD")
             e.sector="FORWARD"; pollStatus()
-            tap(3210); frame(); assert(commands[5]=="esm_watch_set=T11")
+            tap(3212); frame(); assert(commands[5]=="esm_watch_set=T11")
             e.watchIds={"T11"}; e.plan="CUSTOM"; pollStatus()
             assert(params.GRW_EMIT_LINE17=="1 / 8")
-            tap(3216); tap(3104); tap(3106); frame()
+            tap(3216); tap(3216); tap(3104); tap(3106); frame()
             assert(hsd.filter=="EWR" and params.GRW_EMIT_LINE3==" ")
             tap(3219); frame()
             assert(hsd.emitterRange==80 and params.GRW_EMIT_LINE7=="NO CONTACTS")
@@ -534,22 +540,23 @@ class NativeDisplayTests(unittest.TestCase):
                 assert(kind=="jet_send" and #names==1 and names[1]=="a" and hsd.jetStart==51)
             end
             function render() end
-            tap(3216); indications[1]="GRW_HSD_READY GRW_EMIT_TITLE GRW_HSD_PRIORITY"
+            tap(3216); indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
             indications[2]="GRW_R_READY"
             tap(3206); pollStatus()
             for i=1,8 do tap(3212) end
-            assert(params.GRW_JET_LABEL=="WPT 51")
-            tap(3313); assert(params.GRW_JET_BUTTON=="CONFIRM" and sequence==0)
-            tap(3214); assert(params.GRW_JET_BUTTON=="SEND F18")
-            tap(3213); targets[1].track.id="T22"; pollStatus()
-            assert(params.GRW_JET_BUTTON=="SEND F18" and sequence==0)
+            assert(params.GRW_PB12=="WPT 51")
+            tap(3315); assert(params.GRW_PB15=="CONFIRM" and sequence==0)
+            tap(3214); assert(params.GRW_PB15=="SEND F18")
+            tap(3215); targets[1].track.id="T22"; pollStatus()
+            assert(params.GRW_PB15=="SEND F18" and sequence==0)
             tap(3103); tap(3103)
             assert(params.GRW_FILTER_CURSOR==4)
-            tap(3106); assert(params.GRW_JET_BUTTON=="CONFIRM")
+            tap(3106); assert(params.GRW_PB15=="CONFIRM")
             tap(3106); frame()
             assert(params.GRW_R_MAP_OPEN==0 and sequence==1 and hsd.jetBusy)
             assert(params.GRW_JET_INFO:find("HANDS OFF"))
-            tap(3213); pollStatus(); assert(sequence==1)
+            assert(params.GRW_TRANSFER_LOCK==1 and params.GRW_PB14=="CANCEL" and params.GRW_PB13==" ")
+            tap(3215); pollStatus(); assert(sequence==1)
             hsd.jetBusy=false; hsd.jetMessage="ENTERED (not read-back verified): WPT 51"
             pollStatus()
             assert(params.GRW_JET_INFO=="ENTERED / VERIFY IN JET" and #commands==0)
@@ -602,8 +609,8 @@ class NativeDisplayTests(unittest.TestCase):
             jamming={bands={},editable=function() return true end, allowed=function() return true end,
                      reason=function() return "IN P3 / CH1" end, pod=function() return pod end}
             state.esm.available=1; state.esm.testReceiver={live=true}; state.esm.tdoaUsed=0
-            pollStatus(); tap(3205)
-            indications[1]="GRW_HSD_READY GRW_OPER_TITLE GRW_HSD_PRIORITY"
+            pollStatus(); tap(3208)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
             tap(3220)
             local write=request
             -- A scheduled status request is already in flight before the
@@ -617,14 +624,14 @@ class NativeDisplayTests(unittest.TestCase):
             assert(params.GRW_ESM_FEEDBACK==1)
             frame()
             assert(params.GRW_ESM_FEEDBACK==9 and #commands==0)
-            tap(3210); frame()
+            tap(3214); frame()
             assert(commands[1]=="pod_power=P6:NORM")
             pod.power="NORM"; lastAccepted=lastAccepted+1; lastReply=now
             advance(4); now=now+.2; hook.onSimulationFrame()
             assert(reply:find(" 4 NONE,"))
             reply=nil
             advance(4); frame()
-            assert(params.GRW_ESM_FEEDBACK==4 and params.GRW_OPER_LINE5=="NORM" and #commands==1)
+            assert(params.GRW_ESM_FEEDBACK==4 and params.GRW_POD_BAND:find("NORM") and #commands==1)
             assert(table.concat(events,"|"):find("TDOA partners=1 sharing=FLIGHT sim=true slots=0",1,true))
             -- Another selection must not inherit the cached success.
             tap(3220); frame(); assert(params.GRW_ESM_FEEDBACK==9)
@@ -664,34 +671,196 @@ class NativeDisplayTests(unittest.TestCase):
             jamming={bands={ALQ99_HIGH={"C","X","KU"}},editable=function() return true end,
                      allowed=function() return true end,reason=function() end,identity=function(p) return p.id end,
                      pod=function(id) return id=="P3" and a or b end}
-            pollStatus(); tap(3305)
-            indications[1]="GRW_HSD_READY GRW_OPER_TITLE GRW_HSD_PRIORITY"
-            assert(params.GRW_EMIT_OPEN==3 and params.GRW_OPER_LINE1=="P3 1/2")
+            pollStatus(); tap(3308)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
+            assert(params.GRW_EMIT_OPEN==3 and params.GRW_POD_TITLE=="P3   ALQ99 HIGH   1/2")
             indications[2]="GRW_R_READY"
             tap(3206)
-            indications[1]="GRW_HSD_READY GRW_OPER_TITLE"
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             indications[2]="GRW_R_READY GRW_R_PRIORITY GRW_MAP_HEADER"
             tap(3103); tap(3106)
-            assert(params.GRW_MAP_CX==48 and params.GRW_OPER_CURSOR==1 and #commands==0)
-            indications[1]=indications[1].." GRW_HSD_PRIORITY"
+            assert(params.GRW_MAP_CX==48 and params.GRW_LEFT_CURSOR==4 and #commands==0)
+            indications[1]=indications[1].." GRW_HSI_PRIORITY"
             indications[2]="GRW_R_READY GRW_MAP_HEADER"
-            tap(3106); assert(params.GRW_OPER_LINE1=="P6 2/2" and params.GRW_OPER_LINE5=="FIXED")
+            tap(3106); assert(params.GRW_POD_TITLE:find("P6") and params.GRW_POD_BAND:find("FIXED"))
             tap(3216); tap(3102); assert(params.GRW_EMIT_OPEN==3)
-            tap(3207); tap(3105); tap(3106); frame()
-            assert(commands[1]=="pod_band=P3:X" and params.GRW_OPER_LINE4=="C")
-            a.band="X"; pollStatus(); assert(params.GRW_OPER_LINE4=="X" and params.GRW_ESM_FEEDBACK==4)
+            tap(3204); tap(3105); tap(3106); frame()
+            assert(commands[1]=="pod_band=P3:X" and params.GRW_POD_BAND:find("^C "))
+            a.band="X"; pollStatus(); assert(params.GRW_POD_BAND:find("^X ") and params.GRW_ESM_FEEDBACK==4)
             tap(3217); frame(); assert(commands[2]=="pod_target=P3:2:T11")
             a.channels[2]={"T11","Radar","JAMMED"}; jamming.pending=nil; pollStatus()
-            assert(params.GRW_OPER_LINE9=="T11 JAMMED")
+            assert(params.GRW_CHANNEL2:find("T11   JAMMED"))
             tap(3219); tap(3217); frame(); assert(commands[3]=="pod_target=P3:2:NONE")
             a.channels[2]={""}; jamming.pending=nil; pollStatus()
-            state.jammingPods={b,a}; tap(3210); frame()
-            assert(#commands==3 and params.GRW_OPER_LINE1=="P3 2/2")
-            tap(3210); frame(); assert(commands[4]=="pod_power=P3:NORM")
+            state.jammingPods={b,a}; tap(3214); frame()
+            assert(#commands==3 and params.GRW_POD_TITLE:find("P3   ALQ99 HIGH   2/2"))
+            tap(3214); frame(); assert(commands[4]=="pod_power=P3:NORM")
             now=now+7; pollStatus(); pollStatus(); assert(#commands==4)
-            tap(3205); assert(params.GRW_EMIT_OPEN==0)
-            tap(3102); tap(3102); tap(3102); assert(params.GRW_EMIT_OPEN==3)
-            now=now+2; advance(1); assert(params.GRW_OPER_LINE1=="NO POD")
+            tap(3207); assert(params.GRW_EMIT_OPEN==0)
+            tap(3102); tap(3102); tap(3102); tap(3102); tap(3102); tap(3106); assert(params.GRW_EMIT_OPEN==3)
+            now=now+2; advance(1); assert(params.GRW_POD_TITLE=="NO POD")
+        """)
+
+    def setup_engagement(self):
+        self.setup_bridge()
+        self.g.tactical = self.lua.execute((patch.SOURCE.parent / "Growler_TacticalMap.lua").read_bytes())
+        self.lua.execute("""
+            local e=state.esm
+            e.focusSlots={"NONE","NONE"}; e.tdoaSlots={{id="NONE"},{id="NONE"}}
+            e.options={{id="T11"},{id="T12"}}; e.sharing="FLIGHT"; e.available=1
+            targets={{name="a",band="X",category="EWR",northM=100,eastM=100,
+                      track={id="T11",quality=3,state="FRESH",age=1,northM=100,latitude=35,longitude=40}},
+                     {name="b",band="C",category="SAM",northM=900,eastM=200,track={id="T12",quality=4}}}
+            hsd={rangeIndex=3,dlinkScope="FLIGHT",declutter="NORMAL",filter="SAM",jetAvailable=true}
+            mapData={available=true,version=2,trackVersion=1,
+                     ownship={northM=0,eastM=0,headingDeg=0},contacts=targets}
+            pod={id="P3",type="ALQ249_MID",mode="BARRAGE",role="ATTACK",band="X",
+                 power="NORM",heat=33,capacity=2,channels={}}
+            state.xmit=false; state.jammingVersion=1; state.jammingTransportVersion=1
+            state.waypointExport=true; state.waypointEstimateVersion=1
+            state.podAssignmentVersion=1; state.podAssignmentTransportVersion=1
+            state.jammingPods={pod}
+            jamming={editable=function() return true end, identity=function(p) return p.id end,
+                     reason=function() end, pod=function() return pod end}
+            function confirm()
+                lastReply=now; lastAccepted=lastAccepted+1; advance(4); frame()
+            end
+            post_initialize()
+            indications[1]="GRW_HSI_READY GRW_ESM_ENTRY"
+            indications[2]="GRW_R_READY GRW_R_PRIORITY"
+            tap(3201); tap(3206)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
+            confirm()
+            assert(params.GRW_EMIT_OPEN==0 and params.GRW_MAP_COUNT==2)
+            tap(3412); frame()
+            assert(hsd.emitter=="a" and params.GRW_LEFT_SEL:find("T11") and #commands==0)
+            indications[1]=indications[1].." GRW_HSI_PRIORITY"
+            indications[2]="GRW_R_READY"
+            update()
+        """)
+
+    def test_hsd_build_jam_monitor_rebuild_preserves_assignment(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            assert(params.GRW_QUALITY=="Q3" and params.GRW_OBJECTIVE=="GOAL Q4")
+            assert(params.GRW_EMIT_SELECTED==0 and params.GRW_JET_INFO=="CHECK EMIT FILTERS")
+            tap(3213); assert(#commands==0 and params.GRW_PB13==" ")
+            tap(3106); frame()
+            assert(commands[1]=="esm_focus1=T11")
+            state.esm.focusSlots[1]="T11"; targets[1].track.quality=4; confirm()
+            assert(params.GRW_QUALITY=="Q4" and params.GRW_BUILD_HINT=="GOAL MET")
+            tap(3208); assert(params.GRW_POD_TITLE:find("P3") and params.GRW_PB13=="TX")
+            tap(3220); frame()
+            assert(commands[2]=="pod_target=P3:1:T11" and not state.xmit)
+            pod.channels[1]={"T11","Radar","STANDBY",4}; jamming.pending=nil; confirm()
+            tap(3213); frame()
+            assert(commands[3]=="xmit=ON" and params.GRW_EMIT_OPEN==3)
+            state.xmit=true; pod.channels[1][3]="JAMMED"; confirm()
+            assert(params.GRW_EMIT_OPEN==4 and params.GRW_MON_LINE1:find("33%% HEAT"))
+            assert(params.GRW_MON_DETAIL1:find("JAMMED") and params.GRW_MON_ALERT1==0)
+            tap(3412); frame()
+            assert(hsd.emitter=="b" and params.GRW_MON_LINE1:find("T11"))
+            assert(params.GRW_LEFT_SEL:find("T12") and #commands==3)
+            pod.channels[1][3]="REACQ"; pod.channels[1][4]=0; confirm()
+            assert(params.GRW_MON_DETAIL1:find("REACQ") and params.GRW_MON_ALERT1==0)
+            assert(params.GRW_PB19==" ")
+            pod.channels[1][3]="Q3 REQUIRED"; pod.channels[1][4]=2; targets[1].track.quality=2; confirm()
+            assert(params.GRW_MON_ALERT1==1 and params.GRW_PB19=="ESM")
+            tap(3219); frame()
+            assert(hsd.emitter=="a" and params.GRW_QUALITY=="Q2" and params.GRW_EMIT_OPEN==0)
+            assert(params.GRW_BUILD_STATUS=="P3 CH1 HELD" and params.GRW_R_MAP_OPEN==1)
+            assert(#commands==3 and pod.channels[1][1]=="T11" and state.xmit)
+            tap(3213); frame(); assert(commands[4]=="xmit=OFF")
+            state.xmit=false; confirm(); tap(3213); frame(); assert(#commands==4)
+        """)
+
+    def test_data_filters_and_tdoa_goal_keep_hsd_inspection(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            state.transmitterFilters=true
+            tap(3212); frame(); assert(commands[1]=="esm_tdoa1=T11")
+            state.esm.tdoaSlots[1].id="T11"; confirm()
+            assert(params.GRW_GOAL_LEVEL==5 and params.GRW_PB17=="Q4")
+            tap(3210); tap(3214); frame()
+            assert(hsd.filter=="SHORAD" and params.GRW_EMIT_LINE7=="NO CONTACTS")
+            tap(3215); frame()
+            assert(hsd.emitterRange==80 and params.GRW_LEFT_SEL:find("T11") and #commands==1)
+            tap(3216); assert(params.GRW_EMIT_OPEN==0 and params.GRW_R_MAP_OPEN==1)
+            tap(3219); tap(3212); frame(); assert(commands[2]=="esm_tdoa1=NONE")
+            state.esm.tdoaSlots[1].id="NONE"; confirm()
+            assert(params.GRW_GOAL_LEVEL==4)
+        """)
+
+    def test_monitor_pages_recall_and_protect_controls(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            state.xmit=true
+            pod.channels={{"T11","Radar","REACQ",3},{"T12","Other","MASKED",4}}
+            state.jammingPods[2]={id="P6",type="ALQ249_MID",mode="DECEPTION",role="PROTECT",
+                band="X",power="LOW",heat=12,capacity=2,channels={{"","","READY"},{"","","RECHARGE 2s"}}}
+            confirm()
+            tap(3209)
+            assert(params.GRW_MON_ALERT2==1 and params.GRW_MON_LINE3:find("AUTO"))
+            tap(3203); frame()
+            assert(hsd.emitter=="b" and #commands==0 and params.GRW_EMIT_OPEN==4)
+            tap(3220); assert(params.GRW_MON_DETAIL1:find("RECHARGE") and params.GRW_PB4==" ")
+            tap(3208); tap(3204)
+            assert(params.GRW_POD_HINT=="AUTOMATIC PROTECTION")
+            assert(params.GRW_PB20==" " and params.GRW_PB17==" " and params.GRW_PB2==" ")
+            tap(3220); tap(3217); tap(3202); frame(); assert(#commands==0)
+            tap(3216); tap(3216); assert(params.GRW_EMIT_OPEN==3)
+            tap(3210); tap(3216); assert(params.GRW_EMIT_OPEN==3)
+            tap(3209); tap(3208); tap(3207); assert(params.GRW_R_MAP_OPEN==1)
+        """)
+
+    def test_stop_on_every_page_never_starts_tx_or_sends_waypoint(self):
+        for pb in (7, 8, 9, 10, 16):
+            with self.subTest(page=pb):
+                self.setUp()
+                self.setup_engagement()
+                self.lua.execute(f"""
+                    state.xmit=true; confirm(); tap({3200+pb})
+                    assert(params.GRW_PB13=="STOP")
+                    tap(3213); frame()
+                    assert(commands[1]=="xmit=OFF" and #commands==1)
+                    state.xmit=false; confirm()
+                    if {pb}~=8 then tap(3213); frame(); assert(#commands==1) end
+                """)
+
+    def test_dense_emit_payload_preserves_hsd_and_whole_strokes(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            hsd.filter="ALL"
+            for i=3,100 do
+                targets[i]={name="test"..i,displayName=string.rep("A",16),band="X",
+                    track={id="T123456"..i,quality=4,latitude=35,longitude=40,rangeNm=123.4}}
+            end
+            tactical.scene=function()
+                local scene={available=true,rangeNm=25,markers={},lines={},labels={}}
+                for i=1,170 do scene.lines[i]={role="own",x1=0,y1=0,x2=620,y2=462} end
+                for i=1,12 do
+                    scene.markers[i]={name="test"..(i+2),x=310,y=230,track={id="T1234"}}
+                end
+                return scene
+            end
+            lastReply=now; advance(4); now=now+.2; hook.onSimulationFrame()
+            assert(#reply<=8192 and not reply:find("#WAIT"))
+            assert(#reply:match("|(%d*)$")%12==0)
+            update()
+            assert(params.GRW_MAP_COUNT==12 and params.GRW_EMIT_LINE7:find("100 CONTACTS"))
+        """)
+
+    def test_stale_recall_and_stop_are_not_retargeted(self):
+        self.setup_engagement()
+        self.lua.execute("""
+            state.xmit=true; pod.channels={{"T12","Radar","Q3 REQUIRED",2}}
+            confirm(); tap(3209); tap(3219)
+            pod.channels[1][1]="T11"; frame()
+            assert(params.GRW_EMIT_OPEN==4 and params.GRW_ESM_FEEDBACK==2)
+            tap(3213); state.xmit=false; frame()
+            assert(#commands==0 and params.GRW_ESM_FEEDBACK==2)
+            now=now+2; advance(2)
+            assert(params.GRW_MON_LINE1==" " and params.GRW_LEFT_SEL=="SEL  NONE")
         """)
 
     def test_patched_native_hook_requests_and_expires_hidden_map(self):
@@ -715,18 +884,18 @@ class NativeDisplayTests(unittest.TestCase):
     def test_dual_priority_and_independent_hosts(self):
         self.setup_esm()
         self.lua.execute("""
-            tap(3204); indications[1]=selected
+            tap(3201); indications[1]=selected
             tap(3206); assert(params.GRW_R_MAP_OPEN==0)
             tap(3506); assert(forwarded[1][1]==36 and forwarded[1][2]==3016 and forwarded[2][3]==0)
             indications[2]="GRW_R_READY"
             tap(3306); assert(params.GRW_R_MAP_OPEN==1 and params.GRW_ESM_PRIORITY==1)
             SetCommand(3107,1)
-            local field=params.GRW_ESM_CURSOR
-            indications[1]="GRW_HSD_READY GRW_ESM_TITLE"
+            local field=params.GRW_LEFT_CURSOR
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             indications[2]="GRW_R_READY GRW_R_PRIORITY GRW_MAP_HEADER"
             advance(2); assert(params.GRW_MAP_CX==0 and params.GRW_ESM_PRIORITY==0)
             SetCommand(3107,0); SetCommand(3107,1); advance(2)
-            assert(params.GRW_MAP_CX==180 and params.GRW_ESM_CURSOR==field)
+            assert(params.GRW_MAP_CX==180 and params.GRW_LEFT_CURSOR==field)
             indications[1]=selected; indications[2]="GRW_R_READY GRW_MAP_HEADER"
             advance(2); assert(params.GRW_MAP_CX==180 and params.GRW_ESM_PRIORITY==1)
             SetCommand(3107,0); tap(3216); assert(params.GRW_EMIT_OPEN==1)
@@ -747,7 +916,7 @@ class NativeDisplayTests(unittest.TestCase):
                 ownship={northM=0,eastM=0,headingDeg=11},
                 contacts={{name="a",northM=14.6*1852,eastM=9.5*1852,track={id="T15",quality=4}},
                           {name="b",northM=14.6*1852,eastM=9.5*1852,track={id="T16",quality=3}}}}
-            indications[1]="GRW_HSD_READY GRW_SLOTS_TITLE"
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             indications[2]="GRW_R_READY"
             tap(3206)
             indications[2]="GRW_R_READY GRW_MAP_HEADER GRW_MAP_TEXT_ID1 GRW_MAP_TEXT_TAG1 GRW_MAP_LINE1"
@@ -756,7 +925,7 @@ class NativeDisplayTests(unittest.TestCase):
             assert(math.abs(params.GRW_MAP_PX1-141)<2 and math.abs(params.GRW_MAP_PY1-216)<2)
             assert(math.abs(params.GRW_MAP_Y1-params.GRW_MAP_Y2)>=36)
             advance(100)
-            indications[1]=indications[1].." GRW_HSD_PRIORITY"
+            indications[1]=indications[1].." GRW_HSI_PRIORITY"
             advance(100)
             local logs=table.concat(events,"|")
             assert(logs:find("+tracks+labels+strokes",1,true))
@@ -774,7 +943,7 @@ class NativeDisplayTests(unittest.TestCase):
                 contacts={{name="a",displayName="Alpha",northM=0,eastM=12*1852,track={id="T11",quality=4}},
                           {name="b",displayName="Beta",track={id="T12",quality=1,state="FRESH",
                            bearing={northM=0,eastM=0,deg=330}}}}}
-            indications[1]="GRW_HSD_READY GRW_SLOTS_TITLE"
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE"
             indications[2]="GRW_R_READY GRW_R_PRIORITY"
             tap(3206)
             indications[2]=indications[2].." GRW_MAP_HEADER"
@@ -796,10 +965,10 @@ class NativeDisplayTests(unittest.TestCase):
             tap(3410); frame(); assert(hsd.declutter=="ALL")
             tap(3420); frame(); assert(hsd.dlinkScope=="GLOBAL")
             tap(3419); frame(); assert(hsd.esmGuide)
-            tap(3215); assert(params.GRW_EMIT_OPEN==0 and params.GRW_R_MAP_OPEN==1)
-            tap(3215); pollStatus()
+            tap(3207); assert(params.GRW_EMIT_OPEN==0 and params.GRW_R_MAP_OPEN==1)
+            tap(3210); pollStatus()
             assert(params.GRW_EMIT_OPEN==2 and hsd.mfdUntil)
-            assert(params.GRW_EMIT_LINE0=="SEL  A  T11" and #commands==0)
+            assert(params.GRW_LEFT_SEL:find("T11  A") and #commands==0)
             indications[2]="GRW_R_READY GRW_MAP_HEADER"
             update(); local x=params.GRW_MAP_CX
             SetCommand(3107,.9); advance(2); SetCommand(3107,0)
@@ -817,19 +986,19 @@ class NativeDisplayTests(unittest.TestCase):
             update(); hook.onSimulationFrame(); update()
             assert(params.GRW_EW_STATUS==7 and frames==1)
             assert(params.GRW_ESM_GOAL==5 and params.GRW_ESM_MODE==3)
-            indications[1]="GRW_HSD_READY GRW_ESM_ENTRY"
-            tap(3204)
-            indications[1]="GRW_HSD_READY GRW_ESM_TITLE GRW_HSD_PRIORITY"
-            tap(3308); local duplicate=request
-            tap(3219); frame()
-            assert(#commands==1 and commands[1]=="esm_task=BALANCED")
+            indications[1]="GRW_HSI_READY GRW_ESM_ENTRY"
+            tap(3201); assert(params.GRW_EMIT_OPEN==4); tap(3207)
+            indications[1]="GRW_HSI_READY GRW_LEFT_TITLE GRW_HSI_PRIORITY"
+            tap(3320); local duplicate=request
+            tap(3217); frame()
+            assert(#commands==1 and commands[1]=="esm_task=WIDE")
             assert(params.GRW_ESM_MODE==3 and params.GRW_ESM_FEEDBACK==1)
             request=duplicate; frame()
             assert(#commands==1)
-            state.esm.task="BALANCED"; lastAccepted=2
+            state.esm.task="WIDE"; lastAccepted=2
             sync()
-            assert(params.GRW_ESM_MODE==2 and params.GRW_ESM_FEEDBACK==4)
-            tap(3102); tap(3102); tap(3106); frame()
+            assert(params.GRW_ESM_MODE==1 and params.GRW_ESM_FEEDBACK==4)
+            tap(3106); frame()
             assert(#commands==2 and commands[2]=="esm_goal=Q3" and params.GRW_ESM_GOAL==5)
             state.esm.goal="Q3"; lastAccepted=3
             sync()
@@ -837,11 +1006,11 @@ class NativeDisplayTests(unittest.TestCase):
             state.esm.task="WIDE"; state.esm.goal="Q4"; state.xmit=false
             sync()
             assert(params.GRW_EW_STATUS==2 and params.GRW_ESM_GOAL==5 and #commands==2)
-            tap(3209); state.commandContext="new"; frame()
+            tap(3220); state.commandContext="new"; frame()
             assert(#commands==2 and params.GRW_ESM_FEEDBACK==2)
             lastReply=now
-            tap(3209); frame()
-            assert(#commands==3 and commands[3]=="esm_task=FOCUS")
+            tap(3220); frame()
+            assert(#commands==3 and commands[3]=="esm_task=BALANCED")
             now=now+5; lastReply=now
             sync()
             assert(#commands==3 and params.GRW_ESM_FEEDBACK==3 and params.GRW_ESM_MODE==1)
@@ -852,15 +1021,15 @@ class NativeDisplayTests(unittest.TestCase):
             local c,d={name="c"},{name="d"}
             targets={a,b,c,d}; lastReply=now; sync()
             tap(3216); assert(params.GRW_EMIT_OPEN==1)
-            indications[1]="GRW_HSD_READY GRW_HSD_PRIORITY GRW_EMIT_TITLE"
+            indications[1]="GRW_HSI_READY GRW_HSI_PRIORITY GRW_LEFT_TITLE"
             assert(params.GRW_EMIT_LINE4=="T11 Q4  047  42.6")
             tap(3105); tap(3106)
             targets={b,a,c,d}; frame()
             assert(hsd.emitter=="b" and params.GRW_EMIT_SELECTED==1 and params.GRW_EMIT_ROW==1)
             tap(3102)
-            assert(params.GRW_EMIT_OPEN==0 and params.GRW_EMIT_LINE0=="SEL  CLAM SHELL  T11")
+            assert(params.GRW_EMIT_OPEN==0 and params.GRW_LEFT_SEL:find("T11  CLAM SHELL"))
             assert(params.GRW_ESM_MODE==1 and params.GRW_ESM_GOAL==5)
-            tap(3103); assert(params.GRW_EMIT_OPEN==1)
+            tap(3216); assert(params.GRW_EMIT_OPEN==1)
             tap(3209); tap(3304); frame()
             assert(hsd.emitter=="d" and params.GRW_EMIT_SELECTED==1)
             tap(3216); tap(3216); assert(params.GRW_EMIT_LINE1=="D")
@@ -1153,7 +1322,7 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             (client / "bin/DCS.exe").touch()
             data = {n: b'-- fixture\nreturn res\n' if n.startswith('Input/') else b'-- fixture\n'
                     for n in patch.HASHES}
-            for n in patch.RADAR:
+            for n in (*patch.RADAR, *patch.HSI_FILES):
                 data[n] = b'dofile("defs")\n-- radar\n'
             data[patch.CHECK] = b"-- original checklist\n"
             data[patch.DYNAMIC] = b'dofile("defs")\n-- dynamic\n'
@@ -1176,6 +1345,7 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
             del digests[patch.CLICK]
             with (override.object(patch, 'SA_HASH', digests.pop(patch.SA)),
                   override.object(patch, 'DYNAMIC_HASH', digests.pop(patch.DYNAMIC)),
+                  override.dict(patch.HSI_FILES, {n:digests.pop(n) for n in patch.HSI_FILES}),
                   override.dict(patch.RADAR, {n:digests.pop(n) for n in patch.RADAR}),
                   override.dict(patch.HASHES, digests)):
                 replace = patch.replace
@@ -1233,14 +1403,14 @@ function Get-Process { if ($env:TEST_BUSY) { 'DCS' } }
                     self.assertIsNone(profile.keyCommands[2].growler_hsd_rev)
                     self.assertEqual(profile.axisCommands[1].growler_hsd_rev, 12)
                     self.assertEqual(profile.axisCommands[1].action, 3044)
-                for name in (patch.MENU, patch.CHECK):
+                for name in (patch.MENU, patch.CHECK, patch.SA, patch.DYNAMIC):
                     self.assertEqual((root / name).read_bytes(), data[name])
-                page = root / patch.SA
+                page = root / patch.HSI
                 content = page.read_bytes()
-                self.assertIn(b'local TDC_Root', content)
-                self.assertIn(b'GRW_STOCK_DYNAMIC', (root / patch.DYNAMIC).read_bytes())
+                self.assertIn(b'GRW_STOCK_HSI_MAIN', content)
+                self.assertIn(b'GRW_STOCK_HSI_BACKUP_COMMON', (root / patch.HSI_COMMON).read_bytes())
                 self.assertIn(b'GROWLER_MFD_TEST', (root / patch.CLICK).read_bytes())
-                self.assertIn(b"GRW_HSD_ROOT", content)
+                self.assertIn(b"GRW_HSI_ROOT", content)
                 LuaRuntime().compile(content)
                 page.write_bytes(content + b"-- local edit")
                 with self.assertRaisesRegex(ValueError, "Changed since install"):

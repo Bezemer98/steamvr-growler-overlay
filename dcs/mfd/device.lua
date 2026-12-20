@@ -1,4 +1,4 @@
--- EA-18G left SA and right radar hosts share native CJS priority.
+-- EA-18G left HSI and right radar hosts share native CJS priority.
 local function trace(message)
     if type(log) == "table" and type(log.write) == "function" and
        pcall(log.write, "GrowlerMFD", log.INFO, message) then return end
@@ -13,7 +13,7 @@ end
 local active, watching, ticks, previous, lastArgs
 make_default_activity(0.1)
 need_to_be_closed = false
-trace("device.load revision=21 host=SA/RDR input=ESM/OPER/HSD period=0.1")
+trace("device.load revision=22 host=HSI/RDR input=ESM/JAM/MON/HSD period=0.1")
 
 -- The panel owns command dispatch. Only confirmed snapshots drive the boxes.
 local status = get_param_handle("GRW_EW_STATUS")
@@ -37,35 +37,29 @@ local function display(code,objective)
 end
 local rightPage=get_param_handle("GRW_R_MAP_OPEN")
 local rightOpen,rightMisses,rightAssigned=false,0,false
+local ESM,EMIT,DATA,JAM,MON=0,1,2,3,4
 local emit=get_param_handle("GRW_EMIT_OPEN")
 local row=get_param_handle("GRW_EMIT_ROW")
 local selectedRow=get_param_handle("GRW_EMIT_SELECTED")
 local lines={}
-for i=0,18 do lines[i]=get_param_handle("GRW_EMIT_LINE"..i) end
+for i=1,17 do lines[i]=get_param_handle("GRW_EMIT_LINE"..i) end
 local rows,position,selected={},1,"0"
-local setupCursor=get_param_handle("GRW_SETUP_CURSOR")
 local filterCursor=get_param_handle("GRW_FILTER_CURSOR")
-local setupValues,returnPage,clearUntil,shareUntil={},0,0,0
-local oper={cards={},index=1,lines={},cursor=get_param_handle("GRW_OPER_CURSOR")}
-for i=1,10 do oper.lines[i]=get_param_handle("GRW_OPER_LINE"..i) end
-function oper.draw()
-    local card=oper.cards[oper.index]
-    local v={"NO POD","-","-","-","-","-","-","CLEAR","-","CHECK POD LINK"}
-    if card then
-        v={card[1].." "..oper.index.."/"..#oper.cards,card[3],card[4],card[5]:gsub("_","/"),
-           card[4]=="DECEPTION" and "FIXED" or card[6],value%2==1 and "ON" or "OFF",
-           card[8],clearUntil>0 and "ARMED" or "CLEAR",card[9],
-           card[2]:gsub("_"," ").."   HEAT "..card[7].."%   "..card[10]}
-    end
-    for i,line in ipairs(v) do oper.lines[i]:set(line) end
+local setupValues,returnPage,clearUntil,shareUntil={},ESM,0,0
+local oper={cards={},index=1,monitor={},first=1}
+local target={}
+local left={handles={},values={},buttons={},controls={}}
+local function show(key,v)
+    if left.values[key]==v then return end
+    local h=left.handles[key] or get_param_handle("GRW_"..key)
+    left.handles[key],left.values[key]=h,v
+    h:set(v)
 end
-local jet={slot=51,status="NO LINK",warning=get_param_handle("GRW_JET_BUSY"),
-           label=get_param_handle("GRW_JET_LABEL"),
-           button=get_param_handle("GRW_JET_BUTTON"),info=get_param_handle("GRW_JET_INFO")}
+local function transmitting()
+    return value and value>1 and value%2==1
+end
+local jet={slot=51,status="NO LINK",info=get_param_handle("GRW_JET_INFO")}
 function jet.display()
-    jet.label:set("WPT "..jet.slot)
-    jet.warning:set((jet.busy or jet.wait) and 1 or 0)
-    jet.button:set((jet.busy or jet.wait) and "WAIT" or jet.arm and "CONFIRM" or "SEND F18")
     local msg=jet.status
     if jet.arm then msg="OVERWRITE WPT "..jet.slot.."  PRESS CONFIRM"
     elseif jet.wait then msg="REQUESTED / HANDS OFF DDI UFC"
@@ -78,7 +72,7 @@ function jet.update(status)
     if jet.status~=status then trace("EMIT jet="..status) end
     jet.status=status
     local busy=status=="BUSY" or status=="STOPPING"
-    if emit:get()==1 then
+    if emit:get()==EMIT then
         if busy then filterCursor:set(5)
         elseif jet.busy then filterCursor:set(0) end
     end
@@ -96,29 +90,55 @@ local function disarm()
     if jet.arm then jet.arm=nil; jet.display() end
     if shareUntil>0 and feedback:get()==10 then message(0); untilTime=0 end
     clearUntil,shareUntil=0,0
-    lines[18]:set("CLEAR")
-    oper.lines[8]:set("CLEAR")
 end
+local normal={JAMMED=true,REACQ=true,SUPPRESSING=true,READY=true,STANDBY=true}
 function oper.update(raw)
-    local cards={}
+    local cards,monitor={},{}
     local old=oper.cards[oper.index]
     local index
+    oper.rebuild,oper.held,oper.alerts=nil,nil,0
     for part in (raw or ""):gmatch("[^;]+") do
         if #cards==3 then break end
         local c={}
         for word in part:gmatch("[^,]+") do c[#c+1]=word end
-        if #c==10 then
-            cards[#cards+1]=c
-            if old and old[1]==c[1] then index=#cards end
+        if #c==12 then
+            local card={id=c[1],kind=c[2]:gsub("_"," "),role=c[3],method=c[4],
+                band=c[5]:gsub("_","/"),power=c[6],heat=c[7],state=c[10],channels={}}
+            cards[#cards+1]=card
+            if old and old.id==card.id then index=#cards end
+            for slot=1,2 do
+                local id,state=c[7+slot]:match("^(%S+) (.+)$")
+                if id then
+                    local automatic=card.role=="PROTECT"
+                    local ch={id=id,state=state,quality=c[10+slot],pod=card,slot=slot,
+                        pick=(#cards-1)*2+slot,assigned=not automatic and id~="EMPTY"}
+                    card.channels[slot]=ch
+                    if ch.assigned or automatic then
+                        monitor[#monitor+1]=ch
+                        if ch.assigned and id==target.track then oper.held=card.id.." CH"..slot end
+                        -- REACQ is an expected window even when a fresh fix is unavailable.
+                        ch.rebuild=ch.assigned and state:match("^Q%d REQUIRED$")~=nil
+                        ch.alert=state=="COOLING" or state=="TARGET LOST" or
+                            (transmitting() and ch.assigned and not normal[state])
+                        if ch.alert then oper.alerts=oper.alerts+1 end
+                        if ch.rebuild and not oper.rebuild then oper.rebuild=ch end
+                    end
+                end
+            end
         end
     end
-    if emit:get()==3 and old then
+    if emit:get()==JAM and old and clearUntil>0 then
         local new=cards[index]
-        if not new or old[2]~=new[2] or old[3]~=new[3] or old[4]~=new[4] or old[5]~=new[5]
-            or old[8]~=new[8] or old[9]~=new[9] then disarm() end
+        if not new or old.kind~=new.kind or old.role~=new.role or old.method~=new.method or old.band~=new.band then
+            disarm()
+        else
+            for i=1,2 do
+                if (old.channels[i] or {}).id~=(new.channels[i] or {}).id then disarm() end
+            end
+        end
     end
-    oper.cards,oper.index=cards,index or 1
-    oper.draw()
+    oper.cards,oper.index,oper.monitor=cards,index or 1,monitor
+    if oper.first>#monitor then oper.first=1 end
 end
 local function setupUpdate(data)
     local v={}
@@ -139,18 +159,12 @@ local function setupUpdate(data)
 end
 local function resetSetup()
     setupUpdate("-,-,-,-,-,-,-,-,-,0")
-    setupCursor:set(1)
     filterCursor:set(0)
-    returnPage=0
+    returnPage=ESM
     disarm()
 end
 local function drawList()
     local first=position-(position-1)%3
-    local picked="SEL  NONE"
-    for _,item in ipairs(rows) do
-        if item.id==selected then picked="SEL  "..item.label.."  "..item.detail:match("^%S+") end
-    end
-    lines[0]:set(picked)
     lines[7]:set(#rows>0 and string.format("%d / %d    %d CONTACTS",math.ceil(position/3),math.ceil(#rows/3),#rows)
                  or (value and value>1 and "NO CONTACTS" or "NO DATA"))
     selectedRow:set(0)
@@ -165,18 +179,22 @@ end
 local function listUpdate(data)
     local old=rows[position] and rows[position].id
     local incoming={}
-    local pick,body=data:match("^(%d+)|(.*)$")
-    if not pick then return end
+    local pick,body,label,track,q,band,peers,minQ=data:match(
+        "^(%d+)|(.*)&([A-Z0-9 /%-]+),([A-Z0-9%-]+),([0-5%-]),([A-Z0-9 /%-]+),([%d%-]+),([0-5])$")
+    if not pick or #label>16 or #track>9 or #band>8 then return false end
     for part in body:gmatch("[^|]+") do
         local id,label,detail=part:match("^(%d+):([A-Z0-9 /%-]*):([A-Z0-9 .%-]+)$")
-        if not id or #label>16 or #detail>26 or #incoming>=100 then return end
+        if not id or #label>16 or #detail>26 or #incoming>=100 then return false end
         incoming[#incoming+1]={id=id,label=label,detail=detail}
     end
     if pick~=selected or #incoming~=#rows then trace("EMIT count="..#incoming.." selected="..pick) end
+    if pick~=selected or target.track~=track then disarm() end
+    target={label=label,track=track,q=q,band=band,peers=peers,minQ=minQ}
     rows,selected=incoming,pick
     position=math.max(1,math.min(position,#rows))
     for i,item in ipairs(rows) do if item.id==old then position=i end end
     drawList()
+    return true
 end
 -- HSD uses display coordinates only. All projection and track eligibility
 -- stay in the native tactical plugin. Lazily bind the fixed drawing pool.
@@ -310,7 +328,8 @@ local function close()
     if udp then pcall(udp.close,udp) end
     udp,last,key,ticket,pending,untilTime,refresh=nil,nil,nil,0,nil,0,false
     display(0,0)
-    listUpdate("0|")
+    listUpdate("0|&-,-,-,-,-,3")
+    oper.update()
     resetPlot()
     resetSetup()
     jet.update("NO LINK")
@@ -355,7 +374,11 @@ local function poll()
             local contacts,geometry=list:match("^([^#]+)#(.+)$")
             local payload,jetState=(contacts or list):match("^([^~]+)~([A-Z0-9 /]+)$")
             local rows,pods=(payload or contacts or list):match("^([^!]+)!(.+)$")
-            listUpdate(rows or contacts or list)
+            if not listUpdate(rows or contacts or list) then
+                -- Drop an incomplete snapshot without losing the polling socket.
+                ticket,last=0,now-2
+                break
+            end
             oper.update(pods)
             jet.update(jetState or "NO LINK")
             if rightOpen then renderPlot(geometry) end
@@ -365,6 +388,10 @@ local function poll()
                 result=1
             elseif pending and result~=1 then
                 trace("ESM response field="..pending.index.." result="..result)
+                if result==4 and emit:get()==JAM and pending.index==35 and transmitting() then
+                    left.switch(MON)
+                end
+                if result==4 and pending.rebuild and emit:get()==MON then left.switch(ESM) end
                 pending=nil
             end
             if (result>=2 and result<=4) or result>=7 then untilTime=now+1.5 end
@@ -380,7 +407,7 @@ local function poll()
     if last and (now-last>1.5 or now<last) then
         ticket,last,untilTime=0,nil,0
         display(0,0)
-        listUpdate("0|")
+        listUpdate("0|&-,-,-,-,-,3")
         oper.update()
         resetPlot()
         resetSetup()
@@ -398,16 +425,11 @@ end
 
 local page=get_param_handle("GRW_ESM_OPEN")
 local priority=get_param_handle("GRW_ESM_PRIORITY")
-local cursor=get_param_handle("GRW_ESM_CURSOR")
 local open, assigned, field, misses
 local owners, axes, warnings = {}, {}, {}
-local function liveMode()
-    return value and value>=2 and math.floor(value/2) or 0
-end
-local function sync()
-    refresh=true
-    field=liveMode()>0 and liveMode() or 2
-    cursor:set(field)
+local function focus(pb)
+    field=pb
+    show("LEFT_CURSOR",emit:get()==EMIT and 0 or pb)
 end
 
 function post_initialize()
@@ -422,16 +444,17 @@ function post_initialize()
     open,assigned,misses=false,false,0
     rightOpen,rightMisses,rightAssigned=false,0,false
     rightPage:set(0)
-    oper.cursor:set(1)
-    oper.update()
+    oper.first=1
     owners,axes,warnings={},{},{}
-    emit:set(0)
+    emit:set(ESM)
     page:set(0)
     priority:set(0)
-    sync()
+    focus(4)
+    show("HSI_ACL",0)
+    left.draw()
     enabled:set(active and 1 or 0)
     trace("routes dispatch="..type(dispatch_action).." GetDevice="..type(GetDevice)..
-          " entry=PB4 exit=PB18 SCS=native sync=panel")
+          " entry=PB1 exit=PB18 SCS=native sync=panel")
     trace("post_initialize aircraft=" .. (ok and tostring(model) or "unknown") ..
           " enabled=" .. tostring(active) .. " indication_api=" .. type(list_indication) ..
           " argument_api=" .. type(get_cockpit_draw_argument_value))
@@ -459,20 +482,20 @@ local function inspect(name)
         return state,true,selected
     end
     if name == "LMDI" then
-        if has("GRW_HSD_READY") or has("GRW_HSD_PRIORITY") then
-            local state = has("GRW_HSD_PRIORITY") and "HSD+priority" or "HSD"
-            if has("TDC_diamond_box") then state = state .. "+diamond" end
-            if has("GRW_HSD_TICK") then state = state .. "+cursor" end
-            if has("SC Box") then state = state .. "+step" end
-            local selected=has("GRW_HSD_PRIORITY")
-            local entry=has("GRW_ESM_ENTRY") and not has("FRND_1_")
-            if has("GRW_ESM_TITLE") or has("GRW_EMIT_TITLE") or has("GRW_SLOTS_TITLE") or has("GRW_OPER_TITLE") then
+        if has("GRW_HSI_READY") or has("GRW_HSI_PRIORITY") then
+            local selected=has("GRW_HSI_PRIORITY")
+            local state=selected and "HSI+priority" or "HSI"
+            if has("TDC_diamond_box") then state=state.."+diamond" end
+            local acl=has("ACL_1_")
+            show("HSI_ACL",acl and 1 or 0)
+            local entry=has("GRW_ESM_ENTRY") and not acl
+            if has("GRW_LEFT_TITLE") then
                 state=state.."+fullscreen"
-                if entry or has("TDC_Line_Right") or has("aircraft_Track_UP") or has("DCNTR_1_") then
+                if entry or has("aircraft_Track_UP") or has("HSI_Main_Root_PB_1_5") then
                     state=state.."+stock_visible"
                 end
             end
-            return state, true, selected, entry
+            return state,true,selected,entry
         end
     end
     if name == "HUD" then
@@ -548,7 +571,7 @@ function jet.press(pb)
     if not udp or not last or pending or ticket==0 then refresh=true; disarm(); return end
     local now=clock()
     if now<last or now-last>=1 then refresh=true; disarm(); return end
-    if pb==13 then
+    if pb==15 then
         if selected=="0" or jet.status~="READY" then refresh=true; disarm(); return end
         local arm=jet.arm
         if not arm or now>=arm.expires or arm.pick~=selected or arm.ticket~=ticket then
@@ -571,14 +594,14 @@ end
 local function leave(reason)
     disarm()
     filterCursor:set(0)
-    emit:set(0)
+    emit:set(ESM)
     page:set(0)
     open=false
     if not rightAssigned then transfer(false) end
-    trace("ESM exit reason="..reason.." restore=SA")
+    trace("ESM exit reason="..reason.." restore=HSI")
 end
 
-local function observe(onSA,selected)
+local function observe(onHSI,selected)
     local radar,rSelected
     if rightOpen then
         local state
@@ -587,30 +610,173 @@ local function observe(onSA,selected)
         if rightMisses>=2 then closeRight("host_lost "..state) end
     end
     if open then
-        misses=onSA and 0 or misses+1
+        misses=onHSI and 0 or misses+1
         if misses>=2 then leave("host_lost") end
     end
-    local left=open and onSA==true and selected==true
+    local left=open and onHSI==true and selected==true
     local right=rightOpen and radar==true and rSelected==true
     transfer(left~=right,right and not left)
     return radar
 end
 
-local function switch(toEmit)
-    disarm()
-    filterCursor:set(0)
-    if toEmit then returnPage=emit:get() end
-    emit:set(toEmit and 1 or returnPage)
-    refresh=true
-    trace("format="..(toEmit and "EMIT" or returnPage==3 and "OPER" or returnPage==2 and "SLOTS" or "ESM").." field="..field.." position="..position)
+local modes={"WIDE","BAL","FOCUS"}
+local titles={[ESM]="BUILD   /   ESM",[JAM]="ATTACK   /   JAM",[MON]="MAINTAIN   /   MON",
+              [DATA]="ESM   /   DATA",[EMIT]="EMIT   /   INSPECT"}
+local feedbackText={[0]="LINKED","PENDING","BLOCKED","TIMEOUT","CONFIRMED","READ ONLY","NO LINK",
+    "ENABLE FLIGHT","SELECT TRACK","DUPLICATE","OFF CLEARS TDOA  CONFIRM","BAND MISMATCH",
+    "STALE TRACK","QUALITY REQUIRED"}
+
+local function control(pb,label)
+    left.buttons[pb]=label
+    left.controls[#left.controls+1]=pb
 end
-local function slots()
+
+local function buildView()
+    local objective=goal:get()==4 and "Q3" or goal:get()==5 and "Q4" or "--"
+    control(4,"F1"); control(2,"F2"); control(12,"TD1"); control(14,"TD2")
+    control(20,modes[mode:get()] or "MODE")
+    control(17,objective)
+    control(19,clearUntil>0 and "ARM" or "CLR")
+    local track=target.track
+    local tdoa=selected~="0" and (setupValues[3]==track or setupValues[4]==track)
+    local q=tonumber(target.q)
+    local aim=tdoa and 5 or tonumber(objective:sub(2))
+    show("QUALITY","Q"..target.q)
+    show("QUALITY_LEVEL",q or 0)
+    show("OBJECTIVE",(tdoa and "TDOA Q5" or "GOAL "..objective))
+    show("GOAL_LEVEL",aim or 0)
+    local hint=selected=="0" and "INSPECT ON HSD" or not q and "WAIT FOR TRACK"
+        or aim and (q>=aim and "GOAL MET" or "BUILD TRACK") or "WAIT"
+    show("BUILD_HINT",hint)
+    show("BUILD_STATUS",clearUntil>0 and "CLEAR / SELECT SLOT" or
+        oper.held and (oper.held.." HELD") or "TDOA PARTNERS  "..target.peers)
+end
+
+local function jamView()
+    local card=oper.cards[oper.index]
+    local hint="CHECK POD LINK"
+    local title,method,band,info="NO POD"," "," "," "
+    local channels={" "," "}
+    if card then
+        local attack=card.role=="ATTACK"
+        local barrage=card.method=="BARRAGE"
+        control(4,"POD")
+        if attack then control(3,"BAND"); control(2,"MODE") end
+        if not barrage then control(12,"ROLE") end
+        if barrage then control(14,"PWR") end
+        local occupied=false
+        for slot,ch in ipairs(card.channels) do
+            if attack then control(slot==1 and 20 or 17,"CH"..slot) end
+            if ch.assigned then occupied=true end
+            local label=attack and ch.id or "AUTO"
+            channels[slot]="CH"..slot.."   "..label..(label=="EMPTY" and "" or "   "..ch.state)
+        end
+        if occupied then control(19,clearUntil>0 and "ARM" or "CLR") end
+        title=card.id.."   "..card.kind.."   "..oper.index.."/"..#oper.cards
+        method=card.role.."   "..card.method
+        band=card.band.." BAND   "..(barrage and card.power.." PWR" or "FIXED PWR")
+        info="HEAT "..card.heat.."%   "..card.state
+        local minQ=barrage and target.minQ or "4"
+        hint=not attack and "AUTOMATIC PROTECTION" or clearUntil>0 and "CLEAR / SELECT CHANNEL"
+            or selected=="0" and "INSPECT ON HSD" or oper.held and (oper.held.." ASSIGNED")
+            or target.band~="-" and target.band~=card.band and "CHECK BAND"
+            or (tonumber(target.q) or 0)<tonumber(minQ) and ("Q"..minQ.." REQUIRED")
+            or "SELECT CHANNEL"
+    end
+    show("POD_TITLE",title)
+    show("POD_METHOD",method)
+    show("POD_BAND",band)
+    show("POD_STATE",info)
+    show("POD_HINT",hint)
+    for i=1,2 do show("CHANNEL"..i,channels[i]) end
+end
+
+local function monitorView()
+    local count=#oper.monitor
+    for i=1,3 do
+        local ch=oper.monitor[oper.first+i-1]
+        local line,detail=" "," "
+        if ch then
+            local id=ch.assigned and ch.id or "AUTO"
+            if ch.assigned then control(5-i,"SEL") end
+            line=ch.pod.id.." CH"..ch.slot.."   "..id.."   "..ch.pod.heat.."% HEAT"
+            local prefix=ch.assigned and ("Q"..ch.quality) or "PROTECT"
+            detail=prefix.."   "..ch.state
+        end
+        show("MON_LINE"..i,line)
+        show("MON_DETAIL"..i,detail)
+        show("MON_ALERT"..i,ch and ch.alert and 1 or 0)
+    end
+    local hint=count==0 and "NO ACTIVE CHANNELS" or oper.alerts>0 and (oper.alerts.." CHECK") or "NORMAL"
+    if oper.rebuild then
+        control(19,"ESM")
+        hint=oper.rebuild.id.."  REBUILD / PB19"
+    end
+    if count>3 then
+        control(20,oper.first==1 and "NEXT" or "PREV")
+        hint=hint.."   "..(oper.first==1 and "1/2" or "2/2")
+    end
+    show("MON_HINT",hint)
+end
+
+-- One set of available controls drives both bezel labels and left HOTAS.
+function left.draw()
+    local view=emit:get()
+    left.buttons,left.controls={},{}
+    local title=titles[view]
+    if view==ESM then buildView()
+    elseif view==JAM then
+        jamView()
+        if (oper.cards[oper.index] or {}).role=="PROTECT" then title="PROTECT   /   JAM" end
+    elseif view==MON then monitorView()
+    elseif view==DATA then
+        control(4,"TYPE"); control(3,"SECT"); control(2,"SHR")
+        control(12,"WATCH"); control(14,"FILT"); control(15,"RNG")
+        control(17,"SYNC")
+    elseif view==EMIT then
+        control(7,"PREV"); control(9,"NEXT")
+        for i=1,3 do if rows[position-(position-1)%3+i-1] then control(5-i,"SEL") end end
+        control(20,setupValues[8]); control(19,setupValues[9].." NM")
+        control(12,"WPT "..jet.slot); control(14,"CANCEL")
+        control(15,jet.arm and "CONFIRM" or "SEND F18")
+        control(17,"SYNC")
+    end
+    if filterCursor:get()==6 and not transmitting() then filterCursor:set(0) end
+    if transmitting() then control(13,"STOP")
+    elseif view==JAM and #oper.cards>0 then control(13,"TX") end
+    if view~=EMIT then
+        control(7,"ESM"); control(8,"JAM"); control(9,"MON")
+    end
+    control(10,"DATA")
+    control(16,(view==EMIT or view==DATA) and "RTN" or "EMIT")
+    control(6,"HSD")
+    local locked=view==EMIT and (jet.busy or jet.wait)
+    show("TRANSFER_LOCK",locked and 1 or 0)
+    if locked then
+        left.buttons={[14]="CANCEL"}
+        title="WAYPOINT TRANSFER"
+    elseif view~=EMIT and not left.buttons[field] then
+        -- Never default TDC depress to aircraft STOP on an empty monitor.
+        focus(left.controls[1]==13 and 8 or left.controls[1])
+    end
+    for pb=1,20 do show("PB"..pb,left.buttons[pb] or " ") end
+    show("LEFT_TITLE",title)
+    show("LEFT_TX",transmitting() and "TX ON" or value>1 and "TX OFF" or "TX --")
+    show("LEFT_FEEDBACK",locked and "INPUT LOCKED" or feedbackText[feedback:get()] or "WAIT")
+    show("LEFT_SEL",selected=="0" and "SEL  NONE" or
+        target.track.."  "..target.label.."  Q"..target.q.."  "..target.band)
+end
+
+function left.switch(view)
     disarm()
-    filterCursor:set(0)
-    returnPage=emit:get()==2 and 0 or 2
-    emit:set(returnPage)
+    filterCursor:set(view==EMIT and jet.busy and 5 or 0)
+    if view~=DATA and view~=EMIT then returnPage=view end
+    if view==MON then oper.first=1 end
+    emit:set(view)
+    focus(0)
+    left.draw()
     refresh=true
-    trace("format="..(returnPage==2 and "SLOTS" or "ESM"))
+    trace("format="..titles[view])
 end
 local function scroll(step)
     position=math.max(1,math.min(#rows,position+step))
@@ -630,58 +796,29 @@ local function inspectRow(i,source)
     ticket=0
     trace("EMIT inspect source="..source.." id="..item.id.." sent="..tostring(ok and sent~=nil))
 end
-function oper.toggle()
-    disarm()
-    filterCursor:set(0)
-    emit:set(emit:get()==3 and 0 or 3)
-    refresh=true
-    trace("format="..(emit:get()==3 and "OPER" or "ESM").." pods="..#oper.cards)
-end
 local function move(dx,dy,source)
-    if emit:get()==3 then
-        local n=oper.cursor:get()
-        if dx<0 and n%3==1 then oper.toggle(); return end
-        if dx>0 and n%3==0 then switch(true); return end
-        local x=math.max(0,math.min(2,(n-1)%3+dx))
-        local y=math.max(0,math.min(2,math.floor((n-1)/3)+dy))
-        oper.cursor:set(1+x+y*3)
-        trace("OPER slew cell="..oper.cursor:get())
-        return
-    end
-    if emit:get()==2 then
-        local n=setupCursor:get()
-        if dy<0 and n<=3 then slots(); return end
-        if dx>0 and n%3==0 then switch(true); return end
-        local x=math.max(0,math.min(2,(n-1)%3+dx))
-        local y=math.max(0,math.min(2,math.floor((n-1)/3)+dy))
-        setupCursor:set(1+x+y*3)
-        trace("ESM slots slew field="..setupCursor:get())
-        return
-    end
-    if emit:get()==1 then
+    if emit:get()==EMIT then
         if jet.busy or jet.wait then return end
         disarm()
         local f=filterCursor:get()
         if f>0 then
             if dy>0 then filterCursor:set(0)
-            elseif dx<0 and f==1 then switch(false)
-            else filterCursor:set(math.max(1,math.min(5,f+dx))) end
+            elseif dx<0 and f==1 then left.switch(returnPage)
+            else filterCursor:set(math.max(1,math.min(transmitting() and 6 or 5,f+dx))) end
         elseif dy<0 and position==1 then filterCursor:set(1)
         elseif dx>0 and math.ceil(position/3)*3>=#rows then filterCursor:set(3)
-        elseif dx<0 then switch(false) elseif dx>0 then scroll(3) else scroll(dy) end
+        elseif dx<0 then left.switch(returnPage) elseif dx>0 then scroll(3) else scroll(dy) end
         return
     end
-    if dx<0 and field%3==1 then oper.toggle(); return end
-    if dy>0 and field>=4 then slots(); return end
-    if dx>0 and field%3==0 then switch(true); return end
-    local col=(field-1)%3
-    local gridRow=math.floor((field-1)/3)
-    field=1+math.max(0,math.min(2,col+dx))+3*math.max(0,math.min(1,gridRow+dy))
-    cursor:set(field)
+    for i,pb in ipairs(left.controls) do
+        if field==pb then
+            focus(left.controls[(i-1+dx+dy)%#left.controls+1])
+            break
+        end
+    end
     trace("ESM slew source="..source.." field="..field)
 end
 local function choose(index,source,pick)
-    if index<=6 then field=index; cursor:set(index) end
     trace("ESM select source="..source.." field="..index.." mode="..mode:get()..
           " goal="..goal:get().." live="..tostring(value))
     if index==6 then refresh=true; trace("ESM refresh only"); return end
@@ -704,7 +841,7 @@ local function choose(index,source,pick)
     local ok,sent=pcall(send,now,index,pick or tonumber(selected))
     ticket=0
     if ok and sent then
-        pending={index=index,id=seq,deadline=now+6}
+        pending={index=index,id=seq,deadline=now+6,rebuild=index==50 and source=="REBUILD"}
         message(1)
         trace("ESM requested field="..index.." request="..string.format("%.0f",seq))
     else
@@ -714,62 +851,67 @@ local function choose(index,source,pick)
     end
 end
 
-oper.buttons={[7]=1,[8]=2,[9]=3,[3]=4,[10]=5,[13]=6,[20]=7,[19]=8,[17]=9}
-function oper.press(n,source)
-    if not n then return end
-    oper.cursor:set(n)
-    local card=oper.cards[oper.index]
-    if not card or pending or not last or not clock then
-        trace("OPER blocked cell="..n.." pending="..tostring(pending~=nil).." pods="..#oper.cards)
-        refresh=true
-        return
-    end
-    local armed=clearUntil>0 and clock()<clearUntil
-    disarm()
-    if n==1 then
-        oper.index=oper.index%#oper.cards+1
-        oper.draw()
-        trace("OPER pod="..oper.cards[oper.index][1])
-    elseif n==8 then
-        if not armed then clearUntil=clock()+6 end
-        oper.draw()
-        trace("OPER clear armed="..tostring(not armed))
-    else
-        local action=({0,31,32,33,34,35,36,0,37})[n]
-        if armed and action>=36 then action=action+2 end
-        trace("OPER pod="..card[1].." action="..action.." source="..source)
-        choose(action,source,oper.index)
-    end
-end
-
-local setupButtons={[7]=1,[8]=2,[9]=3,[3]=4,[10]=5,[13]=6,[20]=7,[19]=8,[17]=9}
-local setupActions={7,8,0,9,20,10,11,12,13}
-local function setupPress(n,source)
-    setupCursor:set(n)
-    if not udp or not last or pending or ticket==0 then refresh=true; return end
-    local now=clock()
-    local action=setupActions[n]
-    if n==3 then
-        local armed=clearUntil>now
+local slotActions={[4]=7,[2]=8,[12]=9,[14]=10}
+local dataActions={[4]=11,[3]=12,[2]=13,[12]=20,[14]=18,[15]=19,[17]=6}
+local jamActions={[12]=31,[2]=32,[3]=33,[14]=34,[20]=36,[17]=37}
+local tabs={[7]=ESM,[8]=JAM,[9]=MON}
+local function activate(pb,source)
+    local view=emit:get()
+    if not left.buttons[pb] then return end
+    if view~=EMIT then focus(pb) end
+    if pb==16 then
+        left.switch((view==EMIT or view==DATA) and returnPage or EMIT)
+    elseif pb==10 then left.switch(view==DATA and returnPage or DATA)
+    elseif tabs[pb] and view~=EMIT then left.switch(tabs[pb])
+    elseif pb==13 then
         disarm()
-        if not armed then
-            clearUntil=now+6
-            lines[18]:set("ARMED")
+        if transmitting() then choose(49,source,0)
+        elseif view==JAM then choose(35,source,oper.index) end
+    elseif view==EMIT then
+        if pb==12 or pb==14 or pb==15 then jet.press(pb); return end
+        disarm()
+        if pb>=2 and pb<=4 then inspectRow(5-pb,source)
+        elseif pb==7 or pb==9 then scroll(pb==7 and -3 or 3)
+        elseif pb==20 or pb==19 then choose(38-pb,source)
+        elseif pb==17 then refresh=true end
+    elseif view==MON then
+        if pb==20 then oper.first=oper.first==1 and 4 or 1; return end
+        local ch=pb==19 and oper.rebuild or oper.monitor[oper.first+4-pb]
+        if ch and ch.assigned then
+            choose(50,pb==19 and "REBUILD" or source,ch.pick)
         end
-        trace("ESM release armed="..tostring(not armed))
-        return
-    end
-    if clearUntil>now and action>=7 and action<=10 then action=action+7 end
-    if action==13 and setupValues[7]=="FLIGHT" and shareUntil<=now then
+    elseif pb==19 and (view==ESM or view==JAM) then
+        if not last or pending or ticket==0 then refresh=true; return end
+        local armed=clearUntil>clock()
         disarm()
-        shareUntil=now+4
-        message(10)
-        untilTime=shareUntil
-        trace("ESM confirm sharing off")
-        return
+        if not armed then clearUntil=clock()+6 end
+    elseif view==ESM then
+        local action=slotActions[pb]
+        if action and clearUntil>0 and clock()<clearUntil then action=action+7 end
+        if pb==20 then action=mode:get()%3+1 end
+        if pb==17 then action=goal:get()==4 and 5 or 4 end
+        disarm()
+        if action then choose(action,source) end
+    elseif view==JAM then
+        local action=jamActions[pb]
+        if action and action>=36 and clearUntil>0 and clock()<clearUntil then action=action+2 end
+        disarm()
+        if pb==4 then
+            oper.index=oper.index%#oper.cards+1
+            trace("JAM pod="..oper.cards[oper.index].id)
+        elseif action then choose(action,source,oper.index) end
+    elseif view==DATA then
+        local action=dataActions[pb]
+        if action==13 and setupValues[7]=="FLIGHT" and last and shareUntil<=clock() then
+            disarm()
+            shareUntil=clock()+4
+            message(10)
+            untilTime=shareUntil
+            return
+        end
+        disarm()
+        if action then choose(action,source) end
     end
-    disarm()
-    choose(action,source)
 end
 local mapButtons={[3]=22,[13]=23,[7]=24,[8]=25,[9]=26,[10]=27,[20]=28,[19]=29,[4]=30}
 local function mapPress(pb)
@@ -810,62 +952,43 @@ local function toggleMap()
     rightPage:set(1)
     refresh=true
     trace("HSD enter left PB6 right host="..state.." slew=900/s")
-    local _,onSA,selected=inspect("LMDI")
-    observe(onSA,selected)
+    local _,onHSI,selected=inspect("LMDI")
+    observe(onHSI,selected)
 end
-local fields={[7]=1,[8]=2,[9]=3,[20]=4,[19]=5,[17]=6}
 local function press(code)
     local pb=code>=3201 and code<=3220 and code-3200
     local rp=code>=3401 and code<=3420 and code-3400
-    if not active or (rp and not rightOpen) or (pb and not open and pb~=4) then return false end
+    if not active or (rp and not rightOpen) or (pb and not open and pb~=1) then return false end
     if not open and not rightOpen and not pb then return false end
-    local state,onSA,selected,entry=inspect("LMDI")
-    if not open and pb==4 then
-        trace("ESM PB4 host="..state.." entry="..tostring(entry))
+    local state,onHSI,selected,entry=inspect("LMDI")
+    if not open and pb==1 then
+        trace("ESM PB1 host="..state.." entry="..tostring(entry))
         if not entry then return false end
         open,misses=true,0
-        sync()
+        left.switch(transmitting() and MON or ESM)
         page:set(1)
-        observe(onSA,selected)
-        trace("ESM enter PB4 live="..tostring(value).." field="..field)
+        observe(onHSI,selected)
+        trace("ESM enter PB1 live="..tostring(value).." field="..field)
         return true
     end
-    local radar=observe(onSA,selected)
+    local radar=observe(onHSI,selected)
     if rp then
         if not radar then return false end
         if rp==6 or rp==18 then closeRight("PB"..rp) else mapPress(rp) end
         return true
     end
-    if pb and not onSA then return false end
-    if open and onSA and emit:get()==1 then
-        if pb and pb>=12 and pb<=14 then
-            if not jet.busy then filterCursor:set(0) end
-            jet.press(pb)
-            return true
-        end
-        if jet.busy or jet.wait then
-            if assigned and not rightAssigned and code==3106 and filterCursor:get()==5 then jet.press(14) end
-            return pb or (assigned and not rightAssigned and code>=3102 and code<=3106)
-        end
-        if pb then disarm() end
+    if pb and not onHSI then return false end
+    if open and onHSI and emit:get()==EMIT and (jet.busy or jet.wait) then
+        if pb==14 or (assigned and not rightAssigned and code==3106 and filterCursor:get()==5) then jet.press(14) end
+        return pb or (assigned and not rightAssigned and code>=3102 and code<=3106)
     end
     if pb==18 then leave("PB18"); return true end
     if pb then
-        if pb==5 then oper.toggle()
-        elseif pb==6 then toggleMap()
-        elseif pb==16 then switch(emit:get()~=1)
-        elseif pb==15 then slots()
-        elseif emit:get()==3 then oper.press(oper.buttons[pb],"PB"..pb)
-        elseif emit:get()==2 then
-            if setupButtons[pb] then setupPress(setupButtons[pb],"PB"..pb) end
-        elseif emit:get()==1 then
+        if pb==6 then disarm(); toggleMap()
+        else
             filterCursor:set(0)
-            if pb>=2 and pb<=4 then inspectRow(5-pb,"PB"..pb)
-            elseif pb==7 or pb==9 then scroll(pb==7 and -3 or 3)
-            elseif pb==20 or pb==19 then choose(38-pb,"PB"..pb)
-            elseif pb==17 then refresh=true end
-        elseif fields[pb] then choose(fields[pb],"PB"..pb)
-        else trace("ESM blocked PB"..pb.." host="..state) end
+            activate(pb,"PB"..pb)
+        end
         return true
     end
     if not assigned then return false end
@@ -876,12 +999,12 @@ local function press(code)
     elseif code==3103 then move(1,0,"right")
     elseif code==3104 then move(0,-1,"up")
     elseif code==3105 then move(0,1,"down")
-    elseif code==3106 and emit:get()==3 then oper.press(oper.cursor:get(),"TDC")
-    elseif code==3106 and emit:get()==2 then setupPress(setupCursor:get(),"TDC")
-    elseif code==3106 and emit:get()==1 and filterCursor:get()>=3 then jet.press(9+filterCursor:get())
-    elseif code==3106 and emit:get()==1 and filterCursor:get()>0 then choose(17+filterCursor:get(),"TDC")
-    elseif code==3106 and emit:get()==1 then inspectRow((position-1)%3+1,"TDC")
-    elseif code==3106 then choose(field,"TDC")
+    elseif code==3106 and emit:get()==EMIT then
+        local f=filterCursor:get()
+        if f>0 then activate(({20,19,12,15,14,13})[f],"TDC")
+        else inspectRow((position-1)%3+1,"TDC") end
+    elseif code==3106 and field==6 then toggleMap()
+    elseif code==3106 then activate(field,"TDC")
     elseif code==3109 then
         -- Preserve the shared nose-wheel steering button on the ground.
         local ok,wow=pcall(function() return get_base_data():getWOW_LeftMainLandingGear() end)
@@ -900,8 +1023,8 @@ local function axis(code,v)
     end
     local edge=math.abs(v)>=0.35 and math.abs(a.v)<0.35
     if edge and (open or rightOpen) then
-        local _,onSA,selected=inspect("LMDI")
-        observe(onSA,selected)
+        local _,onHSI,selected=inspect("LMDI")
+        observe(onHSI,selected)
     end
     if edge or (math.abs(v)<0.18 and math.abs(a.v)>=0.18) then
         trace("axis code="..code.." value="..string.format("%.2f",v).." local="..tostring(assigned))
@@ -927,6 +1050,7 @@ function SetCommand(code,v)
     if v>0 then
         if owners[code] then return end
         owners[code]=press(code) and ((code>=3401 or (code<3201 and rightAssigned)) and "HSD" or "ESM") or "native"
+        if open then left.draw() end
         local source=mouse and "mouse" or (code>=3201 and "binding" or "HOTAS")
         trace("down code="..code.." owner="..owners[code].." source="..source)
         if owners[code]=="native" then native(code,v) end
@@ -941,18 +1065,19 @@ function update()
     if not active then return end
     ticks = ticks + 1
     if not pcall(poll) then close(); trace("EW poll failed") end
+    if open then left.draw() end
     if ticks == 1 then
         trace("indices LMDI=" .. tostring(indices.LMDI:get()) .. " RMDI=" .. tostring(indices.RMDI:get()) ..
               " AMPCD=" .. tostring(indices.AMPCD:get()) .. " HUD=" .. tostring(indices.HUD:get()))
     end
     if type(get_cockpit_draw_argument_value) == "function" then
-        local args = "PB4="..sample(57).." PB18="..sample(72).." PB13=" .. sample(66) .. " stick476=" .. sample(476) .. " throttle490=" .. sample(490)
+        local args = "PB1="..sample(54).." PB18="..sample(72).." PB13=" .. sample(66) .. " stick476=" .. sample(476) .. " throttle490=" .. sample(490)
         if args ~= lastArgs then trace("animation " .. args) end
         lastArgs = args
     end
     if not open and not rightOpen and ticks ~= 1 and ticks % (watching and 2 or 5) ~= 0 then return end
-    local left, onSA, hasPriority = inspect("LMDI")
-    observe(onSA,hasPriority)
+    local left, onHSI, hasPriority = inspect("LMDI")
+    observe(onHSI,hasPriority)
     if rightAssigned then
         local function rate(code)
             local a=axes[code]
@@ -963,7 +1088,7 @@ function update()
     end
     if (open or rightOpen) and ticks%2~=0 then return end
     local markers = "LMDI=" .. left
-    if onSA or watching or rightOpen then
+    if onHSI or watching or rightOpen then
         markers = markers .. " RMDI=" .. inspect("RMDI") .. " AMPCD=" .. inspect("AMPCD") ..
                   " HUD=" .. inspect("HUD")
     end
@@ -972,7 +1097,7 @@ function update()
             " emit="..emit:get().." count="..#rows.." position="..position.." selected="..selected)
     end
     if previous ~= markers or ticks % 150 == 0 then trace("markers " .. markers) end
-    previous, watching = markers, onSA
+    previous, watching = markers, onHSI
 end
 
 function release()
@@ -984,5 +1109,5 @@ function release()
     close()
     active = false
     enabled:set(0)
-    trace("release revision=21")
+    trace("release revision=22")
 end

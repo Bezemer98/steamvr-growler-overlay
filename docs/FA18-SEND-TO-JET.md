@@ -9,7 +9,7 @@ and transfer warning are unchanged. See [radar jamming](RADAR-JAMMING.md).
 
 ## EA-18G EMIT page
 
-The [optional MFD test](MFD-TEST.md#revision-21-waypoint-transfer) uses the same native relay and Hornet uploader. On the left EMIT page, verify SEL, choose WPT 51–58 with PB12 and press PB13 twice to confirm the overwrite. PB14 cancels. The right HSD closes for entry. The transfer does not designate a target.
+The [optional MFD test](MFD-TEST.md#waypoint-transfer) uses the same native relay and Hornet uploader. On the left EMIT page, verify the inspected track, choose WPT 51–58 with PB12 and press PB15 twice to confirm the overwrite. PB14 cancels. The right HSD closes for entry. The transfer does not designate a target.
 
 ## Native panel workflow
 
